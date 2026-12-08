@@ -1,0 +1,168 @@
+name: Release FaDianBao Android (Native Standalone APK)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: "Release version name (e.g. 4.0.1)"
+        required: false
+        default: "4.0.1"
+      version_code:
+        description: "Numeric version code for updater API (e.g. 4000001)"
+        required: false
+        default: "4000001"
+      publish_release:
+        description: "Publish GitHub Release tag v<version_name>"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Free disk space on runner
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/share/swift || true
+          df -h
+
+      - name: Checkout repository with recursive submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install native build tools (nasm, ninja)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nasm ninja-build
+
+      - name: Install Android SDK 36, Build-Tools 36.0.0, NDK 27.2.12479018 & CMake 3.22.1
+        run: |
+          export ANDROID_HOME="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          yes | sdkmanager --sdk_root="$ANDROID_HOME" --licenses >/dev/null || true
+          sdkmanager --sdk_root="$ANDROID_HOME" \
+            "platforms;android-36" \
+            "build-tools;36.0.0" \
+            "ndk;27.2.12479018" \
+            "cmake;3.22.1"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+
+      - name: Cache Gradle packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-android-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-android-
+
+      - name: Generate private MTProto & RSA-2048 build config from Secrets
+        env:
+          FDB_MTPROTO_HOST: ${{ secrets.FDB_MTPROTO_HOST }}
+          FDB_MTPROTO_PORT: ${{ secrets.FDB_MTPROTO_PORT }}
+          FDB_PUBLIC_BASE_URL: ${{ secrets.FDB_PUBLIC_BASE_URL }}
+          FDB_RSA_PUBKEY_PEM: ${{ secrets.FDB_RSA_PUBKEY_PEM }}
+          FDB_VERSION_NAME: ${{ inputs.version_name || '4.0.1' }}
+          FDB_VERSION_CODE: ${{ inputs.version_code || '4000001' }}
+        run: |
+          python3 scripts/gen_fdb_config.py
+
+      - name: Decode release keystore
+        env:
+          FDB_ANDROID_KEYSTORE_B64: ${{ secrets.FDB_ANDROID_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$FDB_ANDROID_KEYSTORE_B64" ]; then
+            echo "ERROR: FDB_ANDROID_KEYSTORE_B64 secret is missing!"
+            exit 1
+          fi
+          echo "$FDB_ANDROID_KEYSTORE_B64" | base64 -d > /tmp/fdb-release.jks
+          chmod 600 /tmp/fdb-release.jks
+
+      - name: Build Signed Standalone Universal APK (assembleAfatStandalone)
+        env:
+          FDB_STORE_PASS: ${{ secrets.FDB_ANDROID_KEYSTORE_PASS }}
+          FDB_KEY_ALIAS: ${{ secrets.FDB_ANDROID_KEY_ALIAS }}
+          FDB_KEY_PASS: ${{ secrets.FDB_ANDROID_KEY_PASS }}
+          VER_NAME: ${{ inputs.version_name || '4.0.1' }}
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :TMessagesProj_AppStandalone:assembleAfatStandalone \
+            --no-daemon --stacktrace --max-workers=2 \
+            -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=768m" \
+            -PAPP_VERSION_NAME="${VER_NAME}" \
+            -PRELEASE_KEYSTORE_FILE=/tmp/fdb-release.jks \
+            -PRELEASE_STORE_PASSWORD="${FDB_STORE_PASS}" \
+            -PRELEASE_KEY_ALIAS="${FDB_KEY_ALIAS}" \
+            -PRELEASE_KEY_PASSWORD="${FDB_KEY_PASS}"
+
+      - name: Verify APK (aapt2 badging + apksigner + SHA-256)
+        env:
+          VER_NAME: ${{ inputs.version_name || '4.0.1' }}
+        run: |
+          set -e
+          APK_RAW=$(find TMessagesProj_AppStandalone/build/outputs/apk -name "*.apk" | head -n 1)
+          if [ -z "$APK_RAW" ] || [ ! -f "$APK_RAW" ]; then
+            echo "ERROR: No APK found under TMessagesProj_AppStandalone/build/outputs/apk"
+            exit 1
+          fi
+          mkdir -p release_out
+          OUT_APK="release_out/FaDianBao-Android-${VER_NAME}.apk"
+          cp -f "$APK_RAW" "$OUT_APK"
+
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/36.0.0"
+          echo "=== aapt2 dump badging ==="
+          BADGING=$("$BUILD_TOOLS/aapt2" dump badging "$OUT_APK")
+          echo "$BADGING" | head -n 30
+          echo "$BADGING" | grep -q "name='com.fadianbao.im'"
+          echo "$BADGING" | grep -q "versionName='${VER_NAME}'"
+
+          echo "=== apksigner verify ==="
+          "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$OUT_APK"
+
+          (cd release_out && sha256sum "FaDianBao-Android-${VER_NAME}.apk" > SHA256SUMS.txt)
+          cat release_out/SHA256SUMS.txt
+          ls -lh release_out/
+
+      - name: Clean sensitive temporary files
+        if: always()
+        run: |
+          rm -f /tmp/fdb-release.jks
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: fadianbao-android-${{ inputs.version_name || '4.0.1' }}
+          path: release_out/*
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: ${{ inputs.publish_release != false }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VER_NAME: ${{ inputs.version_name || '4.0.1' }}
+        run: |
+          TAG="v${VER_NAME}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release_out/* --clobber
+          else
+            gh release create "$TAG" release_out/* \
+              --title "发电报 Android 原生开源版 ${TAG}" \
+              --notes "发电报 (FaDianBao) 原生开源 Android 客户端 ${TAG}（基于官方 Telegram-Android MTProto Layer 236）：
+- 黑色立体纸飞机新 Logo，独立包名 \`com.fadianbao.im\`，开箱即用简体中文
+- 无 Google Play / 短信依赖，支持用户名+密码登录与管理员 6 位专属邀请码注册
+- 零重编换服（登录页长按 Logo 或设置页切换，支持导入 \`fdb_server.json\`）
+- 完整同步管理后台 48 项功能总控开关与 \`UpdateConfig\` 实时推送、管理员 6 位专属邀请码一键复制、\`FLAG_SECURE\` 防截屏保护与内置版本更新检查"
+          fi
