@@ -155,14 +155,17 @@ jobs:
           VER_NAME: ${{ inputs.version_name || '4.0.1' }}
         run: |
           TAG="v${VER_NAME}"
+          printf '%s\n' \
+            "发电报 (FaDianBao) 原生开源 Android 客户端 ${TAG}（基于官方 Telegram-Android MTProto Layer 236）：" \
+            "- 黑色立体纸飞机新 Logo，独立包名 com.fadianbao.im，开箱即用简体中文" \
+            "- 无 Google Play / 短信依赖，支持用户名+密码登录与管理员 6 位专属邀请码注册" \
+            "- 零重编换服（登录页长按 Logo 或设置页切换，支持导入 fdb_server.json）" \
+            "- 完整同步管理后台 48 项功能总控开关与 UpdateConfig 实时推送、管理员 6 位专属邀请码一键复制、FLAG_SECURE 防截屏保护与内置版本更新检查" \
+            > /tmp/release_notes.md
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" release_out/* --clobber
           else
             gh release create "$TAG" release_out/* \
               --title "发电报 Android 原生开源版 ${TAG}" \
-              --notes "发电报 (FaDianBao) 原生开源 Android 客户端 ${TAG}（基于官方 Telegram-Android MTProto Layer 236）：
-- 黑色立体纸飞机新 Logo，独立包名 \`com.fadianbao.im\`，开箱即用简体中文
-- 无 Google Play / 短信依赖，支持用户名+密码登录与管理员 6 位专属邀请码注册
-- 零重编换服（登录页长按 Logo 或设置页切换，支持导入 \`fdb_server.json\`）
-- 完整同步管理后台 48 项功能总控开关与 \`UpdateConfig\` 实时推送、管理员 6 位专属邀请码一键复制、\`FLAG_SECURE\` 防截屏保护与内置版本更新检查"
+              --notes-file /tmp/release_notes.md
           fi
