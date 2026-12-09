@@ -279,15 +279,15 @@ def login_with_credentials(username: str, password: str, w: int, h: int) -> bool
         run_adb(["shell", "input", "keyevent", "66"])
         time.sleep(5.0)
     dismiss_system_popups()
-    # Wait up to 15s for login transition away from FdbLoginActivity
-    for _ in range(10):
+    # Wait up to 30s for MTProto DH + bindTempAuthKey + login transition away from FdbLoginActivity
+    for _ in range(20):
         root = dump_ui_xml()
         texts = collect_texts(root)
-        if not any("立即登录" in t or "正在安全连接" in t for t in texts):
+        if texts and not any("立即登录" in t or "正在安全连接" in t for t in texts):
             print("[INFO] Login succeeded and transitioned to main UI")
             return True
         time.sleep(1.5)
-    print("[WARN] Still on login screen after submit")
+    print("[WARN] Still on login screen after submit; texts=", collect_texts(dump_ui_xml())[:10])
     return False
 
 

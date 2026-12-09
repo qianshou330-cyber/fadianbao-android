@@ -21,12 +21,18 @@ on:
         required: false
         type: boolean
         default: true
+      skip_apk_build:
+        description: "Skip APK build and download published v<version_name> APK for emulator screenshots"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 
 jobs:
   build-android:
+    if: ${{ inputs.skip_apk_build != true }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -183,7 +189,7 @@ jobs:
   verify-emulator-screenshots:
     name: KVM Emulator Smoke Test & Screenshots
     needs: build-android
-    if: ${{ inputs.run_emulator_screenshots != false }}
+    if: ${{ always() && !cancelled() && inputs.run_emulator_screenshots != false && (needs.build-android.result == 'success' || (inputs.skip_apk_build == true && needs.build-android.result == 'skipped')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -191,10 +197,23 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Download built APK artifact
+        if: ${{ inputs.skip_apk_build != true }}
         uses: actions/download-artifact@v4
         with:
           name: fadianbao-android-${{ inputs.version_name || '4.0.2' }}
           path: release_out
+
+      - name: Download published Release APK (when skip_apk_build=true)
+        if: ${{ inputs.skip_apk_build == true }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VER_NAME: ${{ inputs.version_name || '4.0.2' }}
+        run: |
+          mkdir -p release_out
+          gh release download "v${VER_NAME}" \
+            -p "FaDianBao-Android-${VER_NAME}.apk" \
+            -D release_out --clobber
+          ls -lh release_out/
 
       - name: Enable KVM access if available
         run: |
