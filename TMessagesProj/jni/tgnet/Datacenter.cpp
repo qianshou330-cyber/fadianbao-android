@@ -336,7 +336,7 @@ int32_t Datacenter::getCurrentPort(uint32_t flags) {
     }
     TcpAddress *address = &((*addresses) [currentAddressNum]);
     int32_t port;
-    if (!address->secret.empty()) {
+    if (!address->secret.empty() || (address->flags & TcpAddressFlagStatic) != 0) {
         port = -1;
     } else {
         port = defaultPorts[currentPortNum];
@@ -406,9 +406,11 @@ void Datacenter::nextAddressOrPort(uint32_t flags) {
     }
 
     bool tryNextPort = true;
-    if ((flags & TcpAddressFlagStatic) == 0 && currentAddressNum < addresses->size()) {
+    if (currentAddressNum < addresses->size()) {
         TcpAddress *currentAddress = &((*addresses)[currentAddressNum]);
-        tryNextPort = (currentAddress->flags & TcpAddressFlagStatic) == 0;
+        if ((currentAddress->flags & TcpAddressFlagStatic) != 0) {
+            tryNextPort = false;
+        }
     }
     if (tryNextPort && currentPortNum + 1 < 4) {
         currentPortNum++;

@@ -7837,6 +7837,7 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
             }
         }
 
+        final org.telegram.messenger.FdbConfig fdb = org.telegram.messenger.FdbConfig.getInstance(currentAccount);
         if (baseFragment instanceof ChatActivity && avatarPicker != 2 || (chat != null || user != null)) {
             if (chat != null) {
                 // mediaEnabled = ChatObject.canSendMedia(chat);
@@ -7844,12 +7845,16 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
                 videosEnabled = ChatObject.canSendVideo(chat);
                 musicEnabled = ChatObject.canSendMusic(chat);
                 pollsEnabled = ChatObject.canSendPolls(chat);
-                todoEnabled = !ChatObject.isChannelAndNotMegaGroup(chat) && ChatObject.canSendPolls(chat);
+                todoEnabled = !ChatObject.isChannelAndNotMegaGroup(chat) && fdb.allowTodoLists() && ChatObject.canSendMessages(chat);
                 plainTextEnabled = ChatObject.canSendPlain(chat);
                 documentsEnabled = ChatObject.canSendDocument(chat);
             } else {
-                pollsEnabled = UserObject.isBot(user) || UserObject.isUserSelf(user);
-                todoEnabled = !(baseFragment instanceof ChatActivity) || ((ChatActivity) baseFragment).getCurrentEncryptedChat() == null;
+                photosEnabled = fdb.allowSendImage();
+                videosEnabled = fdb.allowSendVideo();
+                musicEnabled = fdb.allowSendFile();
+                documentsEnabled = fdb.allowSendFile();
+                pollsEnabled = fdb.allowCreatePoll() && (UserObject.isBot(user) || UserObject.isUserSelf(user));
+                todoEnabled = fdb.allowTodoLists() && (!(baseFragment instanceof ChatActivity) || ((ChatActivity) baseFragment).getCurrentEncryptedChat() == null);
             }
         }
 

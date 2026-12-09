@@ -2155,6 +2155,9 @@ public class ChatObject {
     }
 
     public static boolean canManageCalls(TLRPC.Chat chat) {
+        if (!FdbConfig.getInstance(UserConfig.selectedAccount).allowGroupCall()) {
+            return false;
+        }
         return canUserDoAction(chat, ACTION_MANAGE_CALLS);
     }
 
@@ -2326,6 +2329,9 @@ public class ChatObject {
     }
 
     public static boolean canManageTopics(TLRPC.Chat chat) {
+        if (!FdbConfig.getInstance(UserConfig.selectedAccount).allowForumTopics()) {
+            return false;
+        }
         return canUserDoAdminAction(chat, ACTION_MANAGE_TOPICS);
     }
 

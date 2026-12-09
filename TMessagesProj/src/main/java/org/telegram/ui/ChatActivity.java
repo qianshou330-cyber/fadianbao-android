@@ -2893,6 +2893,7 @@ public class ChatActivity extends BaseFragment implements
         }
 
         observersGroup = getNotificationCenter().createObserversGroup(this);
+        observersGroup.add(NotificationCenter.fdbFlagsUpdated);
 
         getNotificationCenter().addPostponeNotificationsCallback(postponeNotificationsWhileLoadingCallback);
         getNotificationCenter().addWeakObserver(this, NotificationCenter.closeChats);
@@ -21786,6 +21787,13 @@ public class ChatActivity extends BaseFragment implements
 
     @Override
     public void didReceivedNotification(int id, int account, final Object... args) {
+        if (id == NotificationCenter.fdbFlagsUpdated) {
+            if (chatActivityEnterView != null) {
+                chatActivityEnterView.checkChannelRights();
+            }
+            updateVisibleRows();
+            return;
+        }
         if (id == NotificationCenter.messagesDidLoad) {
             didReceivedNotification_messagesDidLoad(id, account, args);
         } else {
@@ -32584,6 +32592,66 @@ public class ChatActivity extends BaseFragment implements
                 fillMessageMenu(primaryMessage, icons, items, options);
             }
 
+            {
+                final org.telegram.messenger.FdbConfig fdb = org.telegram.messenger.FdbConfig.getInstance(currentAccount);
+                for (int i = 0; i < options.size(); ++i) {
+                    final int option = options.get(i);
+                    boolean remove = false;
+                    switch (option) {
+                        case OPTION_FORWARD:
+                            remove = !fdb.isForwardAllowed();
+                            break;
+                        case OPTION_COPY:
+                        case OPTION_COPY_LINK:
+                            remove = fdb.isGlobalProtectContent();
+                            break;
+                        case OPTION_SAVE_TO_GALLERY:
+                        case OPTION_SAVE_TO_GALLERY2:
+                        case OPTION_SAVE_TO_DOWNLOADS_OR_MUSIC:
+                        case OPTION_SHARE:
+                            remove = fdb.isMediaDownloadRestricted();
+                            break;
+                        case OPTION_PIN:
+                        case OPTION_UNPIN:
+                            remove = !fdb.allowPinMessages();
+                            break;
+                        case OPTION_TRANSLATE:
+                            remove = !fdb.allowMessageTranslate();
+                            break;
+                        case OPTION_REPORT_CHAT:
+                        case OPTION_REPORT_AD:
+                            remove = !fdb.allowUserReports();
+                            break;
+                        case OPTION_EDIT:
+                            remove = !fdb.allowMessageEdit();
+                            break;
+                        case OPTION_DELETE:
+                            remove = !fdb.allowMessageRecall();
+                            break;
+                        case OPTION_ADD_CONTACT:
+                            remove = !fdb.allowAddContact();
+                            break;
+                        case OPTION_CALL:
+                        case OPTION_CALL_AGAIN:
+                            remove = !fdb.allowVoiceCall();
+                            break;
+                        case OPTION_STATISTICS:
+                            remove = !fdb.allowChannelStats();
+                            break;
+                        case OPTION_EDIT_TODO:
+                        case OPTION_ADD_TO_TODO:
+                            remove = !fdb.allowTodoLists();
+                            break;
+                    }
+                    if (remove) {
+                        options.remove(i);
+                        items.remove(i);
+                        icons.remove(i);
+                        i--;
+                    }
+                }
+            }
+
             if (selectedObject != null && selectedObject.isHiddenSensitive() && !selectedObject.isMediaSpoilersRevealed) {
                 for (int i = 0; i < options.size(); ++i) {
                     final int option = options.get(i);
@@ -34458,6 +34526,10 @@ public class ChatActivity extends BaseFragment implements
     }
 
     public void selectReaction(View cell, MessageObject primaryMessage, ReactionsContainerLayout reactionsLayout, View fromView, float x, float y, ReactionsLayoutInBubble.VisibleReaction visibleReaction, boolean fromDoubleTap, boolean bigEmoji, boolean addToRecent, boolean withoutAnimation) {
+        if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowReactions()) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(getParentActivity(), "管理员已关闭消息表情回应功能");
+            return;
+        }
         if (isInScheduleMode() || primaryMessage == null) {
             return;
         }
@@ -47218,7 +47290,7 @@ public class ChatActivity extends BaseFragment implements
         if (UserObject.isReplyUser(dialog_id) || dialog_id == UserObject.VERIFY) {
             allowPin = false;
         }
-        allowPin = allowPin && message.getId() > 0 && (message.messageOwner.action == null || message.messageOwner.action instanceof TLRPC.TL_messageActionEmpty) && !message.isExpiredStory() && message.type != MessageObject.TYPE_STORY_MENTION;
+        allowPin = allowPin && org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowPinMessages() && message.getId() > 0 && (message.messageOwner.action == null || message.messageOwner.action instanceof TLRPC.TL_messageActionEmpty) && !message.isExpiredStory() && message.type != MessageObject.TYPE_STORY_MENTION;
         boolean noforwards = isPeerNoForwards() || message.messageOwner.noforwards || getDialogId() == UserObject.VERIFY;
         boolean noforwardsOrPaidMedia = noforwards || message.type == MessageObject.TYPE_PAID_MEDIA;
         boolean allowUnpin = !isEphemeral && message.getDialogId() != mergeDialogId && allowPin && (pinnedMessageObjects.containsKey(message.getId()) || groupedMessages != null && !groupedMessages.messages.isEmpty() && pinnedMessageObjects.containsKey(groupedMessages.messages.get(0).getId())) && !message.isExpiredStory();

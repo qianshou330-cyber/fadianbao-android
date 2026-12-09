@@ -4,17 +4,23 @@ import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
+import android.os.Build;
+import android.provider.Settings;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.util.TypedValue;
+import android.view.KeyEvent;
 import android.view.ViewGroup;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
+
+import androidx.core.content.FileProvider;
 
 import org.json.JSONObject;
 import org.telegram.tgnet.ConnectionsManager;
@@ -25,20 +31,26 @@ import org.telegram.ui.ActionBar.Theme;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
+import java.net.URI;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArraySet;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * FaDianBao (发电报) centralized enterprise feature flags (48 flags),
- * runtime server override (SharedPreferences + fdb_server.json),
- * admin 6-digit invite code, screenshot protection, and in-app APK updater.
+ * runtime server override (SharedPreferences + async fdb_server.json),
+ * admin 6-digit invite code, screenshot protection, and real in-app APK updater.
  */
 public class FdbConfig {
 
@@ -50,58 +62,72 @@ public class FdbConfig {
     private static final FdbConfig[] INSTANCES = new FdbConfig[UserConfig.MAX_ACCOUNT_COUNT];
     private static final Set<Runnable> LISTENERS = new CopyOnWriteArraySet<>();
 
+    // Cached values from external fdb_server.json (loaded off main thread to avoid ANR/StrictMode)
+    private static volatile boolean externalJsonLoaded = false;
+    private static volatile boolean externalJsonLoading = false;
+    private static volatile String extServerHost = "";
+    private static volatile int extServerPort = 0;
+    private static volatile String extPublicBaseUrl = "";
+
     private static final Map<String, Boolean> DEFAULT_FLAGS;
     static {
         Map<String, Boolean> m = new HashMap<>();
+        // Media sending (8)
         m.put("allow_send_image", true);
         m.put("allow_send_original_image", true);
         m.put("allow_send_file", true);
         m.put("allow_send_voice", true);
         m.put("allow_send_video", true);
         m.put("allow_stickers_and_gif", true);
+        m.put("allow_gif_search", true);
         m.put("allow_link_preview", true);
+        // Interactive content (5)
+        m.put("allow_create_poll", true);
+        m.put("allow_todo_lists", true);
+        m.put("allow_stories", true);
+        m.put("allow_reactions", true);
+        m.put("allow_message_translate", true);
+        // Calls & meetings (4)
         m.put("allow_voice_call", true);
         m.put("allow_video_call", true);
         m.put("allow_screen_share", true);
-        m.put("allow_typing_indicator", true);
-        m.put("allow_online_presence", true);
-        m.put("allow_read_receipts", true);
-        m.put("allow_reactions", true);
-        m.put("allow_add_contact", false);
+        m.put("allow_group_call", true);
+        // Social & groups (13)
+        m.put("allow_add_contact", true);
+        m.put("allow_stranger_dm", false);
         m.put("allow_create_group", true);
         m.put("allow_create_channel", true);
-        m.put("allow_create_poll", true);
-        m.put("allow_forum_topics", true);
-        m.put("allow_message_edit", true);
-        m.put("allow_message_recall", true);
-        m.put("allow_forward_messages", true);
-        m.put("allow_auto_delete", true);
-        m.put("allow_user_register", true);
-        m.put("global_protect_content", false);
-        m.put("allow_multi_account", true);
-        m.put("allow_gif_search", true);
-        m.put("allow_message_translate", true);
-        m.put("allow_user_reports", true);
+        m.put("allow_group_invite_link", true);
         m.put("allow_group_join_requests", true);
         m.put("allow_multi_invites", true);
-        m.put("allow_group_call", true);
-        m.put("allow_stories", true);
-        m.put("allow_todo_lists", true);
+        m.put("allow_view_group_members", true);
+        m.put("allow_forum_topics", true);
+        m.put("allow_global_search", true);
         m.put("allow_quick_replies", true);
         m.put("allow_shared_folders", true);
         m.put("allow_channel_stats", true);
-        // v4.0.2 (11 new -> 48 total)
-        m.put("allow_stranger_dm", false);
+        // Message actions (6)
+        m.put("allow_message_edit", true);
+        m.put("allow_message_recall", true);
+        m.put("allow_forward_messages", true);
+        m.put("allow_pin_messages", true);
+        m.put("allow_auto_delete", true);
+        m.put("allow_clear_history", true);
+        // Content security (3)
+        m.put("global_protect_content", false);
+        m.put("allow_media_download", true);
+        m.put("allow_user_reports", true);
+        // Account & profile (6)
         m.put("allow_change_profile", true);
         m.put("allow_change_avatar", true);
         m.put("allow_change_username", true);
-        m.put("allow_view_group_members", true);
-        m.put("allow_group_invite_link", true);
-        m.put("allow_pin_messages", true);
-        m.put("allow_clear_history", true);
+        m.put("allow_multi_account", true);
         m.put("allow_saved_messages", true);
-        m.put("allow_global_search", true);
-        m.put("allow_media_download", true);
+        m.put("allow_user_register", true);
+        // Presence & receipts (3)
+        m.put("allow_typing_indicator", true);
+        m.put("allow_online_presence", true);
+        m.put("allow_read_receipts", true);
         DEFAULT_FLAGS = Collections.unmodifiableMap(m);
     }
 
@@ -110,6 +136,8 @@ public class FdbConfig {
     private boolean isAdmin = false;
     private String adminInviteCode = "";
     private String serverVersion = FdbBuildConfig.APP_VERSION_NAME;
+    private boolean smsRegisterEnabled = true;
+    private String registrationMode = "";
 
     public static FdbConfig getInstance(int account) {
         int idx = Math.max(0, Math.min(account, UserConfig.MAX_ACCOUNT_COUNT - 1));
@@ -138,8 +166,18 @@ public class FdbConfig {
         }
     }
 
-    private static void notifyListeners() {
+    private static void notifyListeners(int account) {
         AndroidUtilities.runOnUIThread(() -> {
+            if (account >= 0 && account < UserConfig.MAX_ACCOUNT_COUNT) {
+                try {
+                    NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.fdbFlagsUpdated);
+                } catch (Throwable ignored) {
+                }
+            }
+            try {
+                NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.fdbFlagsUpdated, account);
+            } catch (Throwable ignored) {
+            }
             for (Runnable r : LISTENERS) {
                 try {
                     r.run();
@@ -152,6 +190,7 @@ public class FdbConfig {
     private FdbConfig(int account) {
         this.currentAccount = account;
         loadFromPrefs();
+        preloadExternalServerJsonAsync();
     }
 
     private SharedPreferences getPrefs() {
@@ -171,13 +210,41 @@ public class FdbConfig {
             isAdmin = prefs.getBoolean("fdb_is_admin", false);
             adminInviteCode = prefs.getString("fdb_admin_invite_code", "");
             serverVersion = prefs.getString("fdb_version", FdbBuildConfig.APP_VERSION_NAME);
+            smsRegisterEnabled = prefs.getBoolean("fdb_sms_register_enabled", true);
+            registrationMode = prefs.getString("fdb_registration_mode", "");
         }
+    }
+
+    /**
+     * Clear all per-account cached flags, admin status, and personal 6-digit invite code
+     * on logout or account wipe so sensitive admin data never leaks across accounts.
+     */
+    public void clearAccountState() {
+        synchronized (this) {
+            flags.clear();
+            flags.putAll(DEFAULT_FLAGS);
+            isAdmin = false;
+            adminInviteCode = "";
+            serverVersion = FdbBuildConfig.APP_VERSION_NAME;
+            smsRegisterEnabled = true;
+            registrationMode = "";
+        }
+        Utilities.globalQueue.postRunnable(() -> {
+            try {
+                SharedPreferences prefs = getPrefs();
+                if (prefs != null) {
+                    prefs.edit().clear().apply();
+                }
+            } catch (Throwable ignored) {
+            }
+        });
+        notifyListeners(currentAccount);
     }
 
     public void applyAppConfig(TLRPC.TL_jsonObject object) {
         if (object == null || object.value == null) return;
-        SharedPreferences prefs = getPrefs();
-        SharedPreferences.Editor editor = prefs != null ? prefs.edit() : null;
+        final Map<String, Boolean> toSaveBool = new HashMap<>();
+        final Map<String, String> toSaveStr = new HashMap<>();
         boolean foundAny = false;
         synchronized (this) {
             for (int i = 0, n = object.value.size(); i < n; i++) {
@@ -186,32 +253,57 @@ public class FdbConfig {
                 String k = kv.key;
                 if ("fdb_is_admin".equals(k) && kv.value instanceof TLRPC.TL_jsonBool) {
                     isAdmin = ((TLRPC.TL_jsonBool) kv.value).value;
-                    if (editor != null) editor.putBoolean("fdb_is_admin", isAdmin);
+                    toSaveBool.put("fdb_is_admin", isAdmin);
+                    if (!isAdmin) {
+                        adminInviteCode = "";
+                        toSaveStr.put("fdb_admin_invite_code", "");
+                    }
                     foundAny = true;
                 } else if ("fdb_admin_invite_code".equals(k) && kv.value instanceof TLRPC.TL_jsonString) {
                     adminInviteCode = ((TLRPC.TL_jsonString) kv.value).value;
-                    if (editor != null) editor.putString("fdb_admin_invite_code", adminInviteCode);
+                    toSaveStr.put("fdb_admin_invite_code", adminInviteCode);
                     foundAny = true;
                 } else if ("fdb_version".equals(k) && kv.value instanceof TLRPC.TL_jsonString) {
                     serverVersion = ((TLRPC.TL_jsonString) kv.value).value;
-                    if (editor != null) editor.putString("fdb_version", serverVersion);
+                    toSaveStr.put("fdb_version", serverVersion);
+                    foundAny = true;
+                } else if ("fdb_sms_register_enabled".equals(k) && kv.value instanceof TLRPC.TL_jsonBool) {
+                    smsRegisterEnabled = ((TLRPC.TL_jsonBool) kv.value).value;
+                    toSaveBool.put("fdb_sms_register_enabled", smsRegisterEnabled);
+                    foundAny = true;
+                } else if ("fdb_registration_mode".equals(k) && kv.value instanceof TLRPC.TL_jsonString) {
+                    registrationMode = ((TLRPC.TL_jsonString) kv.value).value;
+                    toSaveStr.put("fdb_registration_mode", registrationMode);
                     foundAny = true;
                 } else if (k.startsWith("fdb_") && kv.value instanceof TLRPC.TL_jsonBool) {
                     String flagName = k.substring(4);
                     if (DEFAULT_FLAGS.containsKey(flagName)) {
                         boolean v = ((TLRPC.TL_jsonBool) kv.value).value;
                         flags.put(flagName, v);
-                        if (editor != null) editor.putBoolean(k, v);
+                        toSaveBool.put(k, v);
                         foundAny = true;
                     }
                 }
             }
         }
-        if (editor != null && foundAny) {
-            editor.apply();
-        }
         if (foundAny) {
-            notifyListeners();
+            Utilities.globalQueue.postRunnable(() -> {
+                try {
+                    SharedPreferences prefs = getPrefs();
+                    if (prefs != null) {
+                        SharedPreferences.Editor editor = prefs.edit();
+                        for (Map.Entry<String, Boolean> e : toSaveBool.entrySet()) {
+                            editor.putBoolean(e.getKey(), e.getValue());
+                        }
+                        for (Map.Entry<String, String> e : toSaveStr.entrySet()) {
+                            editor.putString(e.getKey(), e.getValue());
+                        }
+                        editor.apply();
+                    }
+                } catch (Throwable ignored) {
+                }
+            });
+            notifyListeners(currentAccount);
         }
     }
 
@@ -229,30 +321,163 @@ public class FdbConfig {
     }
 
     public synchronized String getAdminInviteCode() {
+        if (!isAdmin) {
+            return "";
+        }
         return adminInviteCode != null ? adminInviteCode : "";
     }
 
-    public synchronized boolean shouldBlockScreenshots() {
-        if (isAdmin) {
-            return false;
-        }
-        return isAllowed("global_protect_content") || !isAllowed("allow_media_download");
+    public synchronized String getServerVersion() {
+        return serverVersion != null ? serverVersion : FdbBuildConfig.APP_VERSION_NAME;
     }
 
-    // ── Runtime Server Override (SharedPreferences + fdb_server.json) ────────
+    public synchronized boolean isSmsRegisterEnabled() {
+        return smsRegisterEnabled;
+    }
+
+    public synchronized String getRegistrationMode() {
+        return registrationMode != null ? registrationMode : "";
+    }
+
+    // ── Strictly Orthogonal Content Protection Helpers (Zero Client Admin Bypass) ──
+
+    /**
+     * Global protect content (uniformly obeys server appConfig; server already evaluates AdminBypassFlags).
+     * Blocks forward + copy + save/export + openForView + enforces FLAG_SECURE.
+     */
+    public boolean isGlobalProtectContent() {
+        return isAllowed("global_protect_content");
+    }
+
+    /**
+     * FLAG_SECURE screenshot/screen-recording lock is driven strictly by global_protect_content.
+     */
+    public boolean shouldBlockScreenshots() {
+        return isGlobalProtectContent();
+    }
+
+    /**
+     * Forwarding is blocked when allow_forward_messages=false OR global_protect_content=true.
+     * Turning off allow_forward_messages alone NEVER blocks text copy, delete, or media viewing/saving.
+     */
+    public boolean isForwardAllowed() {
+        return isAllowed("allow_forward_messages") && !isGlobalProtectContent();
+    }
+
+    /**
+     * Media saving/export/external open/document auto-download restriction.
+     * Inline viewing of photos and stickers in chat bubbles remains allowed when only allow_media_download=false.
+     */
+    public boolean isMediaDownloadRestricted() {
+        return !isAllowed("allow_media_download") || isGlobalProtectContent();
+    }
+
+    // ── Typed Getters for All 48 Enterprise Feature Flags ────────────────────
+
+    // Media sending (8)
+    public boolean allowSendImage() { return isAllowed("allow_send_image"); }
+    public boolean allowSendOriginalImage() { return isAllowed("allow_send_original_image"); }
+    public boolean allowSendFile() { return isAllowed("allow_send_file"); }
+    public boolean allowSendVoice() { return isAllowed("allow_send_voice"); }
+    public boolean allowSendVideo() { return isAllowed("allow_send_video"); }
+    public boolean allowStickersAndGif() { return isAllowed("allow_stickers_and_gif"); }
+    public boolean allowGifSearch() { return isAllowed("allow_gif_search"); }
+    public boolean allowLinkPreview() { return isAllowed("allow_link_preview"); }
+
+    // Interactive content (5)
+    public boolean allowCreatePoll() { return isAllowed("allow_create_poll"); }
+    public boolean allowTodoLists() { return isAllowed("allow_todo_lists"); }
+    public boolean allowStories() { return isAllowed("allow_stories"); }
+    public boolean allowReactions() { return isAllowed("allow_reactions"); }
+    public boolean allowMessageTranslate() { return isAllowed("allow_message_translate"); }
+
+    // Calls & meetings (4)
+    public boolean allowVoiceCall() { return isAllowed("allow_voice_call"); }
+    public boolean allowVideoCall() { return isAllowed("allow_video_call"); }
+    public boolean allowScreenShare() { return isAllowed("allow_screen_share"); }
+    public boolean allowGroupCall() { return isAllowed("allow_group_call"); }
+
+    // Social & groups (13)
+    public boolean allowAddContact() { return isAllowed("allow_add_contact"); }
+    public boolean allowStrangerDm() { return isAllowed("allow_stranger_dm"); }
+    public boolean allowCreateGroup() { return isAllowed("allow_create_group"); }
+    public boolean allowCreateChannel() { return isAllowed("allow_create_channel"); }
+    public boolean allowGroupInviteLink() { return isAllowed("allow_group_invite_link"); }
+    public boolean allowGroupJoinRequests() { return isAllowed("allow_group_join_requests"); }
+    public boolean allowMultiInvites() { return isAllowed("allow_multi_invites"); }
+    public boolean allowViewGroupMembers() { return isAllowed("allow_view_group_members"); }
+    public boolean allowForumTopics() { return isAllowed("allow_forum_topics"); }
+    public boolean allowGlobalSearch() { return isAllowed("allow_global_search"); }
+    public boolean allowQuickReplies() { return isAllowed("allow_quick_replies"); }
+    public boolean allowSharedFolders() { return isAllowed("allow_shared_folders"); }
+    public boolean allowChannelStats() { return isAllowed("allow_channel_stats"); }
+
+    // Message actions (6)
+    public boolean allowMessageEdit() { return isAllowed("allow_message_edit"); }
+    public boolean allowMessageRecall() { return isAllowed("allow_message_recall"); }
+    public boolean allowForwardMessages() { return isAllowed("allow_forward_messages"); }
+    public boolean allowPinMessages() { return isAllowed("allow_pin_messages"); }
+    public boolean allowAutoDelete() { return isAllowed("allow_auto_delete"); }
+    public boolean allowClearHistory() { return isAllowed("allow_clear_history"); }
+
+    // Content security (3)
+    public boolean allowMediaDownload() { return isAllowed("allow_media_download"); }
+    public boolean allowUserReports() { return isAllowed("allow_user_reports"); }
+
+    // Account & profile (6)
+    public boolean allowChangeProfile() { return isAllowed("allow_change_profile"); }
+    public boolean allowChangeAvatar() { return isAllowed("allow_change_avatar"); }
+    public boolean allowChangeUsername() { return isAllowed("allow_change_username"); }
+    public boolean allowMultiAccount() { return isAllowed("allow_multi_account"); }
+    public boolean allowSavedMessages() { return isAllowed("allow_saved_messages"); }
+    public boolean allowUserRegister() { return isAllowed("allow_user_register"); }
+
+    // Presence & receipts (3)
+    public boolean allowTypingIndicator() { return isAllowed("allow_typing_indicator"); }
+    public boolean allowOnlinePresence() { return isAllowed("allow_online_presence"); }
+    public boolean allowReadReceipts() { return isAllowed("allow_read_receipts"); }
+
+    public static void showRestrictedToast(Context context, String message) {
+        Context ctx = context != null ? context : ApplicationLoader.applicationContext;
+        if (ctx == null) return;
+        AndroidUtilities.runOnUIThread(() -> {
+            try {
+                Toast.makeText(ctx, message, Toast.LENGTH_SHORT).show();
+            } catch (Throwable ignored) {
+            }
+        });
+    }
+
+    // ── Runtime Server Override (SharedPreferences + async fdb_server.json) ──
 
     private static SharedPreferences getServerPrefs() {
         if (ApplicationLoader.applicationContext == null) return null;
         return ApplicationLoader.applicationContext.getSharedPreferences(PREF_SERVER, Context.MODE_PRIVATE);
     }
 
-    private static JSONObject readExternalServerJson() {
+    public static void preloadExternalServerJsonAsync() {
+        if (externalJsonLoaded || externalJsonLoading) {
+            return;
+        }
+        externalJsonLoading = true;
+        Utilities.globalQueue.postRunnable(() -> {
+            try {
+                readExternalServerJsonIntoCache();
+            } finally {
+                externalJsonLoaded = true;
+                externalJsonLoading = false;
+            }
+            applySavedServerToNative();
+        });
+    }
+
+    private static void readExternalServerJsonIntoCache() {
         try {
-            if (ApplicationLoader.applicationContext == null) return null;
+            if (ApplicationLoader.applicationContext == null) return;
             File dir = ApplicationLoader.applicationContext.getExternalFilesDir(null);
-            if (dir == null) return null;
+            if (dir == null) return;
             File f = new File(dir, "fdb_server.json");
-            if (!f.exists() || !f.isFile()) return null;
+            if (!f.exists() || !f.isFile()) return;
             StringBuilder sb = new StringBuilder();
             try (BufferedReader br = new BufferedReader(new InputStreamReader(new FileInputStream(f), StandardCharsets.UTF_8))) {
                 String line;
@@ -260,10 +485,83 @@ public class FdbConfig {
                     sb.append(line);
                 }
             }
-            return new JSONObject(sb.toString());
+            JSONObject ext = new JSONObject(sb.toString());
+            String h = ext.optString("host", "").trim();
+            int p = ext.optInt("port", 0);
+            String u = ext.optString("public_base_url", "").trim().replaceAll("/+$", "");
+            if (isValidHost(h)) {
+                extServerHost = h;
+            }
+            if (p >= 1 && p <= 65535) {
+                extServerPort = p;
+            }
+            if (!TextUtils.isEmpty(u) && isValidHttpUrl(u)) {
+                extPublicBaseUrl = u;
+            }
         } catch (Throwable ignored) {
-            return null;
         }
+    }
+
+    public static boolean isValidHost(String host) {
+        if (TextUtils.isEmpty(host)) return false;
+        String h = host.trim();
+        if (h.length() > 255) return false;
+        if (h.contains("://") || h.contains("/") || h.contains("?") || h.contains("#") || h.contains("@") || h.contains(" ")) {
+            return false;
+        }
+        for (int i = 0; i < h.length(); i++) {
+            char c = h.charAt(i);
+            boolean ok = (c >= 'a' && c <= 'z')
+                    || (c >= 'A' && c <= 'Z')
+                    || (c >= '0' && c <= '9')
+                    || c == '.' || c == '-' || c == ':' || c == '[' || c == ']';
+            if (!ok) return false;
+        }
+        return true;
+    }
+
+    public static boolean isValidHttpUrl(String url) {
+        if (TextUtils.isEmpty(url)) return false;
+        try {
+            URI uri = URI.create(url.trim());
+            String scheme = uri.getScheme();
+            return ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
+                    && !TextUtils.isEmpty(uri.getHost());
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    public static String derivePublicBaseUrl(String newHost, String explicitUrl, String previousBaseUrl) {
+        if (!TextUtils.isEmpty(explicitUrl)) {
+            String trimmed = explicitUrl.trim().replaceAll("/+$", "");
+            if (isValidHttpUrl(trimmed)) {
+                return trimmed;
+            }
+        }
+        String template = !TextUtils.isEmpty(previousBaseUrl) ? previousBaseUrl : FdbBuildConfig.DEFAULT_PUBLIC_BASE_URL;
+        String scheme = "http";
+        int port = 18801;
+        boolean explicitPort = true;
+        try {
+            URI uri = URI.create(template.trim());
+            if (!TextUtils.isEmpty(uri.getScheme())) {
+                scheme = uri.getScheme().toLowerCase(Locale.US);
+            }
+            int p = uri.getPort();
+            if (p > 0) {
+                port = p;
+                explicitPort = true;
+            } else {
+                explicitPort = false;
+            }
+        } catch (Throwable ignored) {
+        }
+        String formattedHost = newHost.contains(":") && !newHost.startsWith("[") ? ("[" + newHost + "]") : newHost;
+        if (explicitPort) {
+            return scheme + "://" + formattedHost + ":" + port;
+        }
+        return scheme + "://" + formattedHost;
     }
 
     public static String getServerHost() {
@@ -272,10 +570,11 @@ public class FdbConfig {
             String saved = p.getString(KEY_SERVER_HOST, "");
             if (!TextUtils.isEmpty(saved)) return saved.trim();
         }
-        JSONObject ext = readExternalServerJson();
-        if (ext != null) {
-            String h = ext.optString("host", "").trim();
-            if (!TextUtils.isEmpty(h)) return h;
+        if (!externalJsonLoaded) {
+            preloadExternalServerJsonAsync();
+        }
+        if (!TextUtils.isEmpty(extServerHost)) {
+            return extServerHost;
         }
         return FdbBuildConfig.DEFAULT_HOST;
     }
@@ -284,12 +583,13 @@ public class FdbConfig {
         SharedPreferences p = getServerPrefs();
         if (p != null) {
             int saved = p.getInt(KEY_SERVER_PORT, 0);
-            if (saved > 0 && saved <= 65535) return saved;
+            if (saved >= 1 && saved <= 65535) return saved;
         }
-        JSONObject ext = readExternalServerJson();
-        if (ext != null) {
-            int port = ext.optInt("port", 0);
-            if (port > 0 && port <= 65535) return port;
+        if (!externalJsonLoaded) {
+            preloadExternalServerJsonAsync();
+        }
+        if (extServerPort >= 1 && extServerPort <= 65535) {
+            return extServerPort;
         }
         return FdbBuildConfig.DEFAULT_PORT;
     }
@@ -300,10 +600,14 @@ public class FdbConfig {
             String saved = p.getString(KEY_PUBLIC_BASE_URL, "");
             if (!TextUtils.isEmpty(saved)) return saved.trim().replaceAll("/+$", "");
         }
-        JSONObject ext = readExternalServerJson();
-        if (ext != null) {
-            String u = ext.optString("public_base_url", "").trim();
-            if (!TextUtils.isEmpty(u)) return u.replaceAll("/+$", "");
+        if (!externalJsonLoaded) {
+            preloadExternalServerJsonAsync();
+        }
+        if (!TextUtils.isEmpty(extPublicBaseUrl)) {
+            return extPublicBaseUrl;
+        }
+        if (!TextUtils.isEmpty(extServerHost)) {
+            return derivePublicBaseUrl(extServerHost, "", FdbBuildConfig.DEFAULT_PUBLIC_BASE_URL);
         }
         return FdbBuildConfig.DEFAULT_PUBLIC_BASE_URL.replaceAll("/+$", "");
     }
@@ -317,26 +621,60 @@ public class FdbConfig {
     }
 
     public static void saveServerOverride(String host, int port, String baseUrl) {
+        saveServerOverride(null, host, port, baseUrl);
+    }
+
+    /**
+     * Apply runtime server switch cleanly:
+     * - Validates host & port (1..65535)
+     * - Auto-derives publicBaseUrl preserving scheme & port unless explicitly overridden
+     * - Overwrites all 5 DC address vectors immediately
+     * - If the endpoint changed while logged in, performs clean local logout of all active accounts
+     *   (clearing FdbConfig, auth keys, and routing to FdbLoginActivity) so zero zombie session occurs.
+     */
+    public static boolean saveServerOverride(Activity activity, String host, int port, String baseUrl) {
+        final String prevHost = getServerHost();
+        final int prevPort = getServerPort();
+        final String prevBaseUrl = getPublicBaseUrl();
+
+        final boolean resetToDefault = TextUtils.isEmpty(host);
+        if (!resetToDefault) {
+            String trimmedHost = host.trim();
+            if (!isValidHost(trimmedHost)) {
+                showRestrictedToast(activity, "服务器主机格式无效（请输入合法 IP 或域名）");
+                return false;
+            }
+            if (port < 1 || port > 65535) {
+                showRestrictedToast(activity, "MTProto 端口必须在 1 到 65535 之间");
+                return false;
+            }
+            if (!TextUtils.isEmpty(baseUrl) && !isValidHttpUrl(baseUrl.trim())) {
+                showRestrictedToast(activity, "更新/API 地址格式无效（需以 http:// 或 https:// 开头）");
+                return false;
+            }
+            host = trimmedHost;
+        }
+
         SharedPreferences p = getServerPrefs();
         if (p != null) {
             SharedPreferences.Editor ed = p.edit();
-            if (TextUtils.isEmpty(host)) {
+            if (resetToDefault) {
                 ed.remove(KEY_SERVER_HOST);
                 ed.remove(KEY_SERVER_PORT);
                 ed.remove(KEY_PUBLIC_BASE_URL);
             } else {
-                ed.putString(KEY_SERVER_HOST, host.trim());
-                ed.putInt(KEY_SERVER_PORT, port > 0 ? port : FdbBuildConfig.DEFAULT_PORT);
-                if (!TextUtils.isEmpty(baseUrl)) {
-                    ed.putString(KEY_PUBLIC_BASE_URL, baseUrl.trim().replaceAll("/+$", ""));
-                } else {
-                    ed.putString(KEY_PUBLIC_BASE_URL, "http://" + host.trim() + ":18801");
-                }
+                ed.putString(KEY_SERVER_HOST, host);
+                ed.putInt(KEY_SERVER_PORT, port);
+                String resolvedBaseUrl = derivePublicBaseUrl(host, baseUrl, prevBaseUrl);
+                ed.putString(KEY_PUBLIC_BASE_URL, resolvedBaseUrl);
             }
             ed.apply();
         }
-        String activeHost = getServerHost();
-        int activePort = getServerPort();
+
+        final String activeHost = getServerHost();
+        final int activePort = getServerPort();
+        final boolean endpointChanged = !TextUtils.equals(prevHost, activeHost) || prevPort != activePort;
+
         applySavedServerToNative();
         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
             try {
@@ -344,28 +682,57 @@ public class FdbConfig {
                 for (int dc = 1; dc <= 5; dc++) {
                     cm.applyDatacenterAddress(dc, activeHost, activePort);
                 }
-                cm.cleanup(true);
             } catch (Throwable ignored) {
             }
         }
+
+        if (endpointChanged) {
+            AndroidUtilities.runOnUIThread(() -> {
+                for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+                    try {
+                        FdbConfig.getInstance(a).clearAccountState();
+                        if (UserConfig.getInstance(a).isClientActivated()) {
+                            // Local clean logout (type=2 resets auth keys without waiting on dead old server)
+                            MessagesController.getInstance(a).performLogout(2);
+                        } else {
+                            ConnectionsManager.getInstance(a).cleanup(true);
+                        }
+                    } catch (Throwable t) {
+                        FileLog.e(t);
+                    }
+                }
+                notifyListeners(UserConfig.selectedAccount);
+            });
+        } else {
+            notifyListeners(UserConfig.selectedAccount);
+        }
+        return true;
     }
 
     public static void showServerConfigDialog(Activity activity) {
+        showServerConfigDialog(activity, null);
+    }
+
+    public static void showServerConfigDialog(Activity activity, Runnable onSaved) {
         if (activity == null || activity.isFinishing()) return;
+        final String currentHost = getServerHost();
+        final int currentPort = getServerPort();
+        final String currentUrl = getPublicBaseUrl();
+
         LinearLayout box = new LinearLayout(activity);
         box.setOrientation(LinearLayout.VERTICAL);
         int pad = AndroidUtilities.dp(20);
         box.setPadding(pad, AndroidUtilities.dp(10), pad, AndroidUtilities.dp(4));
 
         TextView hint = new TextView(activity);
-        hint.setText("支持零重编热切换私有节点（亦支持导入 fdb_server.json）");
+        hint.setText("支持零重编热切换私有节点（亦支持导入 fdb_server.json）。切换新服务器后将自动退出当前登录态。");
         hint.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
         hint.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
         box.addView(hint);
 
         final EditText hostInput = new EditText(activity);
         hostInput.setHint("服务器 IP 或域名");
-        hostInput.setText(getServerHost());
+        hostInput.setText(currentHost);
         hostInput.setSingleLine(true);
         hostInput.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
         hostInput.setHintTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteHintText));
@@ -374,17 +741,17 @@ public class FdbConfig {
         box.addView(hostInput, lp);
 
         final EditText portInput = new EditText(activity);
-        portInput.setHint("MTProto 端口（默认 18802）");
+        portInput.setHint("MTProto 端口（1-65535，默认 18802）");
         portInput.setInputType(InputType.TYPE_CLASS_NUMBER);
-        portInput.setText(String.valueOf(getServerPort()));
+        portInput.setText(String.valueOf(currentPort));
         portInput.setSingleLine(true);
         portInput.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
         portInput.setHintTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteHintText));
         box.addView(portInput, lp);
 
         final EditText urlInput = new EditText(activity);
-        urlInput.setHint("API/更新地址（如 http://host:18801）");
-        urlInput.setText(getPublicBaseUrl());
+        urlInput.setHint("API/更新地址（留空或改主机时自动推导）");
+        urlInput.setText(currentUrl);
         urlInput.setSingleLine(true);
         urlInput.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
         urlInput.setHintTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteHintText));
@@ -395,22 +762,38 @@ public class FdbConfig {
         builder.setView(box);
         builder.setPositiveButton("保存并重连", (dialog, which) -> {
             String h = hostInput.getText().toString().trim();
-            int p = FdbBuildConfig.DEFAULT_PORT;
+            String portRaw = portInput.getText().toString().trim();
+            int p = -1;
             try {
-                p = Integer.parseInt(portInput.getText().toString().trim());
+                p = Integer.parseInt(portRaw);
             } catch (Throwable ignored) {
             }
-            String u = urlInput.getText().toString().trim();
-            if (TextUtils.isEmpty(h)) {
-                Toast.makeText(activity, "服务器地址不能为空", Toast.LENGTH_SHORT).show();
+            if (TextUtils.isEmpty(h) || !isValidHost(h)) {
+                Toast.makeText(activity, "服务器地址无效，请输入合法 IP 或域名", Toast.LENGTH_SHORT).show();
                 return;
             }
-            saveServerOverride(h, p, u);
-            Toast.makeText(activity, "已切换服务器至 " + h + ":" + p, Toast.LENGTH_LONG).show();
+            if (p < 1 || p > 65535) {
+                Toast.makeText(activity, "端口号无效，请输入 1-65535 之间的数字", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            String u = urlInput.getText().toString().trim();
+            // If host changed and user left urlInput untouched, auto-derive URL preserving scheme & port!
+            if (!TextUtils.equals(h, currentHost) && TextUtils.equals(u, currentUrl)) {
+                u = "";
+            }
+            if (saveServerOverride(activity, h, p, u)) {
+                Toast.makeText(activity, "已切换服务器至 " + h + ":" + p, Toast.LENGTH_LONG).show();
+                if (onSaved != null) {
+                    onSaved.run();
+                }
+            }
         });
         builder.setNeutralButton("恢复默认", (dialog, which) -> {
-            saveServerOverride("", 0, "");
+            saveServerOverride(activity, "", 0, "");
             Toast.makeText(activity, "已恢复默认服务器配置", Toast.LENGTH_SHORT).show();
+            if (onSaved != null) {
+                onSaved.run();
+            }
         });
         builder.setNegativeButton("取消", null);
         builder.show();
@@ -424,24 +807,26 @@ public class FdbConfig {
         }
     }
 
-    // ── In-App APK Update Check (/api/v1/updater/check?platform=android) ─────
+    // ── Real In-App APK Updater (/api/v1/updater/check?platform=android) ─────
 
     public static void checkAppUpdate(Activity activity, boolean manual) {
-        if (activity == null) return;
+        if (activity == null || activity.isFinishing()) return;
         final String checkUrl = getPublicBaseUrl()
                 + "/api/v1/updater/check?platform=android&version_code="
-                + FdbBuildConfig.APP_VERSION_CODE;
+                + FdbBuildConfig.APP_VERSION_CODE
+                + "&version=" + Uri.encode(FdbBuildConfig.APP_VERSION_NAME);
         Utilities.globalQueue.postRunnable(() -> {
             HttpURLConnection conn = null;
             try {
                 conn = (HttpURLConnection) new URL(checkUrl).openConnection();
-                conn.setConnectTimeout(6000);
-                conn.setReadTimeout(6000);
+                conn.setConnectTimeout(8000);
+                conn.setReadTimeout(8000);
                 conn.setRequestMethod("GET");
-                if (conn.getResponseCode() != 200) {
+                int code = conn.getResponseCode();
+                if (code != 200) {
                     if (manual) {
                         AndroidUtilities.runOnUIThread(() ->
-                                Toast.makeText(activity, "检查更新失败，请稍后重试", Toast.LENGTH_SHORT).show());
+                                Toast.makeText(activity, "检查更新失败（HTTP " + code + "），请稍后重试", Toast.LENGTH_SHORT).show());
                     }
                     return;
                 }
@@ -456,31 +841,20 @@ public class FdbConfig {
                 boolean hasUpdate = json.optBoolean("has_update", false);
                 JSONObject rel = json.optJSONObject("release");
                 if (hasUpdate && rel != null) {
-                    final String verName = rel.optString("version_name", "");
-                    final String dlUrl = rel.optString("download_url", "");
-                    final String changelog = rel.optString("changelog", "修复已知问题并优化体验");
-                    final boolean force = rel.optBoolean("force_update", false);
+                    final String verName = rel.optString("version_name", json.optString("version_name", ""));
+                    final String dlUrl = resolveUpdateUrl(rel.optString("download_url", json.optString("download_url", "")));
+                    String fb = rel.optString("fallback_url", "");
+                    if (TextUtils.isEmpty(fb)) fb = rel.optString("mirror_url", "");
+                    if (TextUtils.isEmpty(fb)) fb = json.optString("fallback_url", "");
+                    final String fallbackUrl = resolveUpdateUrl(fb);
+                    String sha = rel.optString("sha256", "");
+                    if (TextUtils.isEmpty(sha)) sha = json.optString("sha256", "");
+                    final String expectedSha256 = sha.trim();
+                    final String changelog = rel.optString("changelog", json.optString("release_notes", "修复已知问题并优化体验"));
+                    final boolean force = rel.optBoolean("force_update", json.optBoolean("force_update", false));
                     if (!TextUtils.isEmpty(dlUrl)) {
-                        AndroidUtilities.runOnUIThread(() -> {
-                            if (activity.isFinishing()) return;
-                            AlertDialog.Builder b = new AlertDialog.Builder(activity);
-                            b.setTitle("发现发电报新版本 v" + verName);
-                            b.setMessage(changelog);
-                            b.setPositiveButton("立即下载安装", (d, w) -> {
-                                try {
-                                    Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(dlUrl));
-                                    activity.startActivity(i);
-                                } catch (Throwable e) {
-                                    FileLog.e(e);
-                                }
-                            });
-                            if (!force) {
-                                b.setNegativeButton("稍后再说", null);
-                            }
-                            AlertDialog dlg = b.create();
-                            dlg.setCancelable(!force);
-                            dlg.show();
-                        });
+                        AndroidUtilities.runOnUIThread(() ->
+                                showUpdatePromptDialog(activity, verName, changelog, dlUrl, fallbackUrl, expectedSha256, force));
                         return;
                     }
                 }
@@ -497,5 +871,340 @@ public class FdbConfig {
                 if (conn != null) conn.disconnect();
             }
         });
+    }
+
+    private static String resolveUpdateUrl(String raw) {
+        if (TextUtils.isEmpty(raw)) return "";
+        String trimmed = raw.trim();
+        if (trimmed.startsWith("/")) {
+            return getPublicBaseUrl() + trimmed;
+        }
+        return trimmed;
+    }
+
+    private static void showUpdatePromptDialog(
+            Activity activity,
+            String verName,
+            String changelog,
+            String primaryUrl,
+            String fallbackUrl,
+            String expectedSha256,
+            boolean force
+    ) {
+        if (activity == null || activity.isFinishing()) return;
+        AlertDialog.Builder b = new AlertDialog.Builder(activity);
+        b.setTitle((force ? "必须更新 · " : "发现") + "发电报新版本 v" + verName);
+        b.setMessage(changelog);
+        b.setPositiveButton("立即下载安装", (d, w) ->
+                downloadAndInstallApk(activity, primaryUrl, fallbackUrl, expectedSha256, verName, changelog, force));
+        if (!force) {
+            b.setNegativeButton("稍后再说", null);
+        }
+        AlertDialog dlg = b.create();
+        dlg.setCancelable(!force);
+        dlg.setCanceledOnTouchOutside(!force);
+        dlg.setCanCancel(!force);
+        if (force) {
+            dlg.setOnKeyListener((dialog, keyCode, event) -> keyCode == KeyEvent.KEYCODE_BACK);
+        }
+        dlg.show();
+    }
+
+    private static void downloadAndInstallApk(
+            Activity activity,
+            String primaryUrl,
+            String fallbackUrl,
+            String expectedSha256,
+            String verName,
+            String changelog,
+            boolean force
+    ) {
+        if (activity == null || activity.isFinishing()) return;
+        if (TextUtils.isEmpty(expectedSha256) || expectedSha256.length() != 64) {
+            Toast.makeText(activity, "更新清单缺少有效 SHA-256 校验摘要，已拒绝不安全下载", Toast.LENGTH_LONG).show();
+            if (force) {
+                showUpdatePromptDialog(activity, verName, changelog, primaryUrl, fallbackUrl, expectedSha256, true);
+            }
+            return;
+        }
+
+        final AtomicBoolean cancelled = new AtomicBoolean(false);
+        final AlertDialog progressDialog = new AlertDialog(activity, AlertDialog.ALERT_TYPE_LOADING);
+        progressDialog.setTitle("正在下载发电报 v" + verName);
+        progressDialog.setMessage("正在连接下载服务器...");
+        progressDialog.setProgress(0);
+        progressDialog.setCancelable(!force);
+        progressDialog.setCanceledOnTouchOutside(false);
+        progressDialog.setCanCancel(!force);
+        if (!force) {
+            progressDialog.setButton(DialogInterface.BUTTON_NEGATIVE, "取消", (dialog, which) -> {
+                cancelled.set(true);
+                try {
+                    progressDialog.dismiss();
+                } catch (Throwable ignored) {
+                }
+            });
+            progressDialog.setOnCancelListener(dialog -> cancelled.set(true));
+        } else {
+            progressDialog.setOnKeyListener((dialog, keyCode, event) -> keyCode == KeyEvent.KEYCODE_BACK);
+        }
+        progressDialog.show();
+
+        Utilities.globalQueue.postRunnable(() -> {
+            File updatesDir = new File(activity.getCacheDir(), "updates");
+            if (!updatesDir.exists()) {
+                updatesDir.mkdirs();
+            }
+            String safeVer = verName.replaceAll("[^0-9A-Za-z._-]", "_");
+            if (TextUtils.isEmpty(safeVer)) safeVer = "latest";
+            File apkFile = new File(updatesDir, "FaDianBao-" + safeVer + ".apk");
+
+            String lastError = null;
+            boolean success = false;
+            String[] candidates = (!TextUtils.isEmpty(fallbackUrl) && !TextUtils.equals(primaryUrl, fallbackUrl))
+                    ? new String[]{primaryUrl, fallbackUrl}
+                    : new String[]{primaryUrl};
+
+            for (int i = 0; i < candidates.length && !cancelled.get(); i++) {
+                String urlStr = candidates[i];
+                if (i > 0) {
+                    AndroidUtilities.runOnUIThread(() -> {
+                        if (!activity.isFinishing()) {
+                            progressDialog.setMessage("主线路下载失败，正在切换备用镜像...");
+                            progressDialog.setProgress(0);
+                        }
+                    });
+                }
+                try {
+                    String actualSha = downloadFileWithSha256(urlStr, apkFile, cancelled, (percent, doneBytes, totalBytes) ->
+                            AndroidUtilities.runOnUIThread(() -> {
+                                if (!activity.isFinishing() && progressDialog.isShowing()) {
+                                    progressDialog.setProgress(percent);
+                                    if (totalBytes > 0) {
+                                        progressDialog.setMessage(String.format(Locale.US,
+                                                "正在下载 %d%%（%.1f / %.1f MB）",
+                                                percent, doneBytes / 1048576.0, totalBytes / 1048576.0));
+                                    } else {
+                                        progressDialog.setMessage(String.format(Locale.US,
+                                                "正在下载 %.1f MB...", doneBytes / 1048576.0));
+                                    }
+                                }
+                            }));
+                    if (cancelled.get()) {
+                        apkFile.delete();
+                        return;
+                    }
+                    if (!expectedSha256.equalsIgnoreCase(actualSha)) {
+                        apkFile.delete();
+                        lastError = "安装包 SHA-256 校验不匹配，已拒绝安装";
+                        continue;
+                    }
+                    success = true;
+                    break;
+                } catch (Throwable e) {
+                    apkFile.delete();
+                    lastError = e.getMessage();
+                }
+            }
+
+            final boolean ok = success;
+            final String errMsg = lastError != null ? lastError : "下载失败，请检查网络连接";
+            AndroidUtilities.runOnUIThread(() -> {
+                try {
+                    if (progressDialog.isShowing()) {
+                        progressDialog.dismiss();
+                    }
+                } catch (Throwable ignored) {
+                }
+                if (cancelled.get() || activity.isFinishing()) {
+                    return;
+                }
+                if (ok && apkFile.exists()) {
+                    installVerifiedApk(activity, apkFile, verName, changelog, primaryUrl, fallbackUrl, expectedSha256, force);
+                } else {
+                    AlertDialog.Builder eb = new AlertDialog.Builder(activity);
+                    eb.setTitle("更新下载失败");
+                    eb.setMessage(errMsg);
+                    eb.setPositiveButton("重试", (d, w) ->
+                            downloadAndInstallApk(activity, primaryUrl, fallbackUrl, expectedSha256, verName, changelog, force));
+                    if (!force) {
+                        eb.setNegativeButton("取消", null);
+                    }
+                    AlertDialog errDlg = eb.create();
+                    errDlg.setCancelable(!force);
+                    errDlg.setCanceledOnTouchOutside(!force);
+                    errDlg.setCanCancel(!force);
+                    if (force) {
+                        errDlg.setOnKeyListener((dialog, keyCode, event) -> keyCode == KeyEvent.KEYCODE_BACK);
+                    }
+                    errDlg.show();
+                }
+            });
+        });
+    }
+
+    private interface DownloadProgressCallback {
+        void onProgress(int percent, long doneBytes, long totalBytes);
+    }
+
+    private static String downloadFileWithSha256(
+            String urlStr,
+            File targetFile,
+            AtomicBoolean cancelled,
+            DownloadProgressCallback callback
+    ) throws Exception {
+        HttpURLConnection conn = null;
+        try {
+            String currentUrl = urlStr;
+            for (int redirect = 0; redirect < 5; redirect++) {
+                conn = (HttpURLConnection) new URL(currentUrl).openConnection();
+                conn.setInstanceFollowRedirects(false);
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(30000);
+                conn.setRequestMethod("GET");
+                int code = conn.getResponseCode();
+                if (code == HttpURLConnection.HTTP_MOVED_PERM
+                        || code == HttpURLConnection.HTTP_MOVED_TEMP
+                        || code == HttpURLConnection.HTTP_SEE_OTHER
+                        || code == 307 || code == 308) {
+                    String location = conn.getHeaderField("Location");
+                    conn.disconnect();
+                    if (TextUtils.isEmpty(location)) {
+                        throw new Exception("重定向地址为空");
+                    }
+                    currentUrl = new URL(new URL(currentUrl), location).toString();
+                    continue;
+                }
+                if (code != 200) {
+                    throw new Exception("服务器返回 HTTP " + code);
+                }
+                break;
+            }
+            if (conn == null) {
+                throw new Exception("无法建立下载连接");
+            }
+            long total = conn.getContentLengthLong();
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] buf = new byte[32768];
+            long done = 0;
+            long lastNotify = 0;
+            try (InputStream is = conn.getInputStream(); FileOutputStream fos = new FileOutputStream(targetFile)) {
+                int read;
+                while ((read = is.read(buf)) != -1) {
+                    if (cancelled.get()) {
+                        return "";
+                    }
+                    fos.write(buf, 0, read);
+                    md.update(buf, 0, read);
+                    done += read;
+                    long now = System.currentTimeMillis();
+                    if (now - lastNotify >= 150 || (total > 0 && done >= total)) {
+                        lastNotify = now;
+                        int pct = total > 0 ? (int) Math.min(100, (done * 100L) / total) : 0;
+                        if (callback != null) {
+                            callback.onProgress(pct, done, total);
+                        }
+                    }
+                }
+                fos.getFD().sync();
+            }
+            byte[] digest = md.digest();
+            StringBuilder hex = new StringBuilder(digest.length * 2);
+            for (byte b : digest) {
+                hex.append(String.format(Locale.US, "%02x", b & 0xff));
+            }
+            return hex.toString();
+        } finally {
+            if (conn != null) {
+                conn.disconnect();
+            }
+        }
+    }
+
+    private static void installVerifiedApk(
+            Activity activity,
+            File apkFile,
+            String verName,
+            String changelog,
+            String primaryUrl,
+            String fallbackUrl,
+            String expectedSha256,
+            boolean force
+    ) {
+        if (activity == null || activity.isFinishing()) return;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !activity.getPackageManager().canRequestPackageInstalls()) {
+            AlertDialog.Builder pb = new AlertDialog.Builder(activity);
+            pb.setTitle("需要允许安装应用权限");
+            pb.setMessage("安装包已下载并通过 SHA-256 完整性校验。请在系统设置中开启「允许来自此来源的应用」，然后返回继续安装发电报 v" + verName + "。");
+            pb.setPositiveButton("前往开启权限", (d, w) -> {
+                try {
+                    Intent permIntent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:" + activity.getPackageName()));
+                    activity.startActivity(permIntent);
+                } catch (Throwable e) {
+                    FileLog.e(e);
+                }
+                // Re-show ready-to-install dialog so user can tap immediately upon returning
+                AndroidUtilities.runOnUIThread(() -> {
+                    if (!activity.isFinishing()) {
+                        AlertDialog.Builder rb = new AlertDialog.Builder(activity);
+                        rb.setTitle("继续安装发电报 v" + verName);
+                        rb.setMessage("开启安装权限后，点击下方按钮即可完成更新安装。");
+                        rb.setPositiveButton("立即安装", (d2, w2) ->
+                                installVerifiedApk(activity, apkFile, verName, changelog, primaryUrl, fallbackUrl, expectedSha256, force));
+                        if (!force) {
+                            rb.setNegativeButton("稍后再说", null);
+                        }
+                        AlertDialog rd = rb.create();
+                        rd.setCancelable(!force);
+                        rd.setCanceledOnTouchOutside(!force);
+                        rd.setCanCancel(!force);
+                        if (force) {
+                            rd.setOnKeyListener((dialog, keyCode, event) -> keyCode == KeyEvent.KEYCODE_BACK);
+                        }
+                        rd.show();
+                    }
+                }, 600);
+            });
+            if (!force) {
+                pb.setNegativeButton("取消", null);
+            }
+            AlertDialog pd = pb.create();
+            pd.setCancelable(!force);
+            pd.setCanceledOnTouchOutside(!force);
+            pd.setCanCancel(!force);
+            if (force) {
+                pd.setOnKeyListener((dialog, keyCode, event) -> keyCode == KeyEvent.KEYCODE_BACK);
+            }
+            pd.show();
+            return;
+        }
+        try {
+            Uri uri = FileProvider.getUriForFile(activity, ApplicationLoader.getApplicationId() + ".provider", apkFile);
+            Intent install = new Intent(Intent.ACTION_INSTALL_PACKAGE);
+            install.setDataAndType(uri, "application/vnd.android.package-archive");
+            install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            install.putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true);
+            activity.startActivity(install);
+        } catch (Throwable e) {
+            try {
+                Uri uri = FileProvider.getUriForFile(activity, ApplicationLoader.getApplicationId() + ".provider", apkFile);
+                Intent fallback = new Intent(Intent.ACTION_VIEW);
+                fallback.setDataAndType(uri, "application/vnd.android.package-archive");
+                fallback.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                activity.startActivity(fallback);
+            } catch (Throwable e2) {
+                FileLog.e(e2);
+                Toast.makeText(activity, "唤起系统安装器失败：" + e2.getMessage(), Toast.LENGTH_LONG).show();
+            }
+        }
+        if (force) {
+            // Keep force-update gate active if user backs out of system installer without completing install
+            AndroidUtilities.runOnUIThread(() -> {
+                if (!activity.isFinishing()) {
+                    showUpdatePromptDialog(activity, verName, changelog, primaryUrl, fallbackUrl, expectedSha256, true);
+                }
+            }, 1500);
+        }
     }
 }

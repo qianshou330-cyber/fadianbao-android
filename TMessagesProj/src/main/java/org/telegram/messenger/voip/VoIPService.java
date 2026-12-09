@@ -1409,6 +1409,17 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 	}
 
 	public void setVideoState(boolean screencast, int state) {
+		if (state == Instance.VIDEO_STATE_ACTIVE) {
+			org.telegram.messenger.FdbConfig fdb = org.telegram.messenger.FdbConfig.getInstance(currentAccount);
+			if (screencast && !fdb.allowScreenShare()) {
+				org.telegram.messenger.FdbConfig.showRestrictedToast(this, "管理员已关闭屏幕共享功能");
+				return;
+			}
+			if (!screencast && !fdb.allowVideoCall()) {
+				org.telegram.messenger.FdbConfig.showRestrictedToast(this, "管理员已关闭视频通话摄像头功能");
+				return;
+			}
+		}
 		int index = screencast ? CAPTURE_DEVICE_SCREEN : CAPTURE_DEVICE_CAMERA;
 		int trueIndex = groupCall != null ? index : CAPTURE_DEVICE_CAMERA;
 		if (tgVoip[trueIndex] == null) {

@@ -11991,8 +11991,7 @@ public class MessageObject {
     }
 
     public boolean canForwardMessage() {
-        FdbConfig fdb = FdbConfig.getInstance(currentAccount);
-        if (!fdb.isAllowed("allow_forward_messages") || fdb.isAllowed("global_protect_content")) {
+        if (!FdbConfig.getInstance(currentAccount).isForwardAllowed()) {
             return false;
         }
         if (isQuickReply()) return false;
@@ -12001,10 +12000,13 @@ public class MessageObject {
     }
 
     public boolean canEditMedia() {
+        if (!FdbConfig.getInstance(currentAccount).allowMessageEdit()) {
+            return false;
+        }
         if (isSecretMedia() || isEphemeralAndNotWelcome()) {
             return false;
         } else if (getMedia(messageOwner) instanceof TLRPC.TL_messageMediaPhoto) {
-            return true;
+            return FdbConfig.getInstance(currentAccount).allowSendImage();
         } else if (getMedia(messageOwner) instanceof TLRPC.TL_messageMediaDocument) {
             return !isVoice() && !isSticker() && !isAnimatedSticker() && !isRoundVideo();
         } else if (isMediaEmpty()) {
@@ -12018,6 +12020,9 @@ public class MessageObject {
     }
 
     public static boolean canEditMessageAnytime(int currentAccount, TLRPC.Message message, TLRPC.Chat chat) {
+        if (!FdbConfig.getInstance(currentAccount).allowMessageEdit()) {
+            return false;
+        }
         if (message == null || message.peer_id == null || getMedia(message) != null && (isRoundVideoDocument(getMedia(message).document) || isStickerDocument(getMedia(message).document) || isAnimatedStickerDocument(getMedia(message).document, true)) || message.action != null && !(message.action instanceof TLRPC.TL_messageActionEmpty) || isForwardedMessage(message) || message.via_bot_id != 0 || message.id < 0) {
             return false;
         }
@@ -12058,6 +12063,9 @@ public class MessageObject {
     }
 
     public static boolean canEditMessage(int currentAccount, TLRPC.Message message, TLRPC.Chat chat, boolean scheduled) {
+        if (!FdbConfig.getInstance(currentAccount).allowMessageEdit()) {
+            return false;
+        }
         if (scheduled && message.date < ConnectionsManager.getInstance(currentAccount).getCurrentTime() - 60) {
             return false;
         }
@@ -12132,7 +12140,7 @@ public class MessageObject {
     }
 
     public boolean canDeleteMessage(boolean inScheduleMode, TLRPC.Chat chat) {
-        if (!FdbConfig.getInstance(currentAccount).isAllowed("allow_message_recall")) {
+        if (!FdbConfig.getInstance(currentAccount).allowMessageRecall()) {
             return false;
         }
         return (
@@ -12142,6 +12150,9 @@ public class MessageObject {
     }
 
     public static boolean canDeleteMessage(int currentAccount, boolean inScheduleMode, TLRPC.Message message, TLRPC.Chat chat) {
+        if (!FdbConfig.getInstance(currentAccount).allowMessageRecall()) {
+            return false;
+        }
         if (message == null) {
             return false;
         }

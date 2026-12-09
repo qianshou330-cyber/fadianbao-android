@@ -4452,8 +4452,14 @@ public class ChatActivityEnterView extends FrameLayout implements
                     dictRefreshHoldMode(); // [DICT-HOLD] the press decides with today's config / Premium, not the chat-open one
                     TLRPC.Chat chat = parentFragment == null ? null : parentFragment.getCurrentChat();
                     TLRPC.UserFull userFull = parentFragment == null ? userInfo : parentFragment.getCurrentUserInfo();
-                    if (!dictHoldMode && (chat != null && !(ChatObject.canSendVoice(chat) || (ChatObject.canSendRoundVideo(chat) && hasRecordVideo)) || userFull != null && userFull.voice_messages_forbidden)) {
-                        delegate.needShowMediaBanHint();
+                    final org.telegram.messenger.FdbConfig fdb = org.telegram.messenger.FdbConfig.getInstance(currentAccount);
+                    boolean fdbAvForbidden = !(fdb.allowSendVoice() || (fdb.allowSendVideo() && hasRecordVideo));
+                    if (!dictHoldMode && (fdbAvForbidden || (chat != null && !(ChatObject.canSendVoice(chat) || (ChatObject.canSendRoundVideo(chat) && hasRecordVideo)) || userFull != null && userFull.voice_messages_forbidden))) {
+                        if (fdbAvForbidden) {
+                            org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "管理员已禁止发送语音或圆形视频消息");
+                        } else {
+                            delegate.needShowMediaBanHint();
+                        }
                         return true;
                     }
 
@@ -10950,11 +10956,12 @@ public class ChatActivityEnterView extends FrameLayout implements
     }
 
     public void updateRecordButton(TLRPC.Chat chat, TLRPC.UserFull userFull) {
+        final org.telegram.messenger.FdbConfig fdb = org.telegram.messenger.FdbConfig.getInstance(currentAccount);
         emojiButtonRestricted = false;
-        stickersEnabled = true;
+        stickersEnabled = fdb.allowStickersAndGif();
         sendPlainEnabled = true;
-        sendRoundEnabled = true;
-        sendVoiceEnabled = true;
+        sendRoundEnabled = fdb.allowSendVideo();
+        sendVoiceEnabled = fdb.allowSendVoice();
 
         if (chat != null) {
             audioVideoButtonContainerForbidden = !(ChatObject.canSendVoice(chat) || (ChatObject.canSendRoundVideo(chat) && hasRecordVideo));
@@ -10970,16 +10977,24 @@ public class ChatActivityEnterView extends FrameLayout implements
             }
             sendRoundEnabled = ChatObject.canSendRoundVideo(chat);
             sendVoiceEnabled = ChatObject.canSendVoice(chat);
-        } else if (userFull != null) {
-            audioVideoButtonContainerForbidden = userFull.voice_messages_forbidden;
-            userInfo = userFull;
+        } else {
+            boolean userVoiceForbidden = userFull != null && userFull.voice_messages_forbidden;
+            sendVoiceEnabled = fdb.allowSendVoice() && !userVoiceForbidden;
+            sendRoundEnabled = fdb.allowSendVideo() && !userVoiceForbidden;
+            audioVideoButtonContainerForbidden = !(sendVoiceEnabled || (sendRoundEnabled && hasRecordVideo));
+            if (emojiView != null) {
+                emojiView.setStickersBanned(false, !stickersEnabled, dialog_id);
+            }
+            if (userFull != null) {
+                userInfo = userFull;
+            }
         }
         // [DICT-HOLD] forbidden voice → the dictation button where a model for the keyboard's languages exists; round
         // videos, where allowed (a group may forbid voices only), stay the button's other mode
-        if (chat != null || userFull != null) {
+        if (chat != null || userFull != null || audioVideoButtonContainerForbidden) {
             dictAvForbidden = audioVideoButtonContainerForbidden;
-            dictVoiceForbidden = chat != null ? !ChatObject.canSendVoice(chat) : userFull.voice_messages_forbidden; // a user's forbids both
-            dictVideoAllowed = chat != null && ChatObject.canSendRoundVideo(chat) && hasRecordVideo;
+            dictVoiceForbidden = !sendVoiceEnabled;
+            dictVideoAllowed = sendRoundEnabled && hasRecordVideo;
         }
         dictHoldMode = dictVoiceForbidden && sendPlainEnabled && !isLiveComment && org.telegram.ui.Dictation.Dictation.canReplaceVoice(getContext());
         audioVideoButtonContainerForbidden = dictAvForbidden && !dictHoldMode;
@@ -12369,7 +12384,7 @@ public class ChatActivityEnterView extends FrameLayout implements
                 sendButton.setEffect(effectId = 0);
                 applyStoryToSendMessageParams(params);
                 params.invert_media = parentFragment != null && parentFragment.messagePreviewParams != null && parentFragment.messagePreviewParams.webpageTop;
-                if (parentFragment != null && parentFragment.getCurrentChat() != null && !ChatObject.canSendEmbed(parentFragment.getCurrentChat())) {
+                if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowLinkPreview() || (parentFragment != null && parentFragment.getCurrentChat() != null && !ChatObject.canSendEmbed(parentFragment.getCurrentChat()))) {
                     params.searchLinks = false;
                     params.mediaWebPage = null;
                 } else if (messageWebPage instanceof TLRPC.TL_webPagePending) {

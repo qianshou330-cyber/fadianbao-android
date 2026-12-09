@@ -7,6 +7,6 @@ public final class FdbBuildConfig {
     public static final String DEFAULT_HOST = "127.0.0.1";
     public static final int DEFAULT_PORT = 18802;
     public static final String DEFAULT_PUBLIC_BASE_URL = "http://127.0.0.1:18801";
-    public static final String APP_VERSION_NAME = "4.0.1";
-    public static final int APP_VERSION_CODE = 4000001;
+    public static final String APP_VERSION_NAME = "4.0.2";
+    public static final int APP_VERSION_CODE = 4000002;
 }

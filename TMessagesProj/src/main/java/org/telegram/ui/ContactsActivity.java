@@ -494,6 +494,10 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
                             AccountFrozenAlert.show(currentAccount);
                             return;
                         }
+                        if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowAddContact()) {
+                            org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "管理员已关闭添加联系人功能");
+                            return;
+                        }
                         NewContactBottomSheet activity = new NewContactBottomSheet(ContactsActivity.this, getContext());
                         activity.setInitialPhoneNumber(str, true);
                         activity.show();
@@ -566,6 +570,10 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
                         }
                     } else {
                         if (row == 0) {
+                            if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowCreateGroup()) {
+                                org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "管理员已关闭新建群组功能");
+                                return;
+                            }
                             if (MessagesController.getInstance(currentAccount).isFrozen()) {
                                 AccountFrozenAlert.show(currentAccount);
                                 return;
@@ -573,6 +581,10 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
                             Bundle args = new Bundle();
                             presentFragment(new GroupCreateActivity(args), false);
                         } else if (row == 1) {
+                            if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowCreateChannel()) {
+                                org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "管理员已关闭新建频道功能");
+                                return;
+                            }
                             if (MessagesController.getInstance(currentAccount).isFrozen()) {
                                 AccountFrozenAlert.show(currentAccount);
                                 return;
@@ -766,6 +778,10 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
             floatingButton.setOnClickListener(v -> {
                 if (MessagesController.getInstance(currentAccount).isFrozen()) {
                     AccountFrozenAlert.show(currentAccount);
+                    return;
+                }
+                if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowAddContact()) {
+                    org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "管理员已关闭添加联系人功能");
                     return;
                 }
                 new NewContactBottomSheet(ContactsActivity.this, getContext()).show();

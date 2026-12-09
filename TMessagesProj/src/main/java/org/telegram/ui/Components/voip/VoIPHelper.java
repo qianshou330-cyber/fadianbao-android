@@ -75,6 +75,29 @@ public class VoIPHelper {
 	private static final int VOIP_SUPPORT_ID = 4244000;
 
 	public static void startCall(TLRPC.User user, boolean videoCall, boolean canVideoCall, final Activity activity, TLRPC.UserFull userFull, AccountInstance accountInstance) {
+		int acc = accountInstance == null ? UserConfig.selectedAccount : accountInstance.getCurrentAccount();
+		org.telegram.messenger.FdbConfig fdb = org.telegram.messenger.FdbConfig.getInstance(acc);
+		if (videoCall) {
+			if (!fdb.allowVideoCall()) {
+				org.telegram.messenger.FdbConfig.showRestrictedToast(activity, "管理员已关闭视频通话功能");
+				return;
+			}
+		} else {
+			if (!fdb.allowVoiceCall()) {
+				org.telegram.messenger.FdbConfig.showRestrictedToast(activity, "管理员已关闭语音通话功能");
+				return;
+			}
+		}
+		if (!fdb.allowVideoCall()) {
+			canVideoCall = false;
+		}
+		if (user != null && !fdb.allowStrangerDm() && user.id != UserConfig.getInstance(acc).getClientUserId()) {
+			boolean isContact = ContactsController.getInstance(acc).contactsDict.containsKey(user.id) || user.contact;
+			if (!isContact && !user.bot && !user.support) {
+				org.telegram.messenger.FdbConfig.showRestrictedToast(activity, "管理员已禁止向非联系人发起通话");
+				return;
+			}
+		}
 		if (accountInstance == null ? MessagesController.getInstance(UserConfig.selectedAccount).isFrozen() : accountInstance.getMessagesController().isFrozen()) {
 			AccountFrozenAlert.show(accountInstance == null ? UserConfig.selectedAccount : accountInstance.getCurrentAccount());
 			return;
@@ -128,6 +151,11 @@ public class VoIPHelper {
 
 	public static void startCall(TLRPC.Chat chat, TLRPC.InputPeer peer, String hash, boolean createCall, Boolean checkJoiner, Activity activity, BaseFragment fragment, AccountInstance accountInstance) {
 		if (activity == null) {
+			return;
+		}
+		int acc = accountInstance == null ? UserConfig.selectedAccount : accountInstance.getCurrentAccount();
+		if (!org.telegram.messenger.FdbConfig.getInstance(acc).allowGroupCall()) {
+			org.telegram.messenger.FdbConfig.showRestrictedToast(activity, "管理员已关闭群组语音/视频会议功能");
 			return;
 		}
 		if (ConnectionsManager.getInstance(UserConfig.selectedAccount).getConnectionState() != ConnectionsManager.ConnectionStateConnected) {

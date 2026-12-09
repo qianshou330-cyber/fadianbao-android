@@ -885,6 +885,10 @@ public class ReportBottomSheet extends BottomSheet {
         Utilities.Callback<Boolean> whenDone
     ) {
         if (context == null || messageIds == null) return;
+        if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowUserReports()) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(context, "管理员已禁止举报功能");
+            return;
+        }
         final boolean[] done = new boolean[] { false };
         final TLMethod<TLRPC.ReportResult> request;
         if (stories) {

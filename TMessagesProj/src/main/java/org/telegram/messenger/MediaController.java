@@ -6004,6 +6004,10 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
     }
 
     public static void saveFile(String fullPath, Context context, final int type, final String name, final String mime, final Utilities.Callback<Uri> onSaved, boolean showProgress) {
+        if (FdbConfig.getInstance(UserConfig.selectedAccount).isMediaDownloadRestricted()) {
+            FdbConfig.showRestrictedToast(context, "管理员已禁止保存媒体与文件到本地");
+            return;
+        }
         if (fullPath == null || context == null) {
             return;
         }
@@ -6174,6 +6178,10 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
     }
 
     public static void saveFile(String fullPath, String liveVideoPath, Context context, final Utilities.Callback<Uri> onSaved) {
+        if (FdbConfig.getInstance(UserConfig.selectedAccount).isMediaDownloadRestricted()) {
+            FdbConfig.showRestrictedToast(context, "管理员已禁止保存媒体与文件到本地");
+            return;
+        }
         if (TextUtils.isEmpty(fullPath) || TextUtils.isEmpty(liveVideoPath) || context == null) {
             return;
         }

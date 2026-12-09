@@ -87,14 +87,19 @@ abstract class GenerateLocalizationUtilsJavaTask : DefaultTask() {
                 java.appendLine()
                 java.appendLine("        switch (language) {")
 
+                val emittedLanguages = HashSet<String>()
                 for (tag in languageTags) {
                     if (!tag.contains('-')) {
+                        emittedLanguages.add(tag)
                         java.append("            case \"")
                         java.append(escapeJavaString(tag))
                         java.append("\": return \"")
                         java.append(getLocalizationAssetName(tag))
                         java.appendLine("\";")
                     }
+                }
+                if (!emittedLanguages.contains("zh") && languageTags.contains("zh-CN")) {
+                    java.appendLine("            case \"zh\": return \"localization_zh_cn.bin\";")
                 }
 
                 java.appendLine("            default: return null;")

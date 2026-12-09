@@ -636,7 +636,7 @@ public class DialogStoriesCell extends FrameLayout implements NotificationCenter
         }
 
         if (!hasOverlayText) {
-            titleView.setText(currentTitle, animated && !LocaleController.isRTL);
+            titleView.setText(TextUtils.isEmpty(currentTitle) ? getString(R.string.AppName) : currentTitle, animated && !LocaleController.isRTL);
         }
 
         animatorHasTitleText.setValue(!TextUtils.isEmpty(currentTitle) || hasOverlayText, animated);
@@ -1315,7 +1315,7 @@ public class DialogStoriesCell extends FrameLayout implements NotificationCenter
         } else {
             hasOverlayText = false;
             overlayTextId = 0;
-            titleView.setText(currentTitle, !LocaleController.isRTL);
+            titleView.setText(TextUtils.isEmpty(currentTitle) ? getString(R.string.AppName) : currentTitle, !LocaleController.isRTL);
         }
 
         animatorHasTitleText.setValue(hasOverlayText, true);
@@ -2225,16 +2225,18 @@ public class DialogStoriesCell extends FrameLayout implements NotificationCenter
         final float progress = MathUtils.clamp(Math.min(collapsedProgress, collapsedProgress2), 0, 1);
         final float titleVisibility = animatorHasTitleText.getFloatValue();
         final float logoVisibility = 1f - titleVisibility;
-        final float titleAlpha = titleVisibility * progress;
         final float logoAlpha = logoVisibility * progress;
 
         if (titleView != null) {
-            titleView.setAlpha(titleAlpha);
-            titleView.setVisibility(titleAlpha > 0 ? VISIBLE : GONE);
+            if (TextUtils.isEmpty(titleView.getText())) {
+                titleView.setText(getString(R.string.AppName), false);
+            }
+            titleView.setAlpha(progress);
+            titleView.setVisibility(progress > 0 ? VISIBLE : GONE);
         }
         if (telegramLogoView != null) {
-            telegramLogoView.setAlpha(logoAlpha);
-            telegramLogoView.setVisibility(logoAlpha > 0 ? VISIBLE : GONE);
+            telegramLogoView.setAlpha(0f);
+            telegramLogoView.setVisibility(GONE);
         }
         if (emojiStatusView != null) {
             emojiStatusView.setAlpha(logoAlpha);

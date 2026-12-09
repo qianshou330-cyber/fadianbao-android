@@ -109,6 +109,9 @@ public class TranslateController extends BaseController {
     private Boolean contextTranslateEnabled;
 
     public boolean isChatTranslateEnabled() {
+        if (!FdbConfig.getInstance(currentAccount).allowMessageTranslate()) {
+            return false;
+        }
         if (!getMessagesController().isTranslationsAutoEnabled()) {
             return false;
         }
@@ -119,6 +122,9 @@ public class TranslateController extends BaseController {
     }
 
     public boolean isContextTranslateEnabled() {
+        if (!FdbConfig.getInstance(currentAccount).allowMessageTranslate()) {
+            return false;
+        }
         if (!getMessagesController().isTranslationsManualEnabled()) {
             return false;
         }

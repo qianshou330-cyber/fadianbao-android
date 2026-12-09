@@ -160,27 +160,66 @@ void ConnectionSocket::openConnection(std::string address, uint16_t port, std::s
         }
     } else {
         proxyAuthState = 0;
-        if ((socketFd = socket(ipv6 ? AF_INET6 : AF_INET, SOCK_STREAM, 0)) < 0) {
-            if (LOGS_ENABLED) DEBUG_E("connection(%p) can't create socket", this);
-            closeSocket(1, -1);
-            return;
-        }
+        bool needsDns = false;
         if (ipv6) {
             socketAddress6.sin6_family = AF_INET6;
             socketAddress6.sin6_port = htons(port);
             if (inet_pton(AF_INET6, address.c_str(), &socketAddress6.sin6_addr.s6_addr) != 1) {
-                if (LOGS_ENABLED) DEBUG_E("connection(%p) bad ipv6 %s", this, address.c_str());
-                closeSocket(1, -1);
-                return;
+                needsDns = true;
             }
         } else {
             socketAddress.sin_family = AF_INET;
             socketAddress.sin_port = htons(port);
             if (inet_pton(AF_INET, address.c_str(), &socketAddress.sin_addr.s_addr) != 1) {
-                if (LOGS_ENABLED) DEBUG_E("connection(%p) bad ipv4 %s", this, address.c_str());
+                needsDns = true;
+            }
+        }
+        if (needsDns) {
+            struct addrinfo hints;
+            memset(&hints, 0, sizeof(hints));
+            hints.ai_family = AF_UNSPEC;
+            hints.ai_socktype = SOCK_STREAM;
+            struct addrinfo *res = nullptr;
+            std::string portStr = std::to_string(port);
+            if (getaddrinfo(address.c_str(), portStr.c_str(), &hints, &res) != 0 || res == nullptr) {
+                if (LOGS_ENABLED) DEBUG_E("connection(%p) can't resolve host %s", this, address.c_str());
                 closeSocket(1, -1);
                 return;
             }
+            bool picked = false;
+            for (int pass = 0; pass < 2 && !picked; pass++) {
+                for (struct addrinfo *p = res; p != nullptr; p = p->ai_next) {
+                    if (pass == 0 && ((ipv6 && p->ai_family != AF_INET6) || (!ipv6 && p->ai_family != AF_INET))) {
+                        continue;
+                    }
+                    if (p->ai_family == AF_INET) {
+                        memcpy(&socketAddress, p->ai_addr, sizeof(sockaddr_in));
+                        socketAddress.sin_family = AF_INET;
+                        socketAddress.sin_port = htons(port);
+                        ipv6 = false;
+                        picked = true;
+                        break;
+                    } else if (p->ai_family == AF_INET6) {
+                        memcpy(&socketAddress6, p->ai_addr, sizeof(sockaddr_in6));
+                        socketAddress6.sin6_family = AF_INET6;
+                        socketAddress6.sin6_port = htons(port);
+                        ipv6 = true;
+                        picked = true;
+                        break;
+                    }
+                }
+            }
+            freeaddrinfo(res);
+            if (!picked) {
+                if (LOGS_ENABLED) DEBUG_E("connection(%p) resolved host %s has no usable address", this, address.c_str());
+                closeSocket(1, -1);
+                return;
+            }
+        }
+        if ((socketFd = socket(ipv6 ? AF_INET6 : AF_INET, SOCK_STREAM, 0)) < 0) {
+            if (LOGS_ENABLED) DEBUG_E("connection(%p) can't create socket", this);
+            closeSocket(1, -1);
+            return;
         }
         uint32_t tempBuffLength;
         if (secret.size() > 17 && secret[0] == '\xee') {

@@ -259,6 +259,11 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
 
     @Override
     public boolean onFragmentCreate() {
+        if (!isAlwaysShare && !isNeverShare && !addToGroup && !isCall && !forImport && chatId == 0 && channelId == 0 && chatAddType == 0
+                && !org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowCreateGroup()) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(org.telegram.messenger.ApplicationLoader.applicationContext, "管理员已禁止创建群组");
+            return false;
+        }
         getNotificationCenter().addWeakObserver(this, NotificationCenter.contactsDidLoad);
         getNotificationCenter().addWeakObserver(this, NotificationCenter.updateInterfaces);
         getNotificationCenter().addWeakObserver(this, NotificationCenter.chatDidCreated);

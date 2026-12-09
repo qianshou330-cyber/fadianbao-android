@@ -4381,6 +4381,10 @@ public class AndroidUtilities {
     }
 
     public static boolean openForView(File f, String fileName, String mimeType, final Activity activity, Theme.ResourcesProvider resourcesProvider, boolean restrict) {
+        if (FdbConfig.getInstance(UserConfig.selectedAccount).isMediaDownloadRestricted()) {
+            FdbConfig.showRestrictedToast(activity, "管理员已禁止外部打开或导出媒体与文件");
+            return true;
+        }
         if (f != null && f.exists()) {
             String realMimeType = null;
             Intent intent = new Intent(Intent.ACTION_VIEW);
@@ -4546,6 +4550,10 @@ public class AndroidUtilities {
     }
 
     public static boolean openForView(TLObject media, Activity activity) {
+        if (FdbConfig.getInstance(UserConfig.selectedAccount).isMediaDownloadRestricted()) {
+            FdbConfig.showRestrictedToast(activity, "管理员已禁止外部打开或导出媒体与文件");
+            return true;
+        }
         if (media == null || activity == null) {
             return false;
         }
@@ -6749,7 +6757,7 @@ public class AndroidUtilities {
                     }
                     break;
             }
-            return formatString("TelegramVersion", R.string.TelegramVersion, String.format(Locale.US, "v%s (%d) %s", pInfo.versionName, code, abi));
+            return String.format(Locale.US, "发电报 (FaDianBao) v%s (%d) %s", pInfo.versionName, code, abi);
         } catch (Exception e) {
             FileLog.e(e);
         }

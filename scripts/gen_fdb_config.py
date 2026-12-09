@@ -47,26 +47,46 @@ def _tl_bytes(b: bytes) -> bytes:
     return out + (b"\x00" * pad)
 
 
-def compute_mtproto_rsa_fingerprint(pem_text: str) -> int:
+def normalize_to_pkcs1_and_fingerprint(pem_text: str):
+    """
+    Accept either PKCS#1 (-----BEGIN RSA PUBLIC KEY-----) or SPKI / X.509
+    (-----BEGIN PUBLIC KEY-----) RSA public key PEM.
+    Returns (pkcs1_pem_str, mtproto_64bit_fingerprint).
+    BoringSSL's PEM_read_bio_RSAPublicKey in tgnet/Handshake.cpp requires PKCS#1.
+    """
     b64 = "".join(
         line.strip()
         for line in pem_text.strip().splitlines()
         if line.strip() and not line.strip().startswith("-----")
     )
     der = base64.b64decode(b64)
-    _, seq, _ = _read_tlv(der, 0)
-    # Handle both PKCS#1 (SEQUENCE { INT n, INT e }) and SPKI PKCS#8 (SEQUENCE { SEQ alg, BIT STRING { SEQ { INT n, INT e } } })
+    tag, seq, _ = _read_tlv(der, 0)
+    if tag != 0x30:
+        raise ValueError(f"Expected ASN.1 SEQUENCE at root, got tag 0x{tag:02x}")
+
+    # Detect SPKI: SEQUENCE { SEQUENCE (AlgorithmIdentifier), BIT STRING (RSAPublicKey) }
     first_tag = seq[0]
     if first_tag == 0x30:
         _, _, next_pos = _read_tlv(seq, 0)
-        _, bit_str, _ = _read_tlv(seq, next_pos)
-        _, seq, _ = _read_tlv(bit_str[1:], 0)
+        bit_tag, bit_str, _ = _read_tlv(seq, next_pos)
+        if bit_tag != 0x03 or len(bit_str) < 2 or bit_str[0] != 0x00:
+            raise ValueError("Invalid SPKI BIT STRING wrapping RSA public key")
+        pkcs1_der = bit_str[1:]
+        _, seq, _ = _read_tlv(pkcs1_der, 0)
+    else:
+        pkcs1_der = der
+
     _, n_raw, pos = _read_tlv(seq, 0)
     _, e_raw, _ = _read_tlv(seq, pos)
     n_bytes = n_raw.lstrip(b"\x00")
     e_bytes = e_raw.lstrip(b"\x00")
     digest = hashlib.sha1(_tl_bytes(n_bytes) + _tl_bytes(e_bytes)).digest()
-    return struct.unpack("<Q", digest[-8:])[0]
+    fingerprint = struct.unpack("<Q", digest[-8:])[0]
+
+    pkcs1_b64 = base64.b64encode(pkcs1_der).decode("ascii")
+    wrapped = "\n".join(pkcs1_b64[i : i + 64] for i in range(0, len(pkcs1_b64), 64))
+    pkcs1_pem = f"-----BEGIN RSA PUBLIC KEY-----\n{wrapped}\n-----END RSA PUBLIC KEY-----"
+    return pkcs1_pem, fingerprint
 
 
 def c_escape(s: str) -> str:
@@ -79,12 +99,11 @@ def main() -> int:
     port = int(port_raw)
     base_url = os.environ.get("FDB_PUBLIC_BASE_URL", "").strip() or "http://127.0.0.1:18801"
     pem = os.environ.get("FDB_RSA_PUBKEY_PEM", "").strip() or PLACEHOLDER_RSA_PEM
-    version_name = os.environ.get("FDB_VERSION_NAME", "").strip() or "4.0.1"
-    version_code = int(os.environ.get("FDB_VERSION_CODE", "").strip() or "4000001")
+    version_name = os.environ.get("FDB_VERSION_NAME", "").strip() or "4.0.2"
+    version_code = int(os.environ.get("FDB_VERSION_CODE", "").strip() or "4000002")
 
-    # Normalize PEM line endings
-    pem = "\n".join(line.strip() for line in pem.splitlines() if line.strip())
-    fingerprint = compute_mtproto_rsa_fingerprint(pem)
+    # Normalize SPKI or PKCS#1 PEM into PKCS#1 PEM + compute MTProto 64-bit fingerprint
+    pem, fingerprint = normalize_to_pkcs1_and_fingerprint(pem)
 
     # 1. C++ header for tgnet
     cpp_header = ROOT / "TMessagesProj" / "jni" / "tgnet" / "fdb_build_config.h"

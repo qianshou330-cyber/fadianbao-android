@@ -197,6 +197,10 @@ public class ChangeBioActivity extends BaseFragment {
     }
 
     private void saveName() {
+        if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowChangeProfile()) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "管理员已禁止修改个人资料");
+            return;
+        }
         final TLRPC.UserFull userFull = MessagesController.getInstance(currentAccount).getUserFull(UserConfig.getInstance(currentAccount).getClientUserId());
         if (getParentActivity() == null || userFull == null) {
             return;

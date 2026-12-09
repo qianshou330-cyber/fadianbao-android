@@ -595,7 +595,7 @@ public class LocaleController {
         addRules(new String[]{"ga", "se", "sma", "smi", "smj", "smn", "sms"}, new PluralRules_Two());
         addRules(new String[]{"ak", "am", "bh", "fil", "tl", "guw", "hi", "ln", "mg", "nso", "ti", "wa"}, new PluralRules_Zero());
         addRules(new String[]{"az", "bm", "fa", "ig", "hu", "ja", "kde", "kea", "ko", "my", "ses", "sg", "to",
-                "tr", "vi", "wo", "yo", "zh", "bo", "dz", "id", "jv", "jw", "ka", "km", "kn", "ms", "th", "in"}, new PluralRules_None());
+                "tr", "vi", "wo", "yo", "zh", "zh_cn", "bo", "dz", "id", "jv", "jw", "ka", "km", "kn", "ms", "th", "in"}, new PluralRules_None());
 
         LocaleInfo localeInfo = new LocaleInfo();
         localeInfo.name = "English";
@@ -691,11 +691,12 @@ public class LocaleController {
         localeInfo.name = "简体中文";
         localeInfo.nameEnglish = "Chinese (Simplified)";
         localeInfo.shortName = "zh_cn";
-        localeInfo.pluralLangCode = "zh";
+        localeInfo.pluralLangCode = "zh_cn";
         localeInfo.pathToFile = null;
         localeInfo.builtIn = true;
         languages.add(0, localeInfo);
         languagesDict.put(localeInfo.shortName, localeInfo);
+        languagesDict.put("zh_hans", localeInfo);
         languagesDict.put("zh-hans", localeInfo);
         languagesDict.put("zh", localeInfo);
 

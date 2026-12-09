@@ -550,8 +550,12 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
         } else if (item.id == BUTTON_AI) {
             presentFragment(new ChatbotsActivity());
         } else if (item.id == INFO_PHONE) {
-            presentFragment(new ActionIntroActivity(ActionIntroActivity.ACTION_TYPE_CHANGE_PHONE_NUMBER));
+            org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "发电报使用用户名与密码登录，无需绑定手机号");
         } else if (item.id == INFO_USERNAME) {
+            if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowChangeUsername()) {
+                org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "管理员已禁止修改用户名");
+                return;
+            }
             presentFragment(new ChangeUsernameActivity());
         } else if (item.id == BUTTON_LOGOUT) {
             presentFragment(new LogoutActivity());
@@ -679,6 +683,10 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
     private int shiftDp = -4;
     private void processDone(boolean error) {
         if (doneButton.isLoading()) return;
+        if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowChangeProfile()) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "管理员已禁止修改个人资料");
+            return;
+        }
 
         if (error && TextUtils.isEmpty(firstNameEdit.getText())) {
             BotWebViewVibrationEffect.APP_ERROR.vibrate();

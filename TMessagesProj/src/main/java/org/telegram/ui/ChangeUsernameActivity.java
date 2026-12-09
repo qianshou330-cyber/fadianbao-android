@@ -1401,6 +1401,10 @@ public class ChangeUsernameActivity extends BaseFragment {
     }
 
     private void saveName() {
+        if (botId == 0 && !org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowChangeUsername()) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "管理员已禁止修改用户名");
+            return;
+        }
         if (botId != 0) {
             finishFragment();
             return;

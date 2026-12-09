@@ -419,7 +419,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
 
         instance = this;
         ApplicationLoader.postInitApplication();
-        fdbFlagSecureReason = new FlagSecureReason(getWindow(), () -> org.telegram.messenger.FdbConfig.getInstance(currentAccount).shouldBlockScreenshots());
+        currentAccount = UserConfig.selectedAccount;
+        org.telegram.messenger.FdbConfig.preloadExternalServerJsonAsync();
+        fdbFlagSecureReason = new FlagSecureReason(getWindow(), () -> org.telegram.messenger.FdbConfig.getInstance(UserConfig.selectedAccount).shouldBlockScreenshots());
         fdbFlagSecureReason.attach();
         fdbConfigListener = () -> {
             if (fdbFlagSecureReason != null) {
@@ -429,7 +431,6 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         org.telegram.messenger.FdbConfig.addListener(fdbConfigListener);
         AndroidUtilities.runOnUIThread(() -> org.telegram.messenger.FdbConfig.checkAppUpdate(this, false), 4500);
         AndroidUtilities.checkDisplaySize(this, getResources().getConfiguration());
-        currentAccount = UserConfig.selectedAccount;
         if (BuildVars.DEBUG_VERSION || BuildVars.DEBUG_PRIVATE_VERSION) {
             registerDebugThemeReceiver();
         }
@@ -1300,7 +1301,10 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                 layersActionBarLayout.rebuildLogout();
                 rightActionBarLayout.rebuildLogout();
             }
-            presentFragment(new IntroActivity().setOnLogout());
+            if (fdbFlagSecureReason != null) {
+                fdbFlagSecureReason.invalidate();
+            }
+            presentFragment(new FdbLoginActivity());
         }
     }
 
@@ -1330,6 +1334,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
 
     private void checkCurrentAccount() {
         if (currentAccount == UserConfig.selectedAccount && observersGroup != null) {
+            if (fdbFlagSecureReason != null) {
+                fdbFlagSecureReason.invalidate();
+            }
             return;
         }
 
@@ -1339,6 +1346,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         }
 
         currentAccount = UserConfig.selectedAccount;
+        if (fdbFlagSecureReason != null) {
+            fdbFlagSecureReason.invalidate();
+        }
         observersGroup = NotificationCenter.getInstance(currentAccount)
             .createObserversGroup(this)
             .add(NotificationCenter.openBoostForUsersDialog)
@@ -1359,7 +1369,8 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             .add(NotificationCenter.currentUserShowLimitReachedDialog)
             .add(NotificationCenter.currentUserPremiumStatusChanged)
             .add(NotificationCenter.chatSwitchedForum)
-            .add(NotificationCenter.guardBotDecisionResult);
+            .add(NotificationCenter.guardBotDecisionResult)
+            .add(NotificationCenter.fdbFlagsUpdated);
     }
 
     private boolean isTabletSplitMode() {
@@ -2009,6 +2020,12 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                         boolean liveStory = false;
                         int storyAlbumId = 0;
                         int giftCollectionId = 0;
+                        if (data != null && "fdb".equalsIgnoreCase(data.getScheme())) {
+                            String rawFdb = data.toString();
+                            if (rawFdb.length() >= 3) {
+                                data = Uri.parse("tg" + rawFdb.substring(3));
+                            }
+                        }
                         final String scheme = data.getScheme();
                         if (scheme != null) {
                             switch (scheme) {
@@ -7455,7 +7472,12 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     @Override
     @SuppressWarnings("unchecked")
     public void didReceivedNotification(int id, final int account, Object... args) {
-        if (id == NotificationCenter.appDidLogout) {
+        if (id == NotificationCenter.fdbFlagsUpdated) {
+            if (fdbFlagSecureReason != null) {
+                fdbFlagSecureReason.invalidate();
+            }
+            return;
+        } else if (id == NotificationCenter.appDidLogout) {
             switchToAvailableAccountOrLogout();
         } else if (id == NotificationCenter.openBoostForUsersDialog) {
             long dialogId = (long) args[0];

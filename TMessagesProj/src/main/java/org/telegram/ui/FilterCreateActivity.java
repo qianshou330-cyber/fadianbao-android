@@ -702,6 +702,10 @@ public class FilterCreateActivity extends BaseFragment {
             }
 
             if (!peers.isEmpty()) {
+                if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowSharedFolders()) {
+                    org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "管理员已关闭共享聊天分组链接功能");
+                    return;
+                }
                 TL_chatlists.TL_chatlists_exportChatlistInvite req = new TL_chatlists.TL_chatlists_exportChatlistInvite();
                 req.chatlist = new TL_chatlists.TL_inputChatlistDialogFilter();
                 req.chatlist.filter_id = filter.id;
@@ -2742,6 +2746,11 @@ public class FilterCreateActivity extends BaseFragment {
                 dismiss();
                 getBaseFragment().presentFragment(new FilterChatlistActivity(filter, null));
             } else {
+                if (!org.telegram.messenger.FdbConfig.getInstance(getBaseFragment().getCurrentAccount()).allowSharedFolders()) {
+                    org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "管理员已关闭共享聊天分组链接功能");
+                    dismiss();
+                    return;
+                }
                 TL_chatlists.TL_chatlists_exportChatlistInvite req = new TL_chatlists.TL_chatlists_exportChatlistInvite();
                 req.chatlist = new TL_chatlists.TL_inputChatlistDialogFilter();
                 req.chatlist.filter_id = filter.id;

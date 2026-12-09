@@ -4,15 +4,20 @@ on:
   workflow_dispatch:
     inputs:
       version_name:
-        description: "Release version name (e.g. 4.0.1)"
+        description: "Release version name (e.g. 4.0.2)"
         required: false
-        default: "4.0.1"
+        default: "4.0.2"
       version_code:
-        description: "Numeric version code for updater API (e.g. 4000001)"
+        description: "Numeric version code for Gradle & updater API (e.g. 4000002)"
         required: false
-        default: "4000001"
+        default: "4000002"
       publish_release:
         description: "Publish GitHub Release tag v<version_name>"
+        required: false
+        type: boolean
+        default: true
+      run_emulator_screenshots:
+        description: "Run KVM Android 14 emulator smoke test & capture 10 screenshots"
         required: false
         type: boolean
         default: true
@@ -75,8 +80,8 @@ jobs:
           FDB_MTPROTO_PORT: ${{ secrets.FDB_MTPROTO_PORT }}
           FDB_PUBLIC_BASE_URL: ${{ secrets.FDB_PUBLIC_BASE_URL }}
           FDB_RSA_PUBKEY_PEM: ${{ secrets.FDB_RSA_PUBKEY_PEM }}
-          FDB_VERSION_NAME: ${{ inputs.version_name || '4.0.1' }}
-          FDB_VERSION_CODE: ${{ inputs.version_code || '4000001' }}
+          FDB_VERSION_NAME: ${{ inputs.version_name || '4.0.2' }}
+          FDB_VERSION_CODE: ${{ inputs.version_code || '4000002' }}
         run: |
           python3 scripts/gen_fdb_config.py
 
@@ -96,13 +101,15 @@ jobs:
           FDB_STORE_PASS: ${{ secrets.FDB_ANDROID_KEYSTORE_PASS }}
           FDB_KEY_ALIAS: ${{ secrets.FDB_ANDROID_KEY_ALIAS }}
           FDB_KEY_PASS: ${{ secrets.FDB_ANDROID_KEY_PASS }}
-          VER_NAME: ${{ inputs.version_name || '4.0.1' }}
+          VER_NAME: ${{ inputs.version_name || '4.0.2' }}
+          VER_CODE: ${{ inputs.version_code || '4000002' }}
         run: |
           chmod +x ./gradlew
           ./gradlew :TMessagesProj_AppStandalone:assembleAfatStandalone \
             --no-daemon --stacktrace --max-workers=2 \
             -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=768m" \
             -PAPP_VERSION_NAME="${VER_NAME}" \
+            -PAPP_VERSION_CODE="${VER_CODE}" \
             -PRELEASE_KEYSTORE_FILE=/tmp/fdb-release.jks \
             -PRELEASE_STORE_PASSWORD="${FDB_STORE_PASS}" \
             -PRELEASE_KEY_ALIAS="${FDB_KEY_ALIAS}" \
@@ -110,7 +117,8 @@ jobs:
 
       - name: Verify APK (aapt2 badging + apksigner + SHA-256)
         env:
-          VER_NAME: ${{ inputs.version_name || '4.0.1' }}
+          VER_NAME: ${{ inputs.version_name || '4.0.2' }}
+          VER_CODE: ${{ inputs.version_code || '4000002' }}
         run: |
           set -e
           APK_RAW=$(find TMessagesProj_AppStandalone/build/outputs/apk -name "*.apk" | head -n 1)
@@ -128,6 +136,7 @@ jobs:
           echo "$BADGING" | head -n 30
           echo "$BADGING" | grep -q "name='com.fadianbao.im'"
           echo "$BADGING" | grep -q "versionName='${VER_NAME}'"
+          echo "$BADGING" | grep -q "versionCode='${VER_CODE}"
 
           echo "=== apksigner verify ==="
           "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$OUT_APK"
@@ -144,7 +153,7 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: fadianbao-android-${{ inputs.version_name || '4.0.1' }}
+          name: fadianbao-android-${{ inputs.version_name || '4.0.2' }}
           path: release_out/*
           retention-days: 30
 
@@ -152,15 +161,16 @@ jobs:
         if: ${{ inputs.publish_release != false }}
         env:
           GH_TOKEN: ${{ github.token }}
-          VER_NAME: ${{ inputs.version_name || '4.0.1' }}
+          VER_NAME: ${{ inputs.version_name || '4.0.2' }}
         run: |
           TAG="v${VER_NAME}"
           printf '%s\n' \
             "发电报 (FaDianBao) 原生开源 Android 客户端 ${TAG}（基于官方 Telegram-Android MTProto Layer 236）：" \
-            "- 黑色立体纸飞机新 Logo，独立包名 com.fadianbao.im，开箱即用简体中文" \
-            "- 无 Google Play / 短信依赖，支持用户名+密码登录与管理员 6 位专属邀请码注册" \
-            "- 零重编换服（登录页长按 Logo 或设置页切换，支持导入 fdb_server.json）" \
-            "- 完整同步管理后台 48 项功能总控开关与 UpdateConfig 实时推送、管理员 6 位专属邀请码一键复制、FLAG_SECURE 防截屏保护与内置版本更新检查" \
+            "- 100% 开箱即用简体中文（10,694 条完整中文化与去品牌化词条），全套黑色立体纸飞机 Logo（含自适应图标与通知图标）" \
+            "- tgnet.dat 换服无脏缓存 + 域名 DNS 解析支持，运行时换服自动清理会话防僵尸登录" \
+            "- 文件自动下载默认关闭（仅保留图片/视频），支持管理员 48 项企业功能总控开关实时同步与三项内容安全开关正交隔离" \
+            "- 内置应用内 APK 静默校验更新器（SHA-256 强制校验 + 镜像回退 + 强制更新锁定）" \
+            "- 独立 fdb:// 协议与 com.fadianbao.im 账户隔离，无 Google Play / 短信 / DoH 遥测依赖" \
             > /tmp/release_notes.md
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" release_out/* --clobber
@@ -169,3 +179,56 @@ jobs:
               --title "发电报 Android 原生开源版 ${TAG}" \
               --notes-file /tmp/release_notes.md
           fi
+
+  verify-emulator-screenshots:
+    name: KVM Emulator Smoke Test & Screenshots
+    needs: build-android
+    if: ${{ inputs.run_emulator_screenshots != false }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout automation scripts
+        uses: actions/checkout@v4
+
+      - name: Download built APK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: fadianbao-android-${{ inputs.version_name || '4.0.2' }}
+          path: release_out
+
+      - name: Enable KVM access if available
+        run: |
+          if [ -e /dev/kvm ]; then
+            sudo chmod 666 /dev/kvm || true
+            ls -l /dev/kvm
+          else
+            echo "WARNING: /dev/kvm not present on runner"
+          fi
+
+      - name: Run Android 14 Emulator & Capture 10 Screenshots
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          FDB_APK_PATH: release_out/FaDianBao-Android-${{ inputs.version_name || '4.0.2' }}.apk
+          FDB_SCREENSHOT_DIR: emulator_screenshots
+          FDB_CI_TEST_USER: ${{ secrets.FDB_CI_TEST_USER }}
+          FDB_CI_TEST_PASS: ${{ secrets.FDB_CI_TEST_PASS }}
+          FDB_CI_ADMIN_USER: ${{ secrets.FDB_CI_ADMIN_USER }}
+          FDB_CI_ADMIN_PASS: ${{ secrets.FDB_CI_ADMIN_PASS }}
+        with:
+          api-level: 34
+          arch: x86_64
+          target: default
+          force-avd-creation: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: |
+            python3 scripts/ci_emulator_screenshots.py
+
+      - name: Upload emulator screenshots artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-v${{ inputs.version_name || '4.0.2' }}-screenshots
+          path: emulator_screenshots/*
+          retention-days: 30
+          if-no-files-found: warn

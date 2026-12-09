@@ -1727,9 +1727,9 @@ public class MessagesController extends BaseController implements NotificationCe
         scheduleTranscriptionUpdate();
         BuildVars.GOOGLE_AUTH_CLIENT_ID = mainPreferences.getString("googleAuthClientId", BuildVars.GOOGLE_AUTH_CLIENT_ID);
         if (mainPreferences.contains("dcDomainName2")) {
-            dcDomainName = mainPreferences.getString("dcDomainName2", "apv3.stel.com");
+            dcDomainName = "";
         } else {
-            dcDomainName = isTest ? "tapv3.stel.com" : "apv3.stel.com";
+            dcDomainName = "";
         }
         if (mainPreferences.contains("webFileDatacenterId")) {
             webFileDatacenterId = mainPreferences.getInt("webFileDatacenterId", 4);
@@ -4574,7 +4574,7 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public boolean isChatNoForwards(TLRPC.Chat chat) {
-        if (FdbConfig.getInstance(currentAccount).shouldBlockScreenshots()) {
+        if (FdbConfig.getInstance(currentAccount).isGlobalProtectContent()) {
             return true;
         }
         if (chat == null) {
@@ -4602,7 +4602,7 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public boolean isUserNoForwards(TLRPC.UserFull userFull) {
-        if (FdbConfig.getInstance(currentAccount).shouldBlockScreenshots()) {
+        if (FdbConfig.getInstance(currentAccount).isGlobalProtectContent()) {
             return true;
         }
         if (userFull == null) {
@@ -8062,10 +8062,18 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public void deleteDialog(final long did, int onlyHistory, boolean revoke) {
+        if (!FdbConfig.getInstance(currentAccount).allowClearHistory()) {
+            FdbConfig.showRestrictedToast(null, "管理员已关闭清空聊天记录与删除会话功能");
+            return;
+        }
         deleteDialog(did, 1, onlyHistory, 0, revoke, null, 0);
     }
 
     public void setDialogHistoryTTL(long did, int ttl) {
+        if (!FdbConfig.getInstance(currentAccount).allowAutoDelete()) {
+            FdbConfig.showRestrictedToast(null, "管理员已关闭消息自动删除功能");
+            return;
+        }
         TLRPC.TL_messages_setHistoryTTL req = new TLRPC.TL_messages_setHistoryTTL();
         req.peer = getInputPeer(did);
         req.period = ttl;
@@ -8592,7 +8600,7 @@ public class MessagesController extends BaseController implements NotificationCe
         checkReadTasks();
 
         if (getUserConfig().isClientActivated()) {
-            if (!ignoreSetOnline && getConnectionsManager().getPauseTime() == 0 && ApplicationLoader.isScreenOn && !ApplicationLoader.mainInterfacePausedStageQueue) {
+            if (FdbConfig.getInstance(currentAccount).allowOnlinePresence() && !ignoreSetOnline && getConnectionsManager().getPauseTime() == 0 && ApplicationLoader.isScreenOn && !ApplicationLoader.mainInterfacePausedStageQueue) {
                 if (ApplicationLoader.mainInterfacePausedStageQueueTime != 0 && Math.abs(ApplicationLoader.mainInterfacePausedStageQueueTime - System.currentTimeMillis()) > 1000) {
                     if (statusSettingState != 1 && (lastStatusUpdateTime == 0 || Math.abs(System.currentTimeMillis() - lastStatusUpdateTime) >= 55000 || offlineSent)) {
                         statusSettingState = 1;
@@ -9463,6 +9471,9 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public boolean sendTyping(long dialogId, long threadMsgId, int action, String emojicon, int classGuid) {
+        if (!FdbConfig.getInstance(currentAccount).allowTypingIndicator()) {
+            return false;
+        }
         if (action < 0 || action >= sendingTypings.length || dialogId == 0) {
             return false;
         }
@@ -14274,6 +14285,7 @@ public class MessagesController extends BaseController implements NotificationCe
             getConnectionsManager().cleanup(type == 2);
         }
         getUserConfig().clearConfig();
+        FdbConfig.getInstance(currentAccount).clearAccountState();
         FeedReports.loggedOut(currentAccount);
         SharedPrefsHelper.cleanupAccount(currentAccount);
 
@@ -14312,6 +14324,11 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public void registerForPush(@PushListenerController.PushType int pushType, String regid) {
+        // FaDianBao: disable external Firebase/Telegram push registration (private MTProto push only)
+        return;
+    }
+
+    private void registerForPushLegacyUnused(@PushListenerController.PushType int pushType, String regid) {
         if (TextUtils.isEmpty(regid) || registeringForPush || getUserConfig().getClientUserId() == 0) {
             return;
         }
@@ -21973,6 +21990,9 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public boolean storiesEnabled() {
+        if (!FdbConfig.getInstance(currentAccount).allowStories()) {
+            return false;
+        }
         switch (storiesPosting) {
             case "premium":
                 return getUserConfig().isPremium();

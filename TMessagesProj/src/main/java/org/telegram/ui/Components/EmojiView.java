@@ -289,6 +289,10 @@ public class EmojiView extends FrameLayout implements
     }
 
     public void setAllow(boolean allowEmoji, boolean allowStickers, boolean allowGifs, boolean animated) {
+        if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowStickersAndGif()) {
+            allowStickers = false;
+            allowGifs = false;
+        }
         currentTabs.clear();
         for (int i = 0; i < allTabs.size(); i++) {
             if (allTabs.get(i).type == TAB_EMOJI && allowEmoji) {
@@ -4810,6 +4814,10 @@ public class EmojiView extends FrameLayout implements
     }
 
     private void openSearch(SearchField searchField) {
+        if (searchField == gifSearchField && !org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowGifSearch()) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "管理员已关闭 GIF 搜索功能");
+            return;
+        }
         if (searchAnimation != null) {
             searchAnimation.cancel();
             searchAnimation = null;

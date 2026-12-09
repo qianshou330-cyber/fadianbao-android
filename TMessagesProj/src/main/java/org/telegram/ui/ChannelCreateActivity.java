@@ -193,6 +193,10 @@ public class ChannelCreateActivity extends BaseFragment implements NotificationC
 
     @Override
     public boolean onFragmentCreate() {
+        if (currentStep == 0 && !org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowCreateChannel()) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(org.telegram.messenger.ApplicationLoader.applicationContext, "管理员已禁止创建频道");
+            return false;
+        }
         NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.chatDidCreated);
         NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.chatDidFailCreate);
         if (currentStep == 1) {

@@ -4682,6 +4682,10 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         if (parentActivity == null || !allowShare) {
             return;
         }
+        if (org.telegram.messenger.FdbConfig.getInstance(currentAccount).isMediaDownloadRestricted()) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(parentActivity, "管理员已禁止导出或分享媒体");
+            return;
+        }
         try {
             File f = null;
             boolean isVideo = false;
@@ -4985,6 +4989,10 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                     }
                     closePhoto(true, false);
                 } else if (id == gallery_menu_save) {
+                    if (org.telegram.messenger.FdbConfig.getInstance(currentAccount).isMediaDownloadRestricted()) {
+                        org.telegram.messenger.FdbConfig.showRestrictedToast(parentActivity, "管理员已禁止保存媒体到本地");
+                        return;
+                    }
                     if (pageBlocksAdapter != null && !allowShare) {
                         return;
                     }
@@ -5402,6 +5410,10 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                     if (parentActivity == null || placeProvider == null) {
                         return;
                     }
+                    if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowMessageRecall()) {
+                        org.telegram.messenger.FdbConfig.showRestrictedToast(parentActivity, "管理员已禁止撤回或删除消息");
+                        return;
+                    }
                     boolean isChannel = false;
                     if (currentMessageObject != null && !currentMessageObject.scheduled) {
                         long dialogId = currentMessageObject.getDialogId();
@@ -5596,6 +5608,10 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                 } else if (id == gallery_menu_share || id == gallery_menu_share2) {
                     onSharePressed();
                 } else if (id == gallery_menu_openin) {
+                    if (org.telegram.messenger.FdbConfig.getInstance(currentAccount).isMediaDownloadRestricted()) {
+                        org.telegram.messenger.FdbConfig.showRestrictedToast(parentActivity, "管理员已禁止外部打开媒体");
+                        return;
+                    }
                     try {
                         if (isEmbedVideo) {
                             Browser.openUrl(parentActivity, MessageObject.getMedia(currentMessageObject.messageOwner).webpage.url);
@@ -14294,7 +14310,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                         }
                         menuItem.showSubItem(gallery_menu_showall);
                     }
-                    setItemVisible(sendItem, !noforwards, false);
+                    setItemVisible(sendItem, !noforwards && org.telegram.messenger.FdbConfig.getInstance(currentAccount).isForwardAllowed(), false);
                 } else if (isEmbedVideo && messageObject.eventId == 0) {
                     setItemVisible(sendItem, true, false);
                 }

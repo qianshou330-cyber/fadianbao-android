@@ -108,6 +108,10 @@ public class MessageSeenView extends FrameLayout implements Theme.Colorable {
             fromId = messageObject.messageOwner.from_id.user_id;
         }
         long finalFromId = fromId;
+        if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowReadReceipts()) {
+            setVisibility(View.GONE);
+            return;
+        }
         ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
             if (error == null && response instanceof Vector) {
                 Vector vector = (Vector) response;

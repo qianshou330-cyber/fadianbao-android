@@ -171,6 +171,10 @@ public class ChangeNameActivity extends BaseFragment {
     }
 
     private void saveName() {
+        if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowChangeProfile()) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "管理员已禁止修改个人资料");
+            return;
+        }
         TLRPC.User currentUser = UserConfig.getInstance(currentAccount).getCurrentUser();
         if (currentUser == null || lastNameField.getText() == null || firstNameField.getText() == null) {
             return;

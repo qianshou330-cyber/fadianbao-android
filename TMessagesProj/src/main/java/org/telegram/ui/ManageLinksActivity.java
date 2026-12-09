@@ -615,6 +615,10 @@ public class ManageLinksActivity extends BaseFragment implements NotificationCen
                     presentFragment(profileActivity);
                 }
             } else if (position == createNewLinkRow) {
+                if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowMultiInvites()) {
+                    org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "管理员已关闭创建多条邀请链接功能");
+                    return;
+                }
                 LinkEditActivity linkEditActivity = new LinkEditActivity(LinkEditActivity.CREATE_TYPE, currentChatId);
                 linkEditActivity.setCallback(linkEditActivityCallback);
                 presentFragment(linkEditActivity);
@@ -1738,6 +1742,10 @@ public class ManageLinksActivity extends BaseFragment implements NotificationCen
 
     @Override
     public boolean onFragmentCreate() {
+        if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowGroupInviteLink()) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "管理员已关闭群组邀请链接管理功能");
+            return false;
+        }
         getNotificationCenter().addWeakObserver(this, NotificationCenter.dialogDeleted);
         return super.onFragmentCreate();
     }

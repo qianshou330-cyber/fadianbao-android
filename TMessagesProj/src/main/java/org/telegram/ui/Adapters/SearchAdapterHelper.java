@@ -117,7 +117,7 @@ public class SearchAdapterHelper {
             ConnectionsManager.getInstance(currentAccount).cancelRequest(reqId, true);
         }
         pendingRequestIds.clear();
-        if (query == null) {
+        if (query == null || (channelId == 0 && !org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowGlobalSearch())) {
             groupSearch.clear();
             groupSearchMap.clear();
             globalSearch.clear();
@@ -126,6 +126,9 @@ public class SearchAdapterHelper {
             phonesSearch.clear();
             phoneSearchMap.clear();
             delegate.onDataSetChanged(searchId);
+            if (onEnd != null) {
+                onEnd.run();
+            }
             return;
         }
 

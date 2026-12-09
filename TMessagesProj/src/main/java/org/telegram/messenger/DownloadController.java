@@ -259,8 +259,8 @@ public class DownloadController extends BaseController implements NotificationCe
         super(instance);
         SharedPreferences preferences = MessagesController.getMainSettings(currentAccount);
         String defaultLow = "1_1_1_1_1048576_512000_512000_524288_0_0_1_1_50_0";
-        String defaultMedium = "13_13_13_13_1048576_10485760_1048576_524288_1_1_1_0_100_1";
-        String defaultHigh = "13_13_13_13_1048576_15728640_3145728_524288_1_1_1_0_100_1";
+        String defaultMedium = "5_5_5_5_1048576_10485760_1048576_524288_1_1_1_0_100_1";
+        String defaultHigh = "5_5_5_5_1048576_15728640_3145728_524288_1_1_1_0_100_1";
         lowPreset = new Preset(preferences.getString("preset0", defaultLow), defaultLow);
         lowPreset.preloadStories = false;
         mediumPreset = new Preset(preferences.getString("preset1", defaultMedium), defaultMedium);
@@ -274,7 +274,7 @@ public class DownloadController extends BaseController implements NotificationCe
             currentWifiPreset = preferences.getInt("currentWifiPreset", 3);
             currentRoamingPreset = preferences.getInt("currentRoamingPreset", 3);
             if (!newConfig) {
-                preferences.edit().putBoolean("newConfig", true).commit();
+                preferences.edit().putBoolean("newConfig", true).apply();
             }
         } else {
             int[] mobileDataDownloadMask = new int[4];
@@ -287,8 +287,8 @@ public class DownloadController extends BaseController implements NotificationCe
             for (int a = 0; a < 4; a++) {
                 String key = "mobileDataDownloadMask" + (a == 0 ? "" : a);
                 if (a == 0 || preferences.contains(key)) {
-                    mobileDataDownloadMask[a] = preferences.getInt(key, AUTODOWNLOAD_TYPE_PHOTO | AUTODOWNLOAD_TYPE_VIDEO | AUTODOWNLOAD_TYPE_DOCUMENT);
-                    wifiDownloadMask[a] = preferences.getInt("wifiDownloadMask" + (a == 0 ? "" : a), AUTODOWNLOAD_TYPE_PHOTO | AUTODOWNLOAD_TYPE_VIDEO | AUTODOWNLOAD_TYPE_DOCUMENT);
+                    mobileDataDownloadMask[a] = preferences.getInt(key, AUTODOWNLOAD_TYPE_PHOTO | AUTODOWNLOAD_TYPE_VIDEO);
+                    wifiDownloadMask[a] = preferences.getInt("wifiDownloadMask" + (a == 0 ? "" : a), AUTODOWNLOAD_TYPE_PHOTO | AUTODOWNLOAD_TYPE_VIDEO);
                     roamingDownloadMask[a] = preferences.getInt("roamingDownloadMask" + (a == 0 ? "" : a), AUTODOWNLOAD_TYPE_PHOTO);
                 } else {
                     mobileDataDownloadMask[a] = mobileDataDownloadMask[0];
@@ -317,7 +317,28 @@ public class DownloadController extends BaseController implements NotificationCe
             editor.putInt("currentMobilePreset", currentMobilePreset = 3);
             editor.putInt("currentWifiPreset", currentWifiPreset = 3);
             editor.putInt("currentRoamingPreset", currentRoamingPreset = 3);
-            editor.commit();
+            editor.apply();
+        }
+
+        // FaDianBao v4.0.2 one-time migration: turn OFF document/file auto-download on upgrades from v4.0.1
+        if (!preferences.getBoolean("fdb_v402_doc_autodl_off", false)) {
+            Preset[] allPresets = new Preset[]{lowPreset, mediumPreset, highPreset, mobilePreset, wifiPreset, roamingPreset};
+            for (Preset pr : allPresets) {
+                if (pr != null) {
+                    for (int i = 0; i < pr.mask.length; i++) {
+                        pr.mask[i] &= ~AUTODOWNLOAD_TYPE_DOCUMENT;
+                    }
+                }
+            }
+            SharedPreferences.Editor ed = preferences.edit();
+            ed.putBoolean("fdb_v402_doc_autodl_off", true);
+            ed.putString("preset0", lowPreset.toString());
+            ed.putString("preset1", mediumPreset.toString());
+            ed.putString("preset2", highPreset.toString());
+            ed.putString("mobilePreset", mobilePreset.toString());
+            ed.putString("wifiPreset", wifiPreset.toString());
+            ed.putString("roamingPreset", roamingPreset.toString());
+            ed.apply();
         }
 
         AndroidUtilities.runOnUIThread(() -> {
@@ -349,36 +370,44 @@ public class DownloadController extends BaseController implements NotificationCe
     }
 
     public void loadAutoDownloadConfig(boolean force) {
-        if (loadingAutoDownloadConfig || !force && Math.abs(System.currentTimeMillis() - getUserConfig().autoDownloadConfigLoadTime) < 24 * 60 * 60 * 1000) {
+        if (loadingAutoDownloadConfig || !getUserConfig().isClientActivated() || (!force && Math.abs(System.currentTimeMillis() - getUserConfig().autoDownloadConfigLoadTime) < 24 * 60 * 60 * 1000)) {
             return;
         }
         loadingAutoDownloadConfig = true;
         TL_account.getAutoDownloadSettings req = new TL_account.getAutoDownloadSettings();
         getConnectionsManager().sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
             loadingAutoDownloadConfig = false;
-            getUserConfig().autoDownloadConfigLoadTime = System.currentTimeMillis();
-            getUserConfig().saveConfig(false);
-            if (response != null) {
+            if (response != null && error == null) {
+                getUserConfig().autoDownloadConfigLoadTime = System.currentTimeMillis();
+                getUserConfig().saveConfig(false);
                 TL_account.autoDownloadSettings res = (TL_account.autoDownloadSettings) response;
+                // Compare user presets against old defaults BEFORE mutating low/medium/highPreset!
+                Preset[] userPresets = new Preset[]{mobilePreset, wifiPreset, roamingPreset};
+                int[] matchedDefault = new int[3]; // 0=low, 1=medium, 2=high, -1=custom
+                for (int a = 0; a < 3; a++) {
+                    Preset preset = userPresets[a];
+                    if (preset.equals(lowPreset)) {
+                        matchedDefault[a] = 0;
+                    } else if (preset.equals(mediumPreset)) {
+                        matchedDefault[a] = 1;
+                    } else if (preset.equals(highPreset)) {
+                        matchedDefault[a] = 2;
+                    } else {
+                        matchedDefault[a] = -1;
+                    }
+                }
                 lowPreset.set(res.low);
                 lowPreset.preloadStories = false;
                 mediumPreset.set(res.medium);
                 highPreset.set(res.high);
                 for (int a = 0; a < 3; a++) {
-                    Preset preset;
-                    if (a == 0) {
-                        preset = mobilePreset;
-                    } else if (a == 1) {
-                        preset = wifiPreset;
-                    } else {
-                        preset = roamingPreset;
-                    }
-                    if (preset.equals(lowPreset)) {
+                    Preset preset = userPresets[a];
+                    if (matchedDefault[a] == 0) {
                         preset.set(res.low);
                         preset.preloadStories = false;
-                    } else if (preset.equals(mediumPreset)) {
+                    } else if (matchedDefault[a] == 1) {
                         preset.set(res.medium);
-                    } else if (preset.equals(highPreset)) {
+                    } else if (matchedDefault[a] == 2) {
                         preset.set(res.high);
                     }
                 }
@@ -390,10 +419,7 @@ public class DownloadController extends BaseController implements NotificationCe
                 editor.putString("preset0", lowPreset.toString());
                 editor.putString("preset1", mediumPreset.toString());
                 editor.putString("preset2", highPreset.toString());
-                editor.commit();
-                String str1 = lowPreset.toString();
-                String str2 = mediumPreset.toString();
-                String str3 = highPreset.toString();
+                editor.apply();
                 checkAutodownloadSettings();
             }
         }));
@@ -625,6 +651,9 @@ public class DownloadController extends BaseController implements NotificationCe
     }
 
     public boolean canDownloadMedia(int type, long size) {
+        if (type == AUTODOWNLOAD_TYPE_DOCUMENT && FdbConfig.getInstance(currentAccount).isMediaDownloadRestricted()) {
+            return false;
+        }
         Preset preset;
         int networkType = ApplicationLoader.getAutodownloadNetworkType();
         if (networkType == StatsController.TYPE_WIFI) {
@@ -794,6 +823,9 @@ public class DownloadController extends BaseController implements NotificationCe
         } else {
             return 0;
         }
+        if (type == AUTODOWNLOAD_TYPE_DOCUMENT && FdbConfig.getInstance(currentAccount).isMediaDownloadRestricted()) {
+            return 0;
+        }
         int index;
         TLRPC.Peer peer = msg.peer_id;
         if (peer != null) {
@@ -955,6 +987,9 @@ public class DownloadController extends BaseController implements NotificationCe
         } else if (media.document != null) {
             type = AUTODOWNLOAD_TYPE_DOCUMENT;
         } else {
+            return 0;
+        }
+        if (type == AUTODOWNLOAD_TYPE_DOCUMENT && FdbConfig.getInstance(currentAccount).isMediaDownloadRestricted()) {
             return 0;
         }
         int index;

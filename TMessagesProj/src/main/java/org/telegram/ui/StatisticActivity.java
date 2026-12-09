@@ -239,6 +239,10 @@ public class StatisticActivity extends BaseFragment implements NotificationCente
 
     @Override
     public boolean onFragmentCreate() {
+        if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowChannelStats()) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "管理员已关闭频道与群组数据统计功能");
+            return false;
+        }
         if (this.observersGroup != null) {
             this.observersGroup.removeAllObservers();
             this.observersGroup = null;

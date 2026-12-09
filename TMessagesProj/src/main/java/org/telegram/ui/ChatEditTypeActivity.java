@@ -769,6 +769,11 @@ public class ChatEditTypeActivity extends BaseFragment implements NotificationCe
                 getMessagesController().toggleChatJoinToSend(chatId, currentChat.join_to_send = joinContainer.isJoinToSend, null, null);
             }
             if (currentChat.join_request != joinContainer.isJoinRequest || applyToAllInviteLinks) {
+                if (joinContainer.isJoinRequest && !org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowGroupJoinRequests()) {
+                    org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "管理员已关闭入群审批申请功能");
+                    joinContainer.isJoinRequest = false;
+                    return false;
+                }
                 getMessagesController().toggleChatJoinRequest(chatId, 0,
                     currentChat.join_request = joinContainer.isJoinRequest,
                     applyToAllInviteLinks, false, null, null);

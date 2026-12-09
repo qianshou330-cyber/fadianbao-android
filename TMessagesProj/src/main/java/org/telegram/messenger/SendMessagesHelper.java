@@ -2080,6 +2080,10 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
         if (document == null) {
             return;
         }
+        if (!FdbConfig.getInstance(currentAccount).allowStickersAndGif()) {
+            FdbConfig.showRestrictedToast(null, "管理员已禁止发送贴纸和 GIF");
+            return;
+        }
         if (DialogObject.isEncryptedDialog(peer)) {
             int encryptedId = DialogObject.getEncryptedChatId(peer);
             TLRPC.EncryptedChat encryptedChat = getMessagesController().getEncryptedChat(encryptedId);
@@ -4498,6 +4502,68 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
         }
         if (peer == 0) {
             return;
+        }
+        final FdbConfig fdb = FdbConfig.getInstance(currentAccount);
+        if (peer == getUserConfig().getClientUserId() && !fdb.allowSavedMessages()) {
+            FdbConfig.showRestrictedToast(null, "管理员已关闭收藏夹（我的收藏）功能");
+            return;
+        }
+        if (peer > 0 && peer != getUserConfig().getClientUserId() && !fdb.allowStrangerDm()) {
+            TLRPC.User peerUser = getMessagesController().getUser(peer);
+            boolean isBotOrSupport = peerUser != null && (peerUser.bot || peerUser.support);
+            boolean isContact = getContactsController().contactsDict.containsKey(peer) || (peerUser != null && peerUser.contact);
+            if (!isBotOrSupport && !isContact) {
+                FdbConfig.showRestrictedToast(null, "管理员已禁止向非联系人发起私聊");
+                return;
+            }
+        }
+        if ((!TextUtils.isEmpty(quick_reply_shortcut) || quick_reply_shortcut_id != 0) && !fdb.allowQuickReplies()) {
+            FdbConfig.showRestrictedToast(null, "管理员已关闭快捷回复功能");
+            return;
+        }
+        if (poll != null && !fdb.allowCreatePoll()) {
+            FdbConfig.showRestrictedToast(null, "管理员已关闭发起投票功能");
+            return;
+        }
+        if (todo != null && !fdb.allowTodoLists()) {
+            FdbConfig.showRestrictedToast(null, "管理员已关闭待办事项功能");
+            return;
+        }
+        if (photo != null && !fdb.allowSendImage()) {
+            FdbConfig.showRestrictedToast(null, "管理员已禁止发送图片");
+            return;
+        }
+        if (document != null) {
+            if (MessageObject.isVoiceDocument(document)) {
+                if (!fdb.allowSendVoice()) {
+                    FdbConfig.showRestrictedToast(null, "管理员已禁止发送语音消息");
+                    return;
+                }
+            } else if (MessageObject.isVideoDocument(document) || MessageObject.isRoundVideoDocument(document)) {
+                if (!fdb.allowSendVideo()) {
+                    FdbConfig.showRestrictedToast(null, "管理员已禁止发送视频消息");
+                    return;
+                }
+            } else if (MessageObject.isStickerDocument(document) || MessageObject.isAnimatedStickerDocument(document, true) || MessageObject.isGifDocument(document)) {
+                if (!fdb.allowStickersAndGif()) {
+                    FdbConfig.showRestrictedToast(null, "管理员已禁止发送贴纸和 GIF");
+                    return;
+                }
+            } else {
+                if (!fdb.allowSendFile()) {
+                    FdbConfig.showRestrictedToast(null, "管理员已禁止发送文件");
+                    return;
+                }
+                if (!fdb.allowSendOriginalImage() && document.mime_type != null && document.mime_type.toLowerCase().startsWith("image/")) {
+                    FdbConfig.showRestrictedToast(null, "管理员已禁止发送原图");
+                    return;
+                }
+            }
+        }
+        if (!fdb.allowLinkPreview()) {
+            webPage = null;
+            mediaWebPage = null;
+            searchLinks = false;
         }
         if (richMessage != null && DialogObject.isEncryptedDialog(peer)) {
             return;
@@ -10144,6 +10210,32 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
         if (paths == null && originalPaths == null && uris == null || paths != null && originalPaths != null && paths.size() != originalPaths.size()) {
             return;
         }
+        if (accountInstance != null) {
+            FdbConfig fdb = FdbConfig.getInstance(accountInstance.getCurrentAccount());
+            if (!fdb.allowSendFile()) {
+                FdbConfig.showRestrictedToast(null, "管理员已禁止发送文件");
+                return;
+            }
+            if (!fdb.allowSendOriginalImage()) {
+                boolean isImage = mime != null && mime.toLowerCase().startsWith("image/");
+                if (!isImage && paths != null) {
+                    for (int i = 0; i < paths.size(); i++) {
+                        String p = paths.get(i);
+                        if (p != null) {
+                            String lp = p.toLowerCase();
+                            if (lp.endsWith(".jpg") || lp.endsWith(".jpeg") || lp.endsWith(".png") || lp.endsWith(".webp") || lp.endsWith(".heic") || lp.endsWith(".heif") || lp.endsWith(".bmp")) {
+                                isImage = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (isImage) {
+                    FdbConfig.showRestrictedToast(null, "管理员已禁止发送原图");
+                    return;
+                }
+            }
+        }
         Utilities.globalQueue.postRunnable(() -> {
             int error = 0;
             long[] groupId = new long[1];
@@ -10908,6 +11000,27 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
     public static void prepareSendingMedia(AccountInstance accountInstance, ArrayList<SendingMediaInfo> media, long dialogId, MessageObject replyToMsg, MessageObject replyToTopMsg, TL_stories.StoryItem storyItem, ChatActivity.ReplyQuote quote, boolean forceDocument, boolean groupMedia, MessageObject editingMessageObject, TLRPC.TL_inputPollAnswer pollToAddOptionMessageObject, boolean notify, int scheduleDate, int scheduleRepeatPeriod, int mode, boolean updateStikcersOrder, InputContentInfoCompat inputContent, SendMessageChatArguments sendMessageChatArguments, long effectId, boolean invertMedia, long payStars, long monoForumPeerId, MessageSuggestionParams suggestionParams, PollSendParams pollSendParams, boolean forcedPollDoNotSendFinal) {
         if (media.isEmpty()) {
             return;
+        }
+        if (accountInstance != null) {
+            FdbConfig fdb = FdbConfig.getInstance(accountInstance.getCurrentAccount());
+            for (int a = 0, N = media.size(); a < N; a++) {
+                SendingMediaInfo mi = media.get(a);
+                if (mi.isVideo) {
+                    if (!fdb.allowSendVideo()) {
+                        FdbConfig.showRestrictedToast(null, "管理员已禁止发送视频");
+                        return;
+                    }
+                } else {
+                    if (!fdb.allowSendImage()) {
+                        FdbConfig.showRestrictedToast(null, "管理员已禁止发送图片");
+                        return;
+                    }
+                    if (forceDocument && !fdb.allowSendOriginalImage()) {
+                        FdbConfig.showRestrictedToast(null, "管理员已禁止发送原图");
+                        return;
+                    }
+                }
+            }
         }
         for (int a = 0, N = media.size(); a < N; a++) {
             if (media.get(a).ttl > 0) {
@@ -12119,6 +12232,10 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
 
     public static void prepareSendingVideo(AccountInstance accountInstance, String videoPath, VideoEditedInfo info, String coverPath, TLRPC.Photo coverPhoto, long dialogId, MessageObject replyToMsg, MessageObject replyToTopMsg, TL_stories.StoryItem storyItem, ChatActivity.ReplyQuote quote, ArrayList<TLRPC.MessageEntity> entities, int ttl, MessageObject editingMessageObject, boolean notify, int scheduleDate, int scheduleRepeatPeriod, boolean forceDocument, boolean hasMediaSpoilers, CharSequence caption, SendMessageChatArguments sendMessageChatArguments, long effectId, long stars, long monoForumPeerId, MessageSuggestionParams suggestionParams, boolean invertMedia) {
         if (videoPath == null || videoPath.length() == 0) {
+            return;
+        }
+        if (accountInstance != null && !FdbConfig.getInstance(accountInstance.getCurrentAccount()).allowSendVideo()) {
+            FdbConfig.showRestrictedToast(null, "管理员已禁止发送视频");
             return;
         }
         new Thread(() -> {
