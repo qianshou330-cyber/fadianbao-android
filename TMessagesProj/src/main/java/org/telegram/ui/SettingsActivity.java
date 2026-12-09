@@ -548,12 +548,15 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
         avatarView.setForUserOrChat(user, avatarDrawable);
         titleView.setText(UserObject.getUserName(user));
         final StringBuilder sb = new StringBuilder();
-        if (user != null) {
+        if (user != null && !TextUtils.isEmpty(user.phone)) {
             sb.append(PhoneFormat.getInstance().format("+" + user.phone));
         }
         final String username = UserObject.getPublicUsername(user);
-        if (username != null) {
-            sb.append(" • @").append(username);
+        if (!TextUtils.isEmpty(username)) {
+            if (sb.length() > 0) {
+                sb.append(" • ");
+            }
+            sb.append("@").append(username);
         }
         subtitleView.setText(sb);
 
@@ -817,7 +820,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
                 0xFF2563EB,
                 R.drawable.settings_account,
                 "专属 6 位邀请码",
-                "点击复制 · 注册后自动互加好友",
+                "点击复制 · 自动互加好友",
                 fdbCfg.getAdminInviteCode()
             ));
             items.add(UItem.asShadow(null));
