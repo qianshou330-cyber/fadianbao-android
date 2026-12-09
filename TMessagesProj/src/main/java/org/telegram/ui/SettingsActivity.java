@@ -816,8 +816,8 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
                 0xFF0EA5E9,
                 0xFF2563EB,
                 R.drawable.settings_account,
-                "专属 6 位邀请码（点击复制）",
-                "新成员凭此码注册后自动与您互加好友",
+                "专属 6 位邀请码",
+                "点击复制 · 注册后自动互加好友",
                 fdbCfg.getAdminInviteCode()
             ));
             items.add(UItem.asShadow(null));

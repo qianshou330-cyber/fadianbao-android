@@ -421,15 +421,27 @@ def main() -> int:
     # 7. Auto-download Files OFF in Data & Storage settings
     if logged_in and open_settings_screen(w, h):
         root = dump_ui_xml()
-        data_cell = find_node(root, text_contains="数据和存储") or find_node(root, text_contains="Data and Storage")
+        data_cell = (
+            find_node(root, text_contains="数据与存储")
+            or find_node(root, text_contains="数据和存储")
+            or find_node(root, text_contains="Data and Storage")
+        )
         if data_cell is None:
             swipe_up(w, h)
             root = dump_ui_xml()
-            data_cell = find_node(root, text_contains="数据和存储") or find_node(root, text_contains="Data and Storage")
+            data_cell = (
+                find_node(root, text_contains="数据与存储")
+                or find_node(root, text_contains="数据和存储")
+                or find_node(root, text_contains="Data and Storage")
+            )
         if tap_node(data_cell, wait=1.8):
-            # Try opening Wi-Fi auto-download detail so Files=OFF toggle is clearly visible
+            # Open Wi-Fi auto-download detail so Files=OFF toggle is clearly visible
             root = dump_ui_xml()
-            wifi_row = find_node(root, text_contains="Wi-Fi") or find_node(root, text_contains="使用移动数据")
+            wifi_row = (
+                find_node(root, text_contains="Wi-Fi")
+                or find_node(root, text_contains="无线网络")
+                or find_node(root, text_contains="使用移动数据")
+            )
             tap_node(wifi_row, wait=1.5)
             take_screenshot(out_dir, "07_autodownload_files_off.png", manifest, "Data & Storage auto-download (Files OFF default)")
             key_back(wait=0.8)
@@ -451,26 +463,27 @@ def main() -> int:
     active_session = admin_logged_in or logged_in
     if active_session:
         open_settings_screen(w, h)
-        # Scroll to bottom where FaDianBao enterprise section & footer appear
-        swipe_up(w, h)
-        time.sleep(1.0)
+        time.sleep(1.2)
         take_screenshot(
             out_dir,
             "08_settings_admin_invite.png",
             manifest,
-            "Settings with FaDianBao enterprise rows & admin 6-digit invite code"
+            "Settings top with @admin header & admin 6-digit invite code"
             if admin_logged_in
             else "Settings with FaDianBao enterprise rows (non-admin account)",
         )
     else:
         take_screenshot(out_dir, "08_settings_admin_invite.png", manifest, "Login required")
 
-    # 9. Feature gate / Privacy & Security or restricted action state
+    # 9. Feature gate / Privacy & Security screen
     if active_session:
-        swipe_down(w, h)
         root = dump_ui_xml()
-        priv_row = find_node(root, text_contains="隐私和安全") or find_node(root, text_contains="Privacy")
-        if tap_node(priv_row, wait=1.5):
+        priv_row = (
+            find_node(root, text_contains="隐私与安全")
+            or find_node(root, text_contains="隐私和安全")
+            or find_node(root, text_contains="Privacy")
+        )
+        if tap_node(priv_row, wait=1.8):
             take_screenshot(out_dir, "09_feature_gate_blocked.png", manifest, "Privacy & enterprise security policy screen")
             key_back(wait=1.0)
         else:
@@ -480,7 +493,8 @@ def main() -> int:
 
     # 10. In-App Updater check
     if active_session:
-        swipe_up(w, h)
+        swipe_up(w, h, wait=0.8)
+        swipe_up(w, h, wait=0.8)
         root = dump_ui_xml()
         upd_row = find_node(root, text_contains="检查发电报版本更新")
         if tap_node(upd_row, wait=3.5):
