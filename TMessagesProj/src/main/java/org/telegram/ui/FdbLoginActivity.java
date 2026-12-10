@@ -6,6 +6,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.text.InputFilter;
 import android.text.InputType;
 import android.text.TextUtils;
@@ -42,6 +43,7 @@ import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Locale;
 
 /**
@@ -49,18 +51,20 @@ import java.util.Locale;
  * Features:
  * - Account / username / phone + password login
  * - Phone SMS verification code registration via TL_auth_sendCode + fdb-signup-v2 TL_auth_signUp
+ * - Pre-login TL_help_getAppConfig sync for all 5 registration modes (invite_only, open, admin_only, sms_open, sms_and_invite)
  * - 60-second SMS cooldown timer, 15-second request timeout & clean cancellation in onFragmentDestroy()
- * - allow_user_register & fdb_sms_register_enabled gating & live refresh
  * - Back/cancel button when adding a secondary account
  * - IME_ACTION_DONE / Enter key submit
  * - Complete Chinese SMS & auth error mapping
- * - Long-press Logo or tap node footer for runtime server switching
+ * - Undocumented 7-rapid-tap ops version footer escape hatch (zero visible server UI)
  */
 public class FdbLoginActivity extends BaseFragment {
 
     private static final long AUTH_TIMEOUT_MS = 15000L;
     private static final long SMS_TIMEOUT_MS = 15000L;
     private static final int DEFAULT_SMS_COOLDOWN_SEC = 60;
+    private static final int OPS_TAP_REQUIRED = 7;
+    private static final long OPS_TAP_WINDOW_MS = 3000L;
 
     private static final int ERR_CTX_LOGIN = 0;
     private static final int ERR_CTX_SIGNUP = 1;
@@ -71,12 +75,16 @@ public class FdbLoginActivity extends BaseFragment {
     private boolean busy = false;
     private int pendingRequestId = 0;
     private Runnable requestTimeoutRunnable = null;
+    private int appConfigRequestId = 0;
 
     private boolean smsSending = false;
     private int smsRequestId = 0;
     private Runnable smsTimeoutRunnable = null;
     private int smsCooldownSec = 0;
     private Runnable smsCountdownRunnable = null;
+
+    private final long[] opsTapTimestamps = new long[OPS_TAP_REQUIRED];
+    private int opsTapCursor = 0;
 
     private LinearLayout tabsContainer;
     private TextView tabLogin;
@@ -111,16 +119,77 @@ public class FdbLoginActivity extends BaseFragment {
     @Override
     public boolean onFragmentCreate() {
         FdbConfig.addListener(fdbListener);
+        fetchPreLoginAppConfig();
         return super.onFragmentCreate();
     }
 
     @Override
     public void onFragmentDestroy() {
+        cancelAppConfigRequest();
         cancelPendingRequest();
         cancelSmsRequest();
         stopSmsCountdown();
         FdbConfig.removeListener(fdbListener);
         super.onFragmentDestroy();
+    }
+
+    private void cancelAppConfigRequest() {
+        if (appConfigRequestId != 0) {
+            try {
+                ConnectionsManager.getInstance(currentAccount).cancelRequest(appConfigRequestId, true);
+            } catch (Throwable ignored) {
+            }
+            appConfigRequestId = 0;
+        }
+    }
+
+    private void fetchPreLoginAppConfig() {
+        cancelAppConfigRequest();
+        FdbConfig.applySavedServerToNative();
+        TLRPC.TL_help_getAppConfig req = new TLRPC.TL_help_getAppConfig();
+        req.hash = 0;
+        final int[] reqIdHolder = new int[1];
+        reqIdHolder[0] = ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+            if (isFinished || appConfigRequestId == 0 || appConfigRequestId != reqIdHolder[0]) {
+                return;
+            }
+            appConfigRequestId = 0;
+            if (response instanceof TLRPC.TL_help_appConfig) {
+                TLRPC.TL_help_appConfig cfgRes = (TLRPC.TL_help_appConfig) response;
+                if (cfgRes.config instanceof TLRPC.TL_jsonObject) {
+                    FdbConfig.getInstance(currentAccount).applyAppConfig((TLRPC.TL_jsonObject) cfgRes.config);
+                }
+            }
+        }), ConnectionsManager.RequestFlagWithoutLogin | ConnectionsManager.RequestFlagFailOnServerErrors);
+        appConfigRequestId = reqIdHolder[0];
+    }
+
+    private void onVersionFooterTapped() {
+        long now = SystemClock.elapsedRealtime();
+        opsTapTimestamps[opsTapCursor] = now;
+        opsTapCursor = (opsTapCursor + 1) % OPS_TAP_REQUIRED;
+        int recentCount = 0;
+        for (long ts : opsTapTimestamps) {
+            if (ts > 0L && (now - ts) <= OPS_TAP_WINDOW_MS) {
+                recentCount++;
+            }
+        }
+        if (recentCount >= OPS_TAP_REQUIRED) {
+            Arrays.fill(opsTapTimestamps, 0L);
+            opsTapCursor = 0;
+            FdbConfig.showServerConfigDialog(getParentActivity(), this::onServerSwitched);
+        }
+    }
+
+    private void onServerSwitched() {
+        cancelPendingRequest();
+        cancelSmsRequest();
+        stopSmsCountdown();
+        setBusy(false);
+        showError(null);
+        refreshServerHint();
+        applyRegisterVisibility();
+        fetchPreLoginAppConfig();
     }
 
     private void cancelPendingRequest() {
@@ -207,14 +276,10 @@ public class FdbLoginActivity extends BaseFragment {
             root.addView(topBar, topLp);
         }
 
-        // Black faceted paper airplane logo (long-press opens runtime server config)
+        // Black faceted paper airplane logo
         ImageView logo = new ImageView(context);
         logo.setImageResource(R.drawable.fdb_logo);
         logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        logo.setOnLongClickListener(v -> {
-            FdbConfig.showServerConfigDialog(getParentActivity(), this::refreshServerHint);
-            return true;
-        });
         LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(AndroidUtilities.dp(76), AndroidUtilities.dp(76));
         root.addView(logo, logoLp);
 
@@ -229,7 +294,7 @@ public class FdbLoginActivity extends BaseFragment {
         root.addView(title, titleLp);
 
         TextView subtitle = new TextView(context);
-        subtitle.setText("私密加密即时通讯 · 私有节点直连");
+        subtitle.setText("安全加密即时通讯");
         subtitle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
         subtitle.setTextColor(subTextColor);
         subtitle.setGravity(Gravity.CENTER);
@@ -272,7 +337,7 @@ public class FdbLoginActivity extends BaseFragment {
 
         // Register-only phone & SMS verification code row
         phoneField = makeInput(context, "手机号（11位）", InputType.TYPE_CLASS_PHONE, inputBg, textColor, subTextColor);
-        phoneField.setFilters(new InputFilter[]{new InputFilter.LengthFilter(11)});
+        phoneField.setFilters(new InputFilter[]{new InputFilter.LengthFilter(18)});
         phoneField.setImeOptions(EditorInfo.IME_ACTION_NEXT);
 
         smsRow = new LinearLayout(context);
@@ -363,13 +428,13 @@ public class FdbLoginActivity extends BaseFragment {
         btnLp.topMargin = AndroidUtilities.dp(10);
         card.addView(submitBtn, btnLp);
 
-        // Server info / switch link below card
+        // Quiet version footer below card (undocumented 7-rapid-tap ops escape hatch)
         serverHint = new TextView(context);
         serverHint.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
         serverHint.setTextColor(subTextColor);
         serverHint.setGravity(Gravity.CENTER);
         serverHint.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(12), AndroidUtilities.dp(8), AndroidUtilities.dp(8));
-        serverHint.setOnClickListener(v -> FdbConfig.showServerConfigDialog(getParentActivity(), this::refreshServerHint));
+        serverHint.setOnClickListener(v -> onVersionFooterTapped());
         root.addView(serverHint, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         refreshServerHint();
 
@@ -379,9 +444,41 @@ public class FdbLoginActivity extends BaseFragment {
         return fragmentView;
     }
 
+    private boolean isSelfRegisterAllowed(FdbConfig cfg) {
+        if (cfg == null || !cfg.allowUserRegister()) {
+            return false;
+        }
+        return !"admin_only".equalsIgnoreCase(cfg.getRegistrationMode());
+    }
+
+    private boolean isSmsRequiredMode(FdbConfig cfg) {
+        if (cfg == null) {
+            return false;
+        }
+        String regMode = cfg.getRegistrationMode();
+        if ("sms_open".equalsIgnoreCase(regMode) || "sms_and_invite".equalsIgnoreCase(regMode)) {
+            return true;
+        }
+        if ("open".equalsIgnoreCase(regMode) || "invite_only".equalsIgnoreCase(regMode)
+                || "invite".equalsIgnoreCase(regMode) || "admin_only".equalsIgnoreCase(regMode)) {
+            return false;
+        }
+        return cfg.isSmsRegisterEnabled();
+    }
+
+    private boolean isInviteRequiredMode(FdbConfig cfg) {
+        if (cfg == null) {
+            return false;
+        }
+        String regMode = cfg.getRegistrationMode();
+        return "invite".equalsIgnoreCase(regMode)
+                || "invite_only".equalsIgnoreCase(regMode)
+                || "sms_and_invite".equalsIgnoreCase(regMode);
+    }
+
     private void applyRegisterVisibility() {
         FdbConfig cfg = FdbConfig.getInstance(currentAccount);
-        boolean allowReg = cfg.allowUserRegister();
+        boolean allowReg = isSelfRegisterAllowed(cfg);
         if (tabRegister != null) {
             tabRegister.setVisibility(allowReg ? View.VISIBLE : View.GONE);
         }
@@ -389,13 +486,15 @@ public class FdbLoginActivity extends BaseFragment {
             setMode(false);
             return;
         }
+        boolean smsRequired = isSmsRequiredMode(cfg);
         if (smsRow != null) {
-            smsRow.setVisibility(isRegisterMode && cfg.isSmsRegisterEnabled() ? View.VISIBLE : View.GONE);
+            smsRow.setVisibility(isRegisterMode && smsRequired ? View.VISIBLE : View.GONE);
+        }
+        if (phoneField != null && isRegisterMode) {
+            phoneField.setHint(smsRequired ? "手机号（11位，必填）" : "手机号（11位）");
         }
         if (inviteField != null && isRegisterMode) {
-            String regMode = cfg.getRegistrationMode();
-            boolean inviteRequiredMode = "invite".equalsIgnoreCase(regMode) || "invite_only".equalsIgnoreCase(regMode);
-            inviteField.setHint(inviteRequiredMode ? "管理员 6 位邀请码（必填）" : "管理员 6 位邀请码（选填）");
+            inviteField.setHint(isInviteRequiredMode(cfg) ? "管理员 6 位邀请码（必填）" : "管理员 6 位邀请码（选填）");
         }
     }
 
@@ -434,14 +533,13 @@ public class FdbLoginActivity extends BaseFragment {
 
     private void refreshServerHint() {
         if (serverHint != null) {
-            serverHint.setText("节点 " + FdbConfig.getServerHost() + ":" + FdbConfig.getServerPort()
-                    + " · v" + FdbBuildConfig.APP_VERSION_NAME + "（长按图标或点此换服）");
+            serverHint.setText("发电报 v" + FdbBuildConfig.APP_VERSION_NAME);
         }
     }
 
     private void setMode(boolean register) {
         FdbConfig cfg = FdbConfig.getInstance(currentAccount);
-        if (register && !cfg.allowUserRegister()) {
+        if (register && !isSelfRegisterAllowed(cfg)) {
             showError("管理员已关闭自助注册，请联系管理员开通账号");
             register = false;
         }
@@ -458,15 +556,15 @@ public class FdbLoginActivity extends BaseFragment {
         tabRegister.setBackground(register ? activeDrawable : null);
         tabRegister.setTextColor(register ? Color.WHITE : inactiveText);
 
+        boolean smsRequired = isSmsRequiredMode(cfg);
         phoneField.setVisibility(register ? View.VISIBLE : View.GONE);
-        smsRow.setVisibility(register && cfg.isSmsRegisterEnabled() ? View.VISIBLE : View.GONE);
+        phoneField.setHint(smsRequired ? "手机号（11位，必填）" : "手机号（11位）");
+        smsRow.setVisibility(register && smsRequired ? View.VISIBLE : View.GONE);
         nicknameField.setVisibility(register ? View.VISIBLE : View.GONE);
         inviteField.setVisibility(register ? View.VISIBLE : View.GONE);
 
-        usernameField.setHint(register ? "用户名（选填，留空默认使用手机号）" : "账号 / 用户名 / 手机号");
-        String regMode = cfg.getRegistrationMode();
-        boolean inviteRequiredMode = "invite".equalsIgnoreCase(regMode) || "invite_only".equalsIgnoreCase(regMode);
-        inviteField.setHint(inviteRequiredMode ? "管理员 6 位邀请码（必填）" : "管理员 6 位邀请码（选填）");
+        usernameField.setHint(register ? "用户名（选填，默认用手机号）" : "账号 / 用户名 / 手机号");
+        inviteField.setHint(isInviteRequiredMode(cfg) ? "管理员 6 位邀请码（必填）" : "管理员 6 位邀请码（选填）");
 
         passwordField.setImeOptions(register ? EditorInfo.IME_ACTION_NEXT : EditorInfo.IME_ACTION_DONE);
         submitBtn.setText(register ? "立即注册并登录" : "立即登录");
@@ -545,6 +643,21 @@ public class FdbLoginActivity extends BaseFragment {
         AndroidUtilities.runOnUIThread(smsCountdownRunnable, 1000L);
     }
 
+    private static String normalizeChinaMobile(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        String cleaned = raw.trim().replaceAll("[\\s\\-()]+", "");
+        if (cleaned.startsWith("+86")) {
+            cleaned = cleaned.substring(3);
+        } else if (cleaned.startsWith("0086")) {
+            cleaned = cleaned.substring(4);
+        } else if (cleaned.startsWith("86") && cleaned.length() == 13) {
+            cleaned = cleaned.substring(2);
+        }
+        return cleaned;
+    }
+
     private static boolean isValidChinaMobile(String phone) {
         if (phone == null || phone.length() != 11) {
             return false;
@@ -597,11 +710,16 @@ public class FdbLoginActivity extends BaseFragment {
 
     private void onSendSmsCode() {
         if (smsSending || smsCooldownSec > 0 || busy) return;
-        if (!FdbConfig.getInstance(currentAccount).allowUserRegister()) {
+        FdbConfig cfg = FdbConfig.getInstance(currentAccount);
+        if (!isSelfRegisterAllowed(cfg)) {
             showError("管理员已关闭自助注册，请联系管理员开通账号");
             return;
         }
-        String phone = phoneField.getText().toString().trim();
+        if (!isSmsRequiredMode(cfg)) {
+            showError("当前未开启短信验证码注册");
+            return;
+        }
+        String phone = normalizeChinaMobile(phoneField.getText().toString());
         if (!isValidChinaMobile(phone)) {
             showError("请输入有效的 11 位中国大陆手机号");
             phoneField.requestFocus();
@@ -621,7 +739,7 @@ public class FdbLoginActivity extends BaseFragment {
             cancelSmsRequest();
             updateSmsButtonState();
             if (isRegisterMode) {
-                showError("获取短信验证码超时（15 秒），请检查网络或点击下方核对私有节点地址");
+                showError("获取验证码超时，请检查网络连接后重试");
             }
         };
         AndroidUtilities.runOnUIThread(smsTimeoutRunnable, SMS_TIMEOUT_MS);
@@ -674,7 +792,8 @@ public class FdbLoginActivity extends BaseFragment {
 
     private void onSubmit() {
         if (busy) return;
-        if (isRegisterMode && !FdbConfig.getInstance(currentAccount).allowUserRegister()) {
+        FdbConfig cfg = FdbConfig.getInstance(currentAccount);
+        if (isRegisterMode && !isSelfRegisterAllowed(cfg)) {
             showError("管理员已关闭自助注册，请联系管理员开通账号");
             return;
         }
@@ -702,7 +821,7 @@ public class FdbLoginActivity extends BaseFragment {
                 }
                 cancelPendingRequest();
                 setBusy(false);
-                showError("连接服务器超时（15 秒），请检查网络或点击下方核对私有节点地址");
+                showError("连接超时，请检查网络连接后重试");
             };
             AndroidUtilities.runOnUIThread(requestTimeoutRunnable, AUTH_TIMEOUT_MS);
 
@@ -726,27 +845,50 @@ public class FdbLoginActivity extends BaseFragment {
                 } else if (response instanceof TLRPC.TL_auth_authorization) {
                     completeAuth((TLRPC.TL_auth_authorization) response, false);
                 } else {
-                    showError("登录响应异常，请检查服务器连接");
+                    showError("登录响应异常，请检查网络连接后重试");
                 }
             }), ConnectionsManager.RequestFlagWithoutLogin | ConnectionsManager.RequestFlagFailOnServerErrors);
             pendingRequestId = reqIdHolder[0];
         } else {
-            String phone = phoneField.getText().toString().trim();
-            String smsCode = smsCodeField.getText().toString().trim();
+            String phone = normalizeChinaMobile(phoneField.getText().toString());
+            String smsCode = smsCodeField.getText().toString().replaceAll("\\s+", "");
             String username = usernameField.getText().toString().trim();
             String nickname = nicknameField.getText().toString().trim();
-            String inviteCode = inviteField.getText().toString().trim();
+            String inviteCode = inviteField.getText().toString().replaceAll("\\s+", "");
 
-            if (TextUtils.isEmpty(phone) && TextUtils.isEmpty(username)) {
-                showError("请填写 11 位手机号或用户名");
-                return;
-            }
-            if (!TextUtils.isEmpty(phone) && !isValidChinaMobile(phone)) {
-                showError("请输入有效的 11 位中国大陆手机号");
-                return;
+            boolean smsRequired = isSmsRequiredMode(cfg);
+            boolean inviteRequired = isInviteRequiredMode(cfg);
+
+            if (smsRequired) {
+                if (!isValidChinaMobile(phone)) {
+                    showError("请输入有效的 11 位中国大陆手机号");
+                    phoneField.requestFocus();
+                    return;
+                }
+                if (smsCode.length() != 6) {
+                    showError("请先获取并输入 6 位短信验证码");
+                    smsCodeField.requestFocus();
+                    return;
+                }
+            } else {
+                if (TextUtils.isEmpty(phone) && TextUtils.isEmpty(username)) {
+                    showError("请填写 11 位手机号或用户名");
+                    return;
+                }
+                if (!TextUtils.isEmpty(phone) && !isValidChinaMobile(phone)) {
+                    showError("请输入有效的 11 位中国大陆手机号");
+                    phoneField.requestFocus();
+                    return;
+                }
             }
             if (password.length() < 6) {
                 showError("密码长度不能少于 6 位");
+                passwordField.requestFocus();
+                return;
+            }
+            if (inviteRequired && TextUtils.isEmpty(inviteCode)) {
+                showError("当前已开启邀请注册，请填写管理员 6 位专属邀请码");
+                inviteField.requestFocus();
                 return;
             }
 
@@ -766,7 +908,7 @@ public class FdbLoginActivity extends BaseFragment {
                 }
                 cancelPendingRequest();
                 setBusy(false);
-                showError("连接服务器超时（15 秒），请检查网络或点击下方核对私有节点地址");
+                showError("连接超时，请检查网络连接后重试");
             };
             AndroidUtilities.runOnUIThread(requestTimeoutRunnable, AUTH_TIMEOUT_MS);
 
@@ -800,7 +942,7 @@ public class FdbLoginActivity extends BaseFragment {
     }
 
     private String mapAuthError(String code, int ctx) {
-        if (TextUtils.isEmpty(code)) return "连接失败，请检查网络或长按图标核对服务器地址";
+        if (TextUtils.isEmpty(code)) return "连接超时，请检查网络连接后重试";
         String upper = code.toUpperCase(Locale.US);
         if (upper.contains("SMS_REQUIRED")) {
             return "请先获取并输入 6 位短信验证码";
@@ -873,7 +1015,7 @@ public class FdbLoginActivity extends BaseFragment {
             return "安全会话已失效，请重新登录";
         }
         if (upper.contains("TIMEOUT") || upper.contains("NETWORK") || upper.contains("CONNECT")) {
-            return "无法连接私有服务器，请检查网络或点击下方切换节点";
+            return "连接超时，请检查网络连接后重试";
         }
         return (ctx == ERR_CTX_SMS ? "获取验证码失败：" : "认证失败：") + code;
     }
@@ -883,6 +1025,7 @@ public class FdbLoginActivity extends BaseFragment {
             showError("服务器未返回有效用户信息");
             return;
         }
+        cancelAppConfigRequest();
         cancelSmsRequest();
         stopSmsCountdown();
         // Clear any stale FdbConfig state on this account slot before loading fresh appConfig

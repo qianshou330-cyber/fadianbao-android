@@ -355,7 +355,7 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
 
         final TLRPC.User user = getUserConfig().getCurrentUser();
         items.add(UItem.asHeader(getString(R.string.EditAccountInfoHeader)));
-        if (user != null) {
+        if (user != null && !TextUtils.isEmpty(user.phone)) {
             numberRow = items.size();
             items.add(SettingsActivity.SettingCell.Factory.of(INFO_PHONE, IconBackgroundColors.GREEN.top, IconBackgroundColors.GREEN.bottom, R.drawable.settings_calls, PhoneFormat.getInstance().format("+" + user.phone), getString(R.string.TapToChangePhone)));
         }

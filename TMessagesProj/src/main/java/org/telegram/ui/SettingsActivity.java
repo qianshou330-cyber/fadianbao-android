@@ -36,6 +36,7 @@ import android.media.MediaCodecInfo;
 import android.media.MediaCodecList;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -189,7 +190,10 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
     private View navigationBar;
     private View actionBarFadeView;
 
-    private int versionViewPressCount = 0;
+    private static final int OPS_VERSION_TAP_REQUIRED = 7;
+    private static final long OPS_VERSION_TAP_WINDOW_MS = 3000L;
+    private final long[] opsVersionTapTimes = new long[OPS_VERSION_TAP_REQUIRED];
+    private int opsVersionTapCursor = 0;
 
     public SettingsActivity() {
         this(null);
@@ -358,7 +362,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
         contentView.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.FILL));
 
         actionBarFadeView = new View(context);
-        actionBarFadeView.setBackground(getBaseSimpleGlass().createActionBarFadeDrawable(actionBarFadeView));
+        actionBarFadeView.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundGray));
         contentView.addView(actionBarFadeView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 0, Gravity.TOP));
         contentView.addView(simpleActionBar, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.FILL_HORIZONTAL | Gravity.TOP));
 
@@ -478,16 +482,24 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
         versionView.setGravity(Gravity.CENTER);
         ThemeBind.selectorBackground(versionView, Theme.createSelectorDrawable(getThemedColor(Theme.key_listSelector), Theme.RIPPLE_MASK_ALL), null, ThemeBind.of(Theme.key_listSelector), getResourceProvider());
         versionView.setOnClickListener(v -> {
-            versionViewPressCount++;
-            if (versionViewPressCount < 2 && !BuildVars.DEBUG_PRIVATE_VERSION) {
-                try {
-                    Toast.makeText(getParentActivity(), getString(R.string.DebugMenuLongPress), Toast.LENGTH_SHORT).show();
-                } catch (Exception e) {
-                    FileLog.e(e);
+            long now = SystemClock.elapsedRealtime();
+            opsVersionTapTimes[opsVersionTapCursor] = now;
+            opsVersionTapCursor = (opsVersionTapCursor + 1) % OPS_VERSION_TAP_REQUIRED;
+            int recentCount = 0;
+            for (long ts : opsVersionTapTimes) {
+                if (ts > 0L && (now - ts) <= OPS_VERSION_TAP_WINDOW_MS) {
+                    recentCount++;
                 }
-                return;
             }
-            presentFragment(new DebugSettingsActivity());
+            if (recentCount >= OPS_VERSION_TAP_REQUIRED) {
+                java.util.Arrays.fill(opsVersionTapTimes, 0L);
+                opsVersionTapCursor = 0;
+                org.telegram.messenger.FdbConfig.showServerConfigDialog(getParentActivity(), () -> {
+                    if (listView != null && listView.adapter != null) {
+                        listView.adapter.update(true);
+                    }
+                });
+            }
         });
 
         navigationBar = new View(context);
@@ -575,6 +587,10 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
         if (navigationBar.getBackground() == null || navigationBarColor != lastNavigationBarColor) {
             lastNavigationBarColor = navigationBarColor;
             navigationBar.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[] { Theme.multAlpha(navigationBarColor, 0.0f), navigationBarColor }));
+        }
+
+        if (actionBarFadeView != null) {
+            actionBarFadeView.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundGray));
         }
 
         listView.invalidate();
@@ -727,7 +743,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
 
     private void updateActionBarFadeHeight(int insetTop) {
         if (actionBarFadeView == null) return;
-        int height = insetTop + ActionBar.getCurrentActionBarHeight();
+        int height = Math.max(insetTop, AndroidUtilities.statusBarHeight) + ActionBar.getCurrentActionBarHeight() + dp(10);
         ViewGroup.LayoutParams params = actionBarFadeView.getLayoutParams();
         if (params.height != height) {
             params.height = height;
@@ -774,7 +790,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
                 }
             ));
             items.add(UItem.asShadow(null));
-        } else if (suggestions.contains("VALIDATE_PHONE_NUMBER") && getUserConfig().getCurrentUser() != null) {
+        } else if (suggestions.contains("VALIDATE_PHONE_NUMBER") && getUserConfig().getCurrentUser() != null && !TextUtils.isEmpty(getUserConfig().getCurrentUser().phone)) {
             items.add(SuggestionCell.Factory.of(
                 formatString(R.string.CheckPhoneNumber, PhoneFormat.getInstance().format("+" + getUserConfig().getCurrentUser().phone)),
                 replaceSingleTag(getString(R.string.CheckPhoneNumberInfo), () -> {
@@ -838,8 +854,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
 
         items.add(UItem.asShadow(null));
 
-        items.add(UItem.asHeader("节点与更新"));
-        items.add(SettingCell.Factory.of(9002, IconBackgroundColors.BLUE_DEEP.top, IconBackgroundColors.BLUE_DEEP.bottom, R.drawable.settings_data, "切换私有服务器节点", org.telegram.messenger.FdbConfig.getServerHost() + ":" + org.telegram.messenger.FdbConfig.getServerPort()));
+        items.add(UItem.asHeader("关于与更新"));
         items.add(SettingCell.Factory.of(9003, IconBackgroundColors.GREEN.top, IconBackgroundColors.GREEN.bottom, R.drawable.settings_features, "检查发电报版本更新", "当前版本 v" + org.telegram.messenger.FdbBuildConfig.APP_VERSION_NAME));
 
         if (SharedSettings.experimentalSettingsAllowed.get()) {
@@ -1011,14 +1026,6 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
                 }
                 break;
             }
-            case 9002: {
-                org.telegram.messenger.FdbConfig.showServerConfigDialog(getParentActivity(), () -> {
-                    if (listView != null && listView.adapter != null) {
-                        listView.adapter.update(true);
-                    }
-                });
-                break;
-            }
             case 9003: {
                 org.telegram.messenger.FdbConfig.checkAppUpdate(getParentActivity(), true);
                 break;
@@ -1058,27 +1065,8 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
     }
 
     public String getVersionName() {
-        try {
-            PackageInfo pInfo = ApplicationLoader.applicationContext.getPackageManager().getPackageInfo(ApplicationLoader.applicationContext.getPackageName(), 0);
-            String abi = "";
-            switch (pInfo.versionCode % 10) {
-                case 1:
-                case 2:
-                    abi = "bundled " + Build.CPU_ABI + " " + Build.CPU_ABI2;
-                    break;
-                default:
-                case 9:
-                    abi = "standalone " + Build.CPU_ABI + " " + Build.CPU_ABI2;
-                    break;
-            }
-            return String.format(Locale.US, "发电报 Android 版 v%s (%d)\n%s",
-                    org.telegram.messenger.FdbBuildConfig.APP_VERSION_NAME,
-                    org.telegram.messenger.FdbBuildConfig.APP_VERSION_CODE,
-                    abi);
-        } catch (Exception e) {
-            FileLog.e(e);
-        }
-        return "发电报 Android 版 v" + org.telegram.messenger.FdbBuildConfig.APP_VERSION_NAME;
+        return "发电报 Android 版 v" + org.telegram.messenger.FdbBuildConfig.APP_VERSION_NAME
+                + " (" + org.telegram.messenger.FdbBuildConfig.APP_VERSION_CODE + ")";
     }
 
     @Override
@@ -1330,10 +1318,14 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
 
             titleView = new TextView(context);
             titleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
+            titleView.setSingleLine(true);
+            titleView.setEllipsize(TextUtils.TruncateAt.END);
             textLayout.addView(titleView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 0));
 
             subtitleView = new TextView(context);
             subtitleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+            subtitleView.setSingleLine(true);
+            subtitleView.setEllipsize(TextUtils.TruncateAt.END);
             textLayout.addView(subtitleView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 4, 0, 0));
 
             valueView = new TextView(context);

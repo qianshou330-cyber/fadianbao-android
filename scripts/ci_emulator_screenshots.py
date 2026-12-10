@@ -148,9 +148,66 @@ def swipe_up(w: int, h: int, wait: float = 1.0) -> None:
     time.sleep(wait)
 
 
+def gentle_swipe_up(w: int, h: int, wait: float = 0.9) -> None:
+    run_adb(["shell", "input", "swipe", str(w // 2), str(int(h * 0.72)), str(w // 2), str(int(h * 0.42)), "350"])
+    time.sleep(wait)
+
+
 def swipe_down(w: int, h: int, wait: float = 1.0) -> None:
     run_adb(["shell", "input", "swipe", str(w // 2), str(int(h * 0.28)), str(w // 2), str(int(h * 0.80)), "350"])
     time.sleep(wait)
+
+
+def gentle_swipe_down(w: int, h: int, wait: float = 0.9) -> None:
+    run_adb(["shell", "input", "swipe", str(w // 2), str(int(h * 0.35)), str(w // 2), str(int(h * 0.65)), "350"])
+    time.sleep(wait)
+
+
+def find_and_tap_row(
+    w: int,
+    h: int,
+    labels: list[str],
+    *,
+    max_scrolls: int = 6,
+    tap_left: bool = False,
+    wait: float = 1.8,
+) -> bool:
+    """Locate a scrollable row safely inside the touchable middle band (avoiding top action bar and bottom tabs)."""
+    top_safe = int(h * 0.15)
+    bottom_safe = int(h * 0.82)
+    for _ in range(max_scrolls):
+        root = dump_ui_xml()
+        node = None
+        for lbl in labels:
+            node = find_node(root, text_exact=lbl) or find_node(root, text_contains=lbl)
+            if node is not None:
+                break
+        if node is not None:
+            b = parse_bounds(node.attrib.get("bounds", ""))
+            if b is not None:
+                cx = (b[0] + b[2]) // 2
+                cy = (b[1] + b[3]) // 2
+                if cy < top_safe:
+                    gentle_swipe_down(w, h)
+                    continue
+                if cy > bottom_safe:
+                    gentle_swipe_up(w, h)
+                    continue
+                tx = int(b[0] + (b[2] - b[0]) * 0.28) if tap_left else cx
+                tap(tx, cy, wait=wait)
+                return True
+        gentle_swipe_up(w, h)
+    return False
+
+
+def check_ui_leaks(texts: list[str]) -> list[str]:
+    forbidden = ("私有节点", "私有服务器", "换服", "切换节点", ":18802", "standalone ", "+null")
+    hits: list[str] = []
+    for t in texts:
+        for kw in forbidden:
+            if kw in t:
+                hits.append(f"{kw} in '{t[:40]}'")
+    return hits
 
 
 def key_back(wait: float = 1.0) -> None:
@@ -214,16 +271,18 @@ def take_screenshot(out_dir: Path, filename: str, manifest: list[dict], note: st
     size = dest.stat().st_size if dest.exists() else 0
     valid = size >= 2048 and dest.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
     root = dump_ui_xml()
-    sample_texts = collect_texts(root)[:12]
+    all_texts = collect_texts(root)
+    leaks = check_ui_leaks(all_texts)
     entry = {
         "file": filename,
         "bytes": size,
         "valid_png": valid,
         "note": note,
-        "ui_texts_sample": sample_texts,
+        "ui_leaks": leaks,
+        "ui_texts_sample": all_texts[:14],
     }
     manifest.append(entry)
-    print(f"[SHOT] {filename}: {size} bytes valid={valid} note={note}")
+    print(f"[SHOT] {filename}: {size} bytes valid={valid} leaks={len(leaks)} note={note}")
     return dest
 
 
@@ -342,12 +401,12 @@ def main() -> int:
 
     # 1. Cold launch in Simplified Chinese
     launch_app(clear_data=True)
-    take_screenshot(out_dir, "01_cold_launch_zh.png", manifest, "Cold launch default Simplified Chinese")
+    take_screenshot(out_dir, "01_cold_launch_zh.png", manifest, "Cold launch default Simplified Chinese (zero IP/server UI)")
 
     # 2. Login screen
-    take_screenshot(out_dir, "02_login_screen.png", manifest, "Login screen (account/username/phone + password + node hint)")
+    take_screenshot(out_dir, "02_login_screen.png", manifest, "Clean login screen (安全加密即时通讯 + quiet version footer, zero IP)")
 
-    # 3. Registration tab (SMS verification code + optional 6-digit invite code)
+    # 3. Registration tab (SMS verification code + 6-digit invite code, shortened username hint)
     root = dump_ui_xml()
     reg_tab = (
         find_node(root, text_contains="新用户注册")
@@ -360,7 +419,7 @@ def main() -> int:
         has_sms_btn = any("获取验证码" in t for t in reg_texts)
         has_phone_hint = any("手机号" in t for t in reg_texts)
         note = (
-            "Register tab with phone SMS verification code & optional 6-digit invite code"
+            "Register tab with phone SMS verification code & 6-digit invite code (no hint clipping)"
             if (has_sms_btn or has_phone_hint)
             else "Register tab with 6-digit invite code"
         )
@@ -368,26 +427,36 @@ def main() -> int:
     else:
         take_screenshot(out_dir, "03_register_invite.png", manifest, "Register tab unavailable (allow_user_register may be false)")
 
-    # 4. Runtime Server Switch dialog
+    # 4. Register filled state verifying 18-char +86 phone input & zero IP/server button
     root = dump_ui_xml()
-    srv_btn = find_node(root, text_contains="节点") or find_node(root, text_contains="换服")
-    srv_center = node_center(srv_btn) if srv_btn is not None else None
-    if srv_center is None or srv_center[1] >= int(h * 0.94):
-        # Switch back to compact login tab (or scroll down) so node footer is guaranteed onscreen
-        login_tab = find_node(root, text_contains="账号密码登录")
-        if not tap_node(login_tab, wait=0.8):
-            swipe_up(w, h, wait=0.8)
-        root = dump_ui_xml()
-        srv_btn = find_node(root, text_contains="节点") or find_node(root, text_contains="换服")
-    if tap_node(srv_btn, wait=1.5):
-        take_screenshot(out_dir, "04_server_switch_dialog.png", manifest, "Runtime server switch dialog")
-        # Close dialog via Cancel / Back
-        root = dump_ui_xml()
-        cancel_btn = find_node(root, text_exact="取消")
-        if not tap_node(cancel_btn, wait=1.0):
-            key_back(wait=1.0)
+    phone_input = find_node(root, text_contains="手机号", class_name="android.widget.EditText") or find_node(
+        root, class_name="android.widget.EditText", index=0
+    )
+    if phone_input is not None:
+        input_into_node(phone_input, "+86 138 0013 8000")
+        key_back(wait=0.8)
+        gentle_swipe_up(w, h, wait=0.7)
+        take_screenshot(
+            out_dir,
+            "04_register_clean_no_ip.png",
+            manifest,
+            "Register filled (+86 phone paste accepted, quiet v4.0.3 footer, zero IP/server UI)",
+        )
     else:
-        take_screenshot(out_dir, "04_server_switch_dialog.png", manifest, "Server hint node not found")
+        take_screenshot(
+            out_dir,
+            "04_register_clean_no_ip.png",
+            manifest,
+            "Clean auth screen verifying zero IP/server entry",
+        )
+    # Switch back to login tab cleanly
+    root = dump_ui_xml()
+    login_tab = find_node(root, text_contains="账号密码登录")
+    if login_tab is None:
+        gentle_swipe_down(w, h, wait=0.7)
+        root = dump_ui_xml()
+        login_tab = find_node(root, text_contains="账号密码登录")
+    tap_node(login_tab, wait=0.8)
 
     # Decide primary login account (prefer test_user if present, else admin_user)
     primary_user = test_user or admin_user
@@ -400,58 +469,51 @@ def main() -> int:
     else:
         print("[INFO] No CI test credentials provided in secrets; capturing post-login screens as fallback.")
 
-    # 5. Chat list
+    # 5. Chat list (24H Chinese timestamps, sticker preview)
     time.sleep(2.5)
     take_screenshot(
         out_dir,
         "05_chat_list.png",
         manifest,
-        "Main Chinese chat list" if logged_in else "Skipped login (no CI credentials configured)",
+        "Main Chinese chat list (24H time, clean dialogs)" if logged_in else "Skipped login (no CI credentials configured)",
     )
 
-    # 6. Private chat & media bubble
+    # 6. Private chat & .tgs animated sticker / media bubble
     if logged_in:
-        # Tap first chat item below action bar (~28% screen height)
-        tap(int(w * 0.5), int(h * 0.27), wait=2.0)
-        take_screenshot(out_dir, "06_private_chat_media.png", manifest, "Opened first chat conversation")
+        # Tap first chat item below action bar (~27% screen height)
+        tap(int(w * 0.5), int(h * 0.27), wait=2.5)
+        take_screenshot(out_dir, "06_private_chat_media.png", manifest, "Opened first chat conversation (.tgs animated stickers & 24H timestamps)")
         key_back(wait=1.2)
     else:
         take_screenshot(out_dir, "06_private_chat_media.png", manifest, "Login required")
 
-    # 7. Auto-download Files OFF in Data & Storage settings
+    # 7. Auto-download Files OFF in Data & Storage -> When connected on Wi-Fi
     if logged_in and open_settings_screen(w, h):
-        root = dump_ui_xml()
-        data_cell = (
-            find_node(root, text_contains="数据与存储")
-            or find_node(root, text_contains="数据和存储")
-            or find_node(root, text_contains="Data and Storage")
-        )
-        if data_cell is None:
-            swipe_up(w, h)
-            root = dump_ui_xml()
-            data_cell = (
-                find_node(root, text_contains="数据与存储")
-                or find_node(root, text_contains="数据和存储")
-                or find_node(root, text_contains="Data and Storage")
+        opened_data = find_and_tap_row(w, h, ["数据与存储", "数据和存储", "Data and Storage"], max_scrolls=6, wait=1.8)
+        if opened_data:
+            opened_wifi = find_and_tap_row(
+                w,
+                h,
+                ["接入 Wi-Fi 时", "Wi-Fi", "无线网络", "When connected on Wi-Fi"],
+                max_scrolls=4,
+                tap_left=True,
+                wait=1.8,
             )
-        if tap_node(data_cell, wait=1.8):
-            # Open Wi-Fi auto-download detail so Files=OFF toggle is clearly visible
-            root = dump_ui_xml()
-            wifi_row = (
-                find_node(root, text_contains="Wi-Fi")
-                or find_node(root, text_contains="无线网络")
-                or find_node(root, text_contains="使用移动数据")
+            note = (
+                "Data & Storage -> Wi-Fi auto-download detail (Files OFF default)"
+                if opened_wifi
+                else "Data & Storage screen (Wi-Fi row not entered)"
             )
-            tap_node(wifi_row, wait=1.5)
-            take_screenshot(out_dir, "07_autodownload_files_off.png", manifest, "Data & Storage auto-download (Files OFF default)")
-            key_back(wait=0.8)
+            take_screenshot(out_dir, "07_autodownload_files_off.png", manifest, note)
+            if opened_wifi:
+                key_back(wait=0.8)
             key_back(wait=0.8)
         else:
             take_screenshot(out_dir, "07_autodownload_files_off.png", manifest, "Data & Storage row not found")
     else:
         take_screenshot(out_dir, "07_autodownload_files_off.png", manifest, "Settings unavailable")
 
-    # 8. Settings & Admin 6-digit invite code
+    # 8. Settings & Admin 6-digit invite code (zero +null, zero clipped subtitle)
     admin_logged_in = False
     if admin_user and admin_pass and (not logged_in or admin_user != primary_user):
         print("[STEP] Relogging with CI admin account for admin invite & updater screenshots...")
@@ -468,37 +530,48 @@ def main() -> int:
             out_dir,
             "08_settings_admin_invite.png",
             manifest,
-            "Settings top with @admin header & admin 6-digit invite code"
+            "Settings top with @admin header (zero +null) & single-line admin 6-digit invite code"
             if admin_logged_in
             else "Settings with FaDianBao enterprise rows (non-admin account)",
         )
     else:
         take_screenshot(out_dir, "08_settings_admin_invite.png", manifest, "Login required")
 
-    # 9. Feature gate / Privacy & Security screen
+    # 9. Privacy & Security screen (safely scrolling if @admin card pushed row below fold)
     if active_session:
-        root = dump_ui_xml()
-        priv_row = (
-            find_node(root, text_contains="隐私与安全")
-            or find_node(root, text_contains="隐私和安全")
-            or find_node(root, text_contains="Privacy")
+        opened_priv = find_and_tap_row(
+            w,
+            h,
+            ["隐私与安全", "隐私和安全", "Privacy and Security", "Privacy"],
+            max_scrolls=5,
+            wait=1.8,
         )
-        if tap_node(priv_row, wait=1.8):
-            take_screenshot(out_dir, "09_feature_gate_blocked.png", manifest, "Privacy & enterprise security policy screen")
-            key_back(wait=1.0)
+        if opened_priv:
+            take_screenshot(out_dir, "09_feature_gate_blocked.png", manifest, "Privacy & Security policy screen")
+            key_back(wait=1.2)
         else:
-            take_screenshot(out_dir, "09_feature_gate_blocked.png", manifest, "Enterprise settings state")
+            take_screenshot(out_dir, "09_feature_gate_blocked.png", manifest, "Privacy & Security row not found")
     else:
         take_screenshot(out_dir, "09_feature_gate_blocked.png", manifest, "Login required")
 
-    # 10. In-App Updater check
+    # 10. Clean Settings footer (v4.0.3, zero standalone/ABI, zero server row) & In-App Updater check
     if active_session:
-        swipe_up(w, h, wait=0.8)
-        swipe_up(w, h, wait=0.8)
-        root = dump_ui_xml()
-        upd_row = find_node(root, text_contains="检查发电报版本更新")
-        if tap_node(upd_row, wait=3.5):
-            take_screenshot(out_dir, "10_inapp_updater.png", manifest, "In-app updater check dialog/response")
+        swipe_up(w, h, wait=0.9)
+        swipe_up(w, h, wait=0.9)
+        tapped_upd = find_and_tap_row(
+            w,
+            h,
+            ["检查发电报版本更新"],
+            max_scrolls=4,
+            wait=2.0,
+        )
+        if tapped_upd:
+            take_screenshot(
+                out_dir,
+                "10_inapp_updater.png",
+                manifest,
+                "Settings footer (关于与更新, clean v4.0.3 footer, zero server row) & in-app updater check",
+            )
         else:
             take_screenshot(out_dir, "10_inapp_updater.png", manifest, "Update button not visible")
     else:
@@ -508,7 +581,8 @@ def main() -> int:
     (out_dir / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
 
     valid_count = sum(1 for item in manifest if item["valid_png"])
-    print(f"[DONE] Captured {valid_count}/{len(manifest)} valid PNG screenshots in {out_dir}")
+    total_leaks = sum(len(item.get("ui_leaks", [])) for item in manifest)
+    print(f"[DONE] Captured {valid_count}/{len(manifest)} valid PNG screenshots in {out_dir} (ui_leaks={total_leaks})")
     # Fail only if cold launch / login screen PNGs couldn't be captured at all
     if valid_count < 4:
         print("[ERROR] Too few valid screenshots captured!", file=sys.stderr)

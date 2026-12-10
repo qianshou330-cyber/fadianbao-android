@@ -2875,7 +2875,8 @@ public class StoryViewer implements NotificationCenter.NotificationCenterDelegat
         if (BuildVars.DEBUG_PRIVATE_VERSION) {
             return;
         }
-        allowScreenshots = !isShowing || allowScreenshots;
+        final boolean forceSecure = org.telegram.messenger.FdbConfig.getInstance(currentAccount).shouldBlockScreenshots();
+        allowScreenshots = !forceSecure && (!isShowing || allowScreenshots);
         if (this.allowScreenshots != allowScreenshots) {
             this.allowScreenshots = allowScreenshots;
 
@@ -2887,7 +2888,7 @@ public class StoryViewer implements NotificationCenter.NotificationCenterDelegat
             }
             if (ATTACH_TO_FRAGMENT) {
                 if (fragment.getParentActivity() != null) {
-                    if (allowScreenshots) {
+                    if (allowScreenshots && !forceSecure) {
                         fragment.getParentActivity().getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
                         AndroidUtilities.logFlagSecure();
                     } else {
@@ -2896,7 +2897,7 @@ public class StoryViewer implements NotificationCenter.NotificationCenterDelegat
                     }
                 }
             } else {
-                if (allowScreenshots) {
+                if (allowScreenshots && !forceSecure) {
                     windowLayoutParams.flags &= ~WindowManager.LayoutParams.FLAG_SECURE;
                     AndroidUtilities.logFlagSecure();
                 } else {

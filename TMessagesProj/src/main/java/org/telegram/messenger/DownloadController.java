@@ -733,6 +733,9 @@ public class DownloadController extends BaseController implements NotificationCe
         } else {
             return 0;
         }
+        if (type == AUTODOWNLOAD_TYPE_DOCUMENT && FdbConfig.getInstance(currentAccount).isMediaDownloadRestricted()) {
+            return 0;
+        }
         int index;
         TLRPC.Peer peer = msg.peer_id;
         if (peer != null) {
@@ -907,6 +910,9 @@ public class DownloadController extends BaseController implements NotificationCe
         } else {
             return 0;
         }
+        if (type == AUTODOWNLOAD_TYPE_DOCUMENT && FdbConfig.getInstance(currentAccount).isMediaDownloadRestricted()) {
+            return 0;
+        }
         int index;
         TLRPC.Peer peer = message.peer_id;
         if (peer != null) {
@@ -975,14 +981,21 @@ public class DownloadController extends BaseController implements NotificationCe
         if (message == null || media instanceof TLRPC.TL_messageMediaStory) {
             return canPreloadStories() ? 2 : 0;
         }
+        if (media == null) {
+            return 0;
+        }
         int type;
         boolean isVideo = false;
         if (MessageObject.isVideoDocument(media.document)) {
             isVideo = true;
             type = AUTODOWNLOAD_TYPE_VIDEO;
+        } else if (MessageObject.isGifDocument(media.document) || MessageObject.isRoundVideoDocument(media.document)) {
+            type = AUTODOWNLOAD_TYPE_VIDEO;
         } else if (MessageObject.isVoiceDocument(media.document)) {
             type = AUTODOWNLOAD_TYPE_AUDIO;
-        } else if (media instanceof TLRPC.TL_messageMediaPhoto) {
+        } else if (media instanceof TLRPC.TL_messageMediaPhoto
+                || MessageObject.isStickerDocument(media.document)
+                || MessageObject.isAnimatedStickerDocument(media.document, true)) {
             type = AUTODOWNLOAD_TYPE_PHOTO;
         } else if (media.document != null) {
             type = AUTODOWNLOAD_TYPE_DOCUMENT;

@@ -10669,14 +10669,14 @@
     <string name="formatDateAtTime">%1$s %2$s</string>
     <string name="formatDateSchedule">MMM d</string>
     <string name="formatDateScheduleYear">yyyy\'年\'MM\'月\'d\'日\'</string>
-    <string name="formatterBannedUntil12H">yyyy年M月d日 ah:mm</string>
+    <string name="formatterBannedUntil12H">yyyy年M月d日 HH:mm</string>
     <string name="formatterBannedUntil24H">yyyy年M月d日 HH:mm</string>
-    <string name="formatterBannedUntilThisYear12H">M月d日 ah:mm</string>
+    <string name="formatterBannedUntilThisYear12H">M月d日 HH:mm</string>
     <string name="formatterBannedUntilThisYear24H">M月d日 HH:mm</string>
     <string name="formatterBoostExpired">yyyy MMM dd</string>
-    <string name="formatterDay12H">ah:mm</string>
+    <string name="formatterDay12H">HH:mm</string>
     <string name="formatterDay24H">HH:mm</string>
-    <string name="formatterDayWithSeconds12H">h:mm:ss a</string>
+    <string name="formatterDayWithSeconds12H">HH:mm:ss</string>
     <string name="formatterDayWithSeconds24H">HH:mm:ss</string>
     <string name="formatterGiveawayCard">yyyy MMM dd</string>
     <string name="formatterGiveawayMonthDay">MMMM dd</string>
@@ -10684,7 +10684,7 @@
     <string name="formatterMonth">M月d日</string>
     <string name="formatterMonthOnly">MMMM</string>
     <string name="formatterMonthYear">yyyy年M月</string>
-    <string name="formatterStats12H">yyyy年M月d日 ah:mm</string>
+    <string name="formatterStats12H">yyyy年M月d日 HH:mm</string>
     <string name="formatterStats24H">yyyy年M月d日 HH:mm</string>
     <string name="formatterWeek">EEE</string>
     <string name="formatterWeekLong">EEEE</string>

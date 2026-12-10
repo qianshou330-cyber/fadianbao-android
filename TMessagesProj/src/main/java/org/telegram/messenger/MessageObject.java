@@ -10651,14 +10651,15 @@ public class MessageObject {
     }
 
     public static boolean isAnimatedStickerDocument(TLRPC.Document document, boolean allowWithoutSet) {
-        if (document != null && ("application/x-tgsticker".equals(document.mime_type) && !document.thumbs.isEmpty() || "application/x-tgsdice".equals(document.mime_type))) {
+        if (document != null && ("application/x-tgsticker".equals(document.mime_type) && (!document.thumbs.isEmpty() || isAnyKindOfStickerOrEmoji(document)) || "application/x-tgsdice".equals(document.mime_type))) {
             if (allowWithoutSet) {
                 return true;
             }
             for (int a = 0, N = document.attributes.size(); a < N; a++) {
                 TLRPC.DocumentAttribute attribute = document.attributes.get(a);
                 if (attribute instanceof TLRPC.TL_documentAttributeSticker) {
-                    return attribute.stickerset instanceof TLRPC.TL_inputStickerSetShortName;
+                    return attribute.stickerset instanceof TLRPC.TL_inputStickerSetShortName
+                            || attribute.stickerset instanceof TLRPC.TL_inputStickerSetID;
                 } else if (attribute instanceof TLRPC.TL_documentAttributeCustomEmoji) {
                     return true;
                 }

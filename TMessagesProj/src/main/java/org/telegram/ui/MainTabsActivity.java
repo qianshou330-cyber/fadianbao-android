@@ -482,9 +482,15 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
     public boolean openContactsSelector(View anchor) {
         if (getContext() == null || getParentActivity() == null) return false;
         final ItemOptions o = ItemOptions.makeOptions(this, anchor);
-        o.add(R.drawable.msg_contact_add, getString(R.string.NewContact), () -> {
-            new NewContactBottomSheet(this, getContext()).show();
-        });
+        if (org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowAddContact()) {
+            o.add(R.drawable.msg_contact_add, getString(R.string.NewContact), () -> {
+                if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowAddContact()) {
+                    org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "管理员已禁止添加联系人");
+                    return;
+                }
+                new NewContactBottomSheet(this, getContext()).show();
+            });
+        }
         o.add(R.drawable.msg_calls, getString(R.string.VoipChatRecentCalls), () -> {
             Bundle args = new Bundle();
             args.putBoolean("needFinishFragment", false);

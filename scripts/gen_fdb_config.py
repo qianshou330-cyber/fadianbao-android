@@ -97,10 +97,10 @@ def main() -> int:
     host = os.environ.get("FDB_MTPROTO_HOST", "").strip() or "127.0.0.1"
     port_raw = os.environ.get("FDB_MTPROTO_PORT", "").strip() or "18802"
     port = int(port_raw)
-    base_url = os.environ.get("FDB_PUBLIC_BASE_URL", "").strip() or "http://127.0.0.1:18801"
+    base_url = os.environ.get("FDB_PUBLIC_BASE_URL", "").strip() or "http://127.0.0.1:18800"
     pem = os.environ.get("FDB_RSA_PUBKEY_PEM", "").strip() or PLACEHOLDER_RSA_PEM
-    version_name = os.environ.get("FDB_VERSION_NAME", "").strip() or "4.0.2"
-    version_code = int(os.environ.get("FDB_VERSION_CODE", "").strip() or "4000002")
+    version_name = os.environ.get("FDB_VERSION_NAME", "").strip() or "4.0.3"
+    version_code = int(os.environ.get("FDB_VERSION_CODE", "").strip() or "4000003")
 
     # Normalize SPKI or PKCS#1 PEM into PKCS#1 PEM + compute MTProto 64-bit fingerprint
     pem, fingerprint = normalize_to_pkcs1_and_fingerprint(pem)

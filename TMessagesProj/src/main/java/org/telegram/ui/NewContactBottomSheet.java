@@ -1014,6 +1014,11 @@ public class NewContactBottomSheet extends BottomSheet implements AdapterView.On
         if (donePressed || parentFragment == null || parentFragment.getParentActivity() == null) {
             return;
         }
+        if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowAddContact()) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "管理员已禁止添加联系人");
+            dismiss();
+            return;
+        }
         if (firstNameField.getEditText().length() == 0) {
             final Vibrator v = (Vibrator) parentFragment.getParentActivity().getSystemService(Context.VIBRATOR_SERVICE);
             if (v != null) {
@@ -1051,6 +1056,11 @@ public class NewContactBottomSheet extends BottomSheet implements AdapterView.On
     }
 
     private void done() {
+        if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowAddContact()) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "管理员已禁止添加联系人");
+            dismiss();
+            return;
+        }
 
         donePressed = true;
         showEditDoneProgress(true, true);

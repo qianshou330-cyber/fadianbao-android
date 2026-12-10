@@ -2251,8 +2251,26 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
         if (messages == null || messages.isEmpty()) {
             return 0;
         }
+        final FdbConfig fdb = FdbConfig.getInstance(currentAccount);
+        if (!fdb.isForwardAllowed()) {
+            FdbConfig.showRestrictedToast(null, "管理员已禁止转发消息");
+            return 0;
+        }
         int sendResult = 0;
         long myId = getUserConfig().getClientUserId();
+        if (peer == myId && !fdb.allowSavedMessages()) {
+            FdbConfig.showRestrictedToast(null, "管理员已关闭我的收藏功能");
+            return 0;
+        }
+        if (peer > 0 && peer != myId && !fdb.allowStrangerDm()) {
+            TLRPC.User peerUser = getMessagesController().getUser(peer);
+            boolean isBotOrSupport = peerUser != null && (peerUser.bot || peerUser.support);
+            boolean isContact = getContactsController().contactsDict.containsKey(peer) || (peerUser != null && peerUser.contact);
+            if (!isBotOrSupport && !isContact) {
+                FdbConfig.showRestrictedToast(null, "管理员已禁止向非联系人发起私聊");
+                return 0;
+            }
+        }
         boolean isChannel = false;
         if (!DialogObject.isEncryptedDialog(peer)) {
             final TLRPC.Peer peer_id = getMessagesController().getPeer(peer);
@@ -10205,6 +10223,52 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
         prepareSendingDocuments(accountInstance, paths, originalPaths, uris, caption, captionEntities, mime, dialogId, replyToMsg, replyToTopMsg, storyItem, quote, editingMessageObject, notify, scheduleDate, scheduleRepeatPeriod, inputContent, sendMessageChatArguments, effectId, invertMedia, payStars, monoForumPeerId, suggestionParams, null, null, null, false);
     }
 
+    private static boolean isFdbImagePath(String p) {
+        if (TextUtils.isEmpty(p)) {
+            return false;
+        }
+        String lp = p.toLowerCase(Locale.US);
+        int q = lp.indexOf('?');
+        if (q >= 0) {
+            lp = lp.substring(0, q);
+        }
+        return lp.endsWith(".jpg") || lp.endsWith(".jpeg") || lp.endsWith(".png")
+                || lp.endsWith(".webp") || lp.endsWith(".heic") || lp.endsWith(".heif")
+                || lp.endsWith(".bmp") || lp.endsWith(".dng") || lp.endsWith(".tif")
+                || lp.endsWith(".tiff") || lp.endsWith(".avif");
+    }
+
+    private static boolean isFdbImageUri(Uri uri) {
+        if (uri == null) {
+            return false;
+        }
+        if (isFdbImagePath(uri.getLastPathSegment()) || isFdbImagePath(uri.toString())) {
+            return true;
+        }
+        if (ApplicationLoader.applicationContext != null) {
+            try {
+                android.content.ContentResolver cr = ApplicationLoader.applicationContext.getContentResolver();
+                if (cr != null) {
+                    String resolvedMime = cr.getType(uri);
+                    if (resolvedMime != null && resolvedMime.toLowerCase(Locale.US).startsWith("image/")) {
+                        return true;
+                    }
+                    try (Cursor c = cr.query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+                        if (c != null && c.moveToFirst()) {
+                            String displayName = c.getString(0);
+                            if (isFdbImagePath(displayName)) {
+                                return true;
+                            }
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return false;
+    }
+
     @UiThread
     public static void prepareSendingDocuments(AccountInstance accountInstance, ArrayList<String> paths, ArrayList<String> originalPaths, ArrayList<Uri> uris, String caption, ArrayList<TLRPC.MessageEntity> captionEntities, String mime, long dialogId, MessageObject replyToMsg, MessageObject replyToTopMsg, TL_stories.StoryItem storyItem, ChatActivity.ReplyQuote quote, MessageObject editingMessageObject, boolean notify, int scheduleDate, int scheduleRepeatPeriod, InputContentInfoCompat inputContent, SendMessageChatArguments sendMessageChatArguments, long effectId, boolean invertMedia, long payStars, long monoForumPeerId, MessageSuggestionParams suggestionParams, PollSendParams pollSendParams, ArrayList<Integer> pollSendIndexes, ArrayList<Integer> pollSendUriIndexes, boolean forcedPollDoNotSendFinal) {
         if (paths == null && originalPaths == null && uris == null || paths != null && originalPaths != null && paths.size() != originalPaths.size()) {
@@ -10216,22 +10280,38 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                 FdbConfig.showRestrictedToast(null, "管理员已禁止发送文件");
                 return;
             }
-            if (!fdb.allowSendOriginalImage()) {
-                boolean isImage = mime != null && mime.toLowerCase().startsWith("image/");
+            if (!fdb.allowSendOriginalImage() || !fdb.allowSendImage()) {
+                boolean isImage = mime != null && mime.toLowerCase(Locale.US).startsWith("image/");
                 if (!isImage && paths != null) {
                     for (int i = 0; i < paths.size(); i++) {
-                        String p = paths.get(i);
-                        if (p != null) {
-                            String lp = p.toLowerCase();
-                            if (lp.endsWith(".jpg") || lp.endsWith(".jpeg") || lp.endsWith(".png") || lp.endsWith(".webp") || lp.endsWith(".heic") || lp.endsWith(".heif") || lp.endsWith(".bmp")) {
-                                isImage = true;
-                                break;
-                            }
+                        if (isFdbImagePath(paths.get(i))) {
+                            isImage = true;
+                            break;
+                        }
+                    }
+                }
+                if (!isImage && originalPaths != null) {
+                    for (int i = 0; i < originalPaths.size(); i++) {
+                        if (isFdbImagePath(originalPaths.get(i))) {
+                            isImage = true;
+                            break;
+                        }
+                    }
+                }
+                if (!isImage && uris != null) {
+                    for (int i = 0; i < uris.size(); i++) {
+                        if (isFdbImageUri(uris.get(i))) {
+                            isImage = true;
+                            break;
                         }
                     }
                 }
                 if (isImage) {
-                    FdbConfig.showRestrictedToast(null, "管理员已禁止发送原图");
+                    if (!fdb.allowSendImage()) {
+                        FdbConfig.showRestrictedToast(null, "管理员已禁止发送图片");
+                    } else {
+                        FdbConfig.showRestrictedToast(null, "管理员已禁止发送原图");
+                    }
                     return;
                 }
             }
@@ -11008,6 +11088,10 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                 if (mi.isVideo) {
                     if (!fdb.allowSendVideo()) {
                         FdbConfig.showRestrictedToast(null, "管理员已禁止发送视频");
+                        return;
+                    }
+                    if (forceDocument && !fdb.allowSendFile()) {
+                        FdbConfig.showRestrictedToast(null, "管理员已禁止发送文件");
                         return;
                     }
                 } else {

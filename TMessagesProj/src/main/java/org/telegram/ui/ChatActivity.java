@@ -13693,7 +13693,12 @@ public class ChatActivity extends BaseFragment implements
             if (currentUser.bot) {
                 builder.setMessage(LocaleController.getString(R.string.AreYouSureShareMyContactInfoBot));
             } else {
-                builder.setMessage(AndroidUtilities.replaceTags(LocaleController.formatString("AreYouSureShareMyContactInfoUser", R.string.AreYouSureShareMyContactInfoUser, PhoneFormat.getInstance().format("+" + getUserConfig().getCurrentUser().phone), ContactsController.formatName(currentUser.first_name, currentUser.last_name))));
+                TLRPC.User selfUser = getUserConfig().getCurrentUser();
+                if (selfUser != null && !TextUtils.isEmpty(selfUser.phone)) {
+                    builder.setMessage(AndroidUtilities.replaceTags(LocaleController.formatString("AreYouSureShareMyContactInfoUser", R.string.AreYouSureShareMyContactInfoUser, PhoneFormat.getInstance().format("+" + selfUser.phone), ContactsController.formatName(currentUser.first_name, currentUser.last_name))));
+                } else {
+                    builder.setMessage(LocaleController.getString(R.string.AreYouSureShareMyContactInfo));
+                }
             }
         } else {
             builder.setMessage(LocaleController.getString(R.string.AreYouSureShareMyContactInfo));
@@ -41093,6 +41098,10 @@ public class ChatActivity extends BaseFragment implements
                     openOriginalReplyChat(messageObject);
                 }
             } else {
+                if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).isForwardAllowed()) {
+                    org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "管理员已禁止转发消息");
+                    return;
+                }
                 ArrayList<MessageObject> arrayList = null;
                 if (messageObject.getGroupId() != 0) {
                     MessageObject.GroupedMessages groupedMessages = groupedMessagesMap.get(messageObject.getGroupId());

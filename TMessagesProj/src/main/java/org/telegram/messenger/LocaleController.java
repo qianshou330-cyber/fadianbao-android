@@ -91,7 +91,9 @@ public class LocaleController {
                         lang = "en";
                     }
                     lang = lang.toLowerCase();
-                    formatterDay = createFormatter(lang.toLowerCase().equals("ar") || lang.toLowerCase().equals("ko") ? locale : Locale.US, is24HourFormat ? getStringInternal("formatterDay24H", R.string.formatterDay24H) : getStringInternal("formatterDay12H", R.string.formatterDay12H), is24HourFormat ? "HH:mm" : "h:mm a");
+                    final boolean isZh = lang.startsWith("zh");
+                    final boolean use24H = is24HourFormat || isZh;
+                    formatterDay = createFormatter(lang.equals("ar") || lang.equals("ko") || isZh ? locale : Locale.US, use24H ? getStringInternal("formatterDay24H", R.string.formatterDay24H) : getStringInternal("formatterDay12H", R.string.formatterDay12H), use24H ? "HH:mm" : "h:mm a");
                 }
             }
         }
@@ -109,7 +111,9 @@ public class LocaleController {
                         lang = "en";
                     }
                     lang = lang.toLowerCase();
-                    formatterDayWithSeconds = createFormatter(lang.toLowerCase().equals("ar") || lang.toLowerCase().equals("ko") ? locale : Locale.US, is24HourFormat ? getStringInternal("formatterDayWithSeconds24H", R.string.formatterDayWithSeconds24H) : getStringInternal("formatterDayWithSeconds12H", R.string.formatterDayWithSeconds12H), is24HourFormat ? "HH:mm:ss" : "h:mm:ss a");
+                    final boolean isZh = lang.startsWith("zh");
+                    final boolean use24H = is24HourFormat || isZh;
+                    formatterDayWithSeconds = createFormatter(lang.equals("ar") || lang.equals("ko") || isZh ? locale : Locale.US, use24H ? getStringInternal("formatterDayWithSeconds24H", R.string.formatterDayWithSeconds24H) : getStringInternal("formatterDayWithSeconds12H", R.string.formatterDayWithSeconds12H), use24H ? "HH:mm:ss" : "h:mm:ss a");
                 }
             }
         }
@@ -127,7 +131,9 @@ public class LocaleController {
                         lang = "en";
                     }
                     lang = lang.toLowerCase();
-                    formatterConstDay = createFormatter(lang.toLowerCase().equals("ar") || lang.toLowerCase().equals("ko") ? locale : Locale.US, is24HourFormat ? "HH:mm" : "h:mm a", is24HourFormat ? "HH:mm" : "h:mm a");
+                    final boolean isZh = lang.startsWith("zh");
+                    final boolean use24H = is24HourFormat || isZh;
+                    formatterConstDay = createFormatter(lang.equals("ar") || lang.equals("ko") || isZh ? locale : Locale.US, use24H ? "HH:mm" : "h:mm a", use24H ? "HH:mm" : "h:mm a");
                 }
             }
         }
@@ -205,7 +211,8 @@ public class LocaleController {
             synchronized (this) {
                 if (formatterStats == null) {
                     final Locale locale = currentLocale == null ? Locale.getDefault() : currentLocale;
-                    formatterStats = createFormatter(locale, is24HourFormat ? getStringInternal("formatterStats24H", R.string.formatterStats24H) : getStringInternal("formatterStats12H", R.string.formatterStats12H), is24HourFormat ? "MMM dd yyyy, HH:mm" : "MMM dd yyyy, h:mm a");
+                    final boolean use24H = is24HourFormat || (locale.getLanguage() != null && locale.getLanguage().toLowerCase().startsWith("zh"));
+                    formatterStats = createFormatter(locale, use24H ? getStringInternal("formatterStats24H", R.string.formatterStats24H) : getStringInternal("formatterStats12H", R.string.formatterStats12H), use24H ? "MMM dd yyyy, HH:mm" : "MMM dd yyyy, h:mm a");
                 }
             }
         }
@@ -218,7 +225,8 @@ public class LocaleController {
             synchronized (this) {
                 if (formatterBannedUntil == null) {
                     final Locale locale = currentLocale == null ? Locale.getDefault() : currentLocale;
-                    formatterBannedUntil = createFormatter(locale, is24HourFormat ? getStringInternal("formatterBannedUntil24H", R.string.formatterBannedUntil24H) : getStringInternal("formatterBannedUntil12H", R.string.formatterBannedUntil12H), is24HourFormat ? "MMM dd yyyy, HH:mm" : "MMM dd yyyy, h:mm a");
+                    final boolean use24H = is24HourFormat || (locale.getLanguage() != null && locale.getLanguage().toLowerCase().startsWith("zh"));
+                    formatterBannedUntil = createFormatter(locale, use24H ? getStringInternal("formatterBannedUntil24H", R.string.formatterBannedUntil24H) : getStringInternal("formatterBannedUntil12H", R.string.formatterBannedUntil12H), use24H ? "MMM dd yyyy, HH:mm" : "MMM dd yyyy, h:mm a");
                 }
             }
         }
@@ -231,7 +239,8 @@ public class LocaleController {
             synchronized (this) {
                 if (formatterBannedUntilThisYear == null) {
                     final Locale locale = currentLocale == null ? Locale.getDefault() : currentLocale;
-                    formatterBannedUntilThisYear = createFormatter(locale, is24HourFormat ? getStringInternal("formatterBannedUntilThisYear24H", R.string.formatterBannedUntilThisYear24H) : getStringInternal("formatterBannedUntilThisYear12H", R.string.formatterBannedUntilThisYear12H), is24HourFormat ? "MMM dd, HH:mm" : "MMM dd, h:mm a");
+                    final boolean use24H = is24HourFormat || (locale.getLanguage() != null && locale.getLanguage().toLowerCase().startsWith("zh"));
+                    formatterBannedUntilThisYear = createFormatter(locale, use24H ? getStringInternal("formatterBannedUntilThisYear24H", R.string.formatterBannedUntilThisYear24H) : getStringInternal("formatterBannedUntilThisYear12H", R.string.formatterBannedUntilThisYear12H), use24H ? "MMM dd, HH:mm" : "MMM dd, h:mm a");
                 }
             }
         }
