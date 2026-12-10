@@ -857,7 +857,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
         items.add(UItem.asHeader("关于与更新"));
         items.add(SettingCell.Factory.of(9003, IconBackgroundColors.GREEN.top, IconBackgroundColors.GREEN.bottom, R.drawable.settings_features, "检查发电报版本更新", "当前版本 v" + org.telegram.messenger.FdbBuildConfig.APP_VERSION_NAME));
 
-        if (SharedSettings.experimentalSettingsAllowed.get()) {
+        if (BuildVars.DEBUG_PRIVATE_VERSION && SharedSettings.experimentalSettingsAllowed.get()) {
             items.add(UItem.asShadow(null));
             items.add(UItem.asHeader(getString(R.string.SettingsExperimental)));
             items.add(SettingCell.Factory.of(24, 0xFFF45255, 0xFFDF3955, 0, getString(R.string.RoundVideoSettings)));
@@ -865,7 +865,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
             items.add(SettingCell.Factory.of(27, 0xFF3D8BEB, 0xFF2A6FD9, 0, getString(R.string.HeaderSettings)));
         }
 
-        if (BuildVars.LOGS_ENABLED || BuildVars.DEBUG_PRIVATE_VERSION) {
+        if (BuildVars.DEBUG_PRIVATE_VERSION) {
             items.add(UItem.asShadow(null));
             items.add(UItem.asHeader(getString(R.string.SettingsDebug)));
             items.add(SettingCell.Factory.of(20, 0xFF55CA47, 0xFF27B434, 0, getString(R.string.DebugSendLogs)));
@@ -1022,7 +1022,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
                 String code = org.telegram.messenger.FdbConfig.getInstance(currentAccount).getAdminInviteCode();
                 if (!TextUtils.isEmpty(code)) {
                     org.telegram.messenger.FdbConfig.copyToClipboard(getContext(), "发电报邀请码", code);
-                    android.widget.Toast.makeText(getContext(), "已复制管理员专属 6 位邀请码：" + code, android.widget.Toast.LENGTH_SHORT).show();
+                    android.widget.Toast.makeText(getContext(), "已复制专属 6 位邀请码：" + code, android.widget.Toast.LENGTH_SHORT).show();
                 }
                 break;
             }
@@ -1065,8 +1065,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
     }
 
     public String getVersionName() {
-        return "发电报 Android 版 v" + org.telegram.messenger.FdbBuildConfig.APP_VERSION_NAME
-                + " (" + org.telegram.messenger.FdbBuildConfig.APP_VERSION_CODE + ")";
+        return "发电报 Android 版 v" + org.telegram.messenger.FdbBuildConfig.APP_VERSION_NAME;
     }
 
     @Override

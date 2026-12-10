@@ -444,8 +444,8 @@ public class FileLoader extends BaseController {
                             uploadOperationPaths.remove(location);
                         }
                         if (small) {
-                            currentUploadSmallOperationsCount--;
-                            if (currentUploadSmallOperationsCount < 1) {
+                            currentUploadSmallOperationsCount = Math.max(0, currentUploadSmallOperationsCount - 1);
+                            if (currentUploadSmallOperationsCount < 2) {
                                 FileUploadOperation operation12 = uploadSmallOperationQueue.poll();
                                 if (operation12 != null) {
                                     currentUploadSmallOperationsCount++;
@@ -480,8 +480,8 @@ public class FileLoader extends BaseController {
                             delegate.fileDidFailedUpload(location, encrypted);
                         }
                         if (small) {
-                            currentUploadSmallOperationsCount--;
-                            if (currentUploadSmallOperationsCount < 1) {
+                            currentUploadSmallOperationsCount = Math.max(0, currentUploadSmallOperationsCount - 1);
+                            if (currentUploadSmallOperationsCount < 2) {
                                 FileUploadOperation operation1 = uploadSmallOperationQueue.poll();
                                 if (operation1 != null) {
                                     currentUploadSmallOperationsCount++;
@@ -509,7 +509,7 @@ public class FileLoader extends BaseController {
                 }
             });
             if (small) {
-                if (currentUploadSmallOperationsCount < 1) {
+                if (currentUploadSmallOperationsCount < 2) {
                     currentUploadSmallOperationsCount++;
                     operation.start();
                 } else {

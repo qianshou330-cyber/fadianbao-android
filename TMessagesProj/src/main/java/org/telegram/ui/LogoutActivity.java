@@ -146,7 +146,7 @@ public class LogoutActivity extends BaseFragment {
                     freeAccounts -= (UserConfig.MAX_ACCOUNT_COUNT - UserConfig.MAX_ACCOUNT_DEFAULT_COUNT);
                 }
                 if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).isAllowed("allow_multi_account")) {
-                    android.widget.Toast.makeText(getContext(), "管理员已关闭单客户端多账号切换", android.widget.Toast.LENGTH_SHORT).show();
+                    android.widget.Toast.makeText(getContext(), "当前功能暂未开放，请联系管理员", android.widget.Toast.LENGTH_SHORT).show();
                     return;
                 }
                 if (freeAccounts > 0 && availableAccount != null) {

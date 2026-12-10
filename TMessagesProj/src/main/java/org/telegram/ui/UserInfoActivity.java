@@ -485,7 +485,7 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
                 freeAccounts -= (UserConfig.MAX_ACCOUNT_COUNT - UserConfig.MAX_ACCOUNT_DEFAULT_COUNT);
             }
             if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).isAllowed("allow_multi_account")) {
-                android.widget.Toast.makeText(getContext(), "管理员已关闭单客户端多账号切换", android.widget.Toast.LENGTH_SHORT).show();
+                android.widget.Toast.makeText(getContext(), "当前功能暂未开放，请联系管理员", android.widget.Toast.LENGTH_SHORT).show();
                 return;
             }
             if (freeAccounts > 0 && availableAccount != null) {
@@ -550,7 +550,7 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
         } else if (item.id == BUTTON_AI) {
             presentFragment(new ChatbotsActivity());
         } else if (item.id == INFO_PHONE) {
-            org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "发电报使用用户名与密码登录，无需绑定手机号");
+            org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "如需更换绑定手机号，请联系管理员协助处理");
         } else if (item.id == INFO_USERNAME) {
             if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowChangeUsername()) {
                 org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "管理员已禁止修改用户名");

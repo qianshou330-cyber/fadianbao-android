@@ -1,21 +1,30 @@
 package org.telegram.ui;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.AnimatorSet;
+import android.animation.ObjectAnimator;
 import android.content.Context;
 import android.graphics.Color;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffColorFilter;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
-import android.net.Uri;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.text.Editable;
 import android.text.InputFilter;
 import android.text.InputType;
 import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
+import android.view.inputmethod.InputConnectionWrapper;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -30,6 +39,7 @@ import org.telegram.messenger.ContactsController;
 import org.telegram.messenger.DownloadController;
 import org.telegram.messenger.FdbBuildConfig;
 import org.telegram.messenger.FdbConfig;
+import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MediaDataController;
 import org.telegram.messenger.MessagesController;
@@ -41,41 +51,39 @@ import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.Components.CubicBezierInterpolator;
+import org.telegram.ui.Components.RLottieDrawable;
+import org.telegram.ui.Components.RLottieImageView;
 
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Locale;
 
 /**
- * FaDianBao (发电报) native MTProto login & SMS / 6-digit admin invite code registration.
- * Features:
- * - Account / username / phone + password login
- * - Phone SMS verification code registration via TL_auth_sendCode + fdb-signup-v2 TL_auth_signUp
- * - Pre-login TL_help_getAppConfig sync for all 5 registration modes (invite_only, open, admin_only, sms_open, sms_and_invite)
- * - 60-second SMS cooldown timer, 15-second request timeout & clean cancellation in onFragmentDestroy()
- * - Back/cancel button when adding a secondary account
- * - IME_ACTION_DONE / Enter key submit
- * - Complete Chinese SMS & auth error mapping
- * - Undocumented 7-rapid-tap ops version footer escape hatch (zero visible server UI)
+ * FaDianBao (发电报) minimalist two-step animated +86 mobile login (auto-login / auto-register)
+ * with smooth official-grade slide transitions, 6-box auto-submit OTP verification,
+ * optional invite code input, and a secondary account/password toggle for admin/legacy accounts.
  */
-public class FdbLoginActivity extends BaseFragment {
+public class FdbLoginActivity extends BaseFragment implements NotificationCenter.NotificationCenterDelegate {
+
+    private static final int PAGE_PHONE = 0;
+    private static final int PAGE_OTP = 1;
+    private static final int PAGE_PASSWORD = 2;
 
     private static final long AUTH_TIMEOUT_MS = 15000L;
     private static final long SMS_TIMEOUT_MS = 15000L;
+    private static final long SLIDE_DURATION_MS = 320L;
     private static final int DEFAULT_SMS_COOLDOWN_SEC = 60;
+    private static final int OTP_LENGTH = 6;
     private static final int OPS_TAP_REQUIRED = 7;
     private static final long OPS_TAP_WINDOW_MS = 3000L;
 
-    private static final int ERR_CTX_LOGIN = 0;
-    private static final int ERR_CTX_SIGNUP = 1;
-    private static final int ERR_CTX_SMS = 2;
+    private static final int ERR_CTX_SMS = 0;
+    private static final int ERR_CTX_OTP = 1;
+    private static final int ERR_CTX_PASSWORD = 2;
 
     private boolean newAccount = false;
-    private boolean isRegisterMode = false;
-    private boolean busy = false;
-    private int pendingRequestId = 0;
-    private Runnable requestTimeoutRunnable = null;
-    private int appConfigRequestId = 0;
+    private int currentPage = PAGE_PHONE;
 
     private boolean smsSending = false;
     private int smsRequestId = 0;
@@ -83,27 +91,71 @@ public class FdbLoginActivity extends BaseFragment {
     private int smsCooldownSec = 0;
     private Runnable smsCountdownRunnable = null;
 
+    private boolean otpSubmitting = false;
+    private boolean passwordSubmitting = false;
+    private int authRequestId = 0;
+    private Runnable authTimeoutRunnable = null;
+    private int appConfigRequestId = 0;
+
+    private String pendingPhone = "";
+    private String pendingInvite = "";
+    private String pendingPhoneCodeHash = "";
+
+    private boolean phoneFormatting = false;
+    private boolean otpUpdatingText = false;
+    private boolean otpHasError = false;
+    private Runnable otpClearAfterErrorRunnable = null;
+
     private final long[] opsTapTimestamps = new long[OPS_TAP_REQUIRED];
     private int opsTapCursor = 0;
 
-    private LinearLayout tabsContainer;
-    private TextView tabLogin;
-    private TextView tabRegister;
+    private FrameLayout pagesContainer;
+    private ScrollView phonePage;
+    private ScrollView otpPage;
+    private ScrollView passwordPage;
+    private AnimatorSet pageTransitionAnimator;
+
+    // Palette
+    private boolean darkTheme;
+    private int colorBg;
+    private int colorText;
+    private int colorSubText;
+    private int colorMutedText;
+    private int colorInputBg;
+    private int colorBorderIdle;
+    private int colorBorderFocus;
+    private int colorBorderError;
+    private int colorDivider;
+    private int colorPrimaryBtn;
+
+    // Step 1: Phone entry
+    private LinearLayout phoneInputBox;
     private EditText phoneField;
-    private LinearLayout smsRow;
-    private EditText smsCodeField;
-    private TextView sendSmsBtn;
-    private EditText usernameField;
-    private EditText nicknameField;
-    private EditText passwordField;
     private EditText inviteField;
-    private TextView submitBtn;
-    private TextView errorView;
-    private TextView serverHint;
+    private TextView phoneErrorView;
+    private TextView nextStepBtn;
+    private TextView switchToPasswordBtn;
+    private TextView phoneVersionFooter;
+
+    // Step 2: 6-Box OTP verification
+    private RLottieImageView otpLottieView;
+    private RLottieDrawable otpLottieDrawable;
+    private TextView otpSubtitleView;
+    private LinearLayout otpBoxesRow;
+    private final OtpDigitEditText[] otpBoxes = new OtpDigitEditText[OTP_LENGTH];
+    private TextView otpErrorView;
+    private TextView resendOtpBtn;
+
+    // Secondary: Account & Password login
+    private EditText usernameField;
+    private EditText passwordField;
+    private TextView passwordErrorView;
+    private TextView passwordSubmitBtn;
+    private TextView passwordVersionFooter;
 
     private final Runnable fdbListener = () -> {
-        refreshServerHint();
-        applyRegisterVisibility();
+        refreshVersionFooters();
+        refreshInviteHint();
     };
 
     public FdbLoginActivity() {
@@ -119,6 +171,7 @@ public class FdbLoginActivity extends BaseFragment {
     @Override
     public boolean onFragmentCreate() {
         FdbConfig.addListener(fdbListener);
+        NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.didReceiveSmsCode);
         fetchPreLoginAppConfig();
         return super.onFragmentCreate();
     }
@@ -126,11 +179,56 @@ public class FdbLoginActivity extends BaseFragment {
     @Override
     public void onFragmentDestroy() {
         cancelAppConfigRequest();
-        cancelPendingRequest();
+        cancelAuthRequest();
         cancelSmsRequest();
         stopSmsCountdown();
+        cancelOtpErrorClear();
+        if (pageTransitionAnimator != null) {
+            pageTransitionAnimator.cancel();
+            pageTransitionAnimator = null;
+        }
+        if (otpLottieView != null) {
+            otpLottieView.stopAnimation();
+            otpLottieView.clearAnimationDrawable();
+        }
+        if (otpLottieDrawable != null) {
+            otpLottieDrawable.recycle(true);
+            otpLottieDrawable = null;
+        }
+        NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.didReceiveSmsCode);
         FdbConfig.removeListener(fdbListener);
         super.onFragmentDestroy();
+    }
+
+    @Override
+    public boolean onBackPressed(boolean invoked) {
+        if (currentPage == PAGE_OTP) {
+            if (invoked) {
+                navigateBackFromOtp();
+            }
+            return false;
+        }
+        if (currentPage == PAGE_PASSWORD) {
+            if (invoked) {
+                navigateToPage(PAGE_PHONE, false);
+            }
+            return false;
+        }
+        return super.onBackPressed(invoked);
+    }
+
+    @Override
+    public void didReceivedNotification(int id, int account, Object... args) {
+        if (id == NotificationCenter.didReceiveSmsCode && currentPage == PAGE_OTP && args != null && args.length > 0 && args[0] instanceof String) {
+            String raw = ((String) args[0]).replaceAll("[^0-9]", "");
+            if (raw.length() == OTP_LENGTH && !otpSubmitting) {
+                AndroidUtilities.runOnUIThread(() -> {
+                    if (!isFinished && currentPage == PAGE_OTP && !otpSubmitting) {
+                        fillOtpDigits(raw, 0);
+                    }
+                });
+            }
+        }
     }
 
     private void cancelAppConfigRequest() {
@@ -182,28 +280,38 @@ public class FdbLoginActivity extends BaseFragment {
     }
 
     private void onServerSwitched() {
-        cancelPendingRequest();
+        cancelAuthRequest();
         cancelSmsRequest();
         stopSmsCountdown();
-        setBusy(false);
-        showError(null);
-        refreshServerHint();
-        applyRegisterVisibility();
+        cancelOtpErrorClear();
+        setPhoneBusy(false);
+        setOtpSubmitting(false);
+        setPasswordBusy(false);
+        showPhoneError(null);
+        showOtpError(null);
+        showPasswordError(null);
+        refreshVersionFooters();
+        refreshInviteHint();
+        if (currentPage == PAGE_OTP) {
+            navigateToPage(PAGE_PHONE, false);
+        }
         fetchPreLoginAppConfig();
     }
 
-    private void cancelPendingRequest() {
-        if (requestTimeoutRunnable != null) {
-            AndroidUtilities.cancelRunOnUIThread(requestTimeoutRunnable);
-            requestTimeoutRunnable = null;
+    private void cancelAuthRequest() {
+        if (authTimeoutRunnable != null) {
+            AndroidUtilities.cancelRunOnUIThread(authTimeoutRunnable);
+            authTimeoutRunnable = null;
         }
-        if (pendingRequestId != 0) {
+        if (authRequestId != 0) {
             try {
-                ConnectionsManager.getInstance(currentAccount).cancelRequest(pendingRequestId, true);
+                ConnectionsManager.getInstance(currentAccount).cancelRequest(authRequestId, true);
             } catch (Throwable ignored) {
             }
-            pendingRequestId = 0;
+            authRequestId = 0;
         }
+        otpSubmitting = false;
+        passwordSubmitting = false;
     }
 
     private void cancelSmsRequest() {
@@ -229,424 +337,880 @@ public class FdbLoginActivity extends BaseFragment {
         smsCooldownSec = 0;
     }
 
+    private void cancelOtpErrorClear() {
+        if (otpClearAfterErrorRunnable != null) {
+            AndroidUtilities.cancelRunOnUIThread(otpClearAfterErrorRunnable);
+            otpClearAfterErrorRunnable = null;
+        }
+    }
+
     @Override
     public View createView(Context context) {
         actionBar.setAddToContainer(false);
+        initPalette();
 
-        int bgColor = Theme.getColor(Theme.key_windowBackgroundWhite);
-        int textColor = Theme.getColor(Theme.key_windowBackgroundWhiteBlackText);
-        int subTextColor = Theme.getColor(Theme.key_windowBackgroundWhiteGrayText);
-        int cardBg = Theme.isCurrentThemeDark() ? 0xFF171A21 : 0xFFF3F5F8;
-        int inputBg = Theme.isCurrentThemeDark() ? 0xFF0E1016 : 0xFFFFFFFF;
-        int accentBg = 0xFF111827;
-        int primaryBtnBg = Theme.isCurrentThemeDark() ? 0xFF2563EB : accentBg;
+        pagesContainer = new FrameLayout(context);
+        pagesContainer.setBackgroundColor(colorBg);
 
+        phonePage = buildPhonePage(context);
+        otpPage = buildOtpPage(context);
+        passwordPage = buildPasswordPage(context);
+
+        FrameLayout.LayoutParams fullLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+        );
+        pagesContainer.addView(phonePage, fullLp);
+        pagesContainer.addView(otpPage, new FrameLayout.LayoutParams(fullLp));
+        pagesContainer.addView(passwordPage, new FrameLayout.LayoutParams(fullLp));
+
+        phonePage.setVisibility(View.VISIBLE);
+        otpPage.setVisibility(View.GONE);
+        passwordPage.setVisibility(View.GONE);
+        currentPage = PAGE_PHONE;
+
+        refreshVersionFooters();
+        refreshInviteHint();
+        updateResendView();
+
+        fragmentView = pagesContainer;
+        return fragmentView;
+    }
+
+    private void initPalette() {
+        darkTheme = Theme.isCurrentThemeDark();
+        colorBg = Theme.getColor(Theme.key_windowBackgroundWhite);
+        colorText = darkTheme ? 0xFFF9FAFB : 0xFF111827;
+        colorSubText = darkTheme ? 0xFF9CA3AF : 0xFF6B7280;
+        colorMutedText = darkTheme ? 0xFF6B7280 : 0xFF9CA3AF;
+        colorInputBg = darkTheme ? 0xFF161A23 : 0xFFF9FAFB;
+        colorBorderIdle = darkTheme ? 0xFF2B3242 : 0xFFE5E7EB;
+        colorBorderFocus = darkTheme ? 0xFF3B82F6 : 0xFF111827;
+        colorBorderError = 0xFFEF4444;
+        colorDivider = darkTheme ? 0xFF2F3748 : 0xFFD1D5DB;
+        colorPrimaryBtn = darkTheme ? 0xFF2563EB : 0xFF111827;
+    }
+
+    private int getSafeTopPadding(int extraDp) {
+        int statusBar = AndroidUtilities.statusBarHeight > 0 ? AndroidUtilities.statusBarHeight : AndroidUtilities.dp(24);
+        return statusBar + AndroidUtilities.dp(extraDp);
+    }
+
+    private GradientDrawable makeInputBgDrawable(boolean focused, boolean error) {
+        GradientDrawable gd = new GradientDrawable();
+        gd.setColor(colorInputBg);
+        gd.setCornerRadius(AndroidUtilities.dp(14));
+        int strokeColor = error ? colorBorderError : (focused ? colorBorderFocus : colorBorderIdle);
+        int strokeWidth = AndroidUtilities.dp(focused || error ? 1.5f : 1.1f);
+        gd.setStroke(strokeWidth, strokeColor);
+        return gd;
+    }
+
+    private GradientDrawable makeOtpBoxDrawable(boolean focused, boolean filled, boolean error) {
+        GradientDrawable gd = new GradientDrawable();
+        gd.setColor(focused ? colorBg : colorInputBg);
+        gd.setCornerRadius(AndroidUtilities.dp(12));
+        int strokeColor;
+        float strokeDp;
+        if (error) {
+            strokeColor = colorBorderError;
+            strokeDp = 1.6f;
+        } else if (focused) {
+            strokeColor = colorBorderFocus;
+            strokeDp = 1.8f;
+        } else if (filled) {
+            strokeColor = darkTheme ? 0xFF4B5563 : 0xFF9CA3AF;
+            strokeDp = 1.3f;
+        } else {
+            strokeColor = colorBorderIdle;
+            strokeDp = 1.1f;
+        }
+        gd.setStroke(AndroidUtilities.dp(strokeDp), strokeColor);
+        return gd;
+    }
+
+    private GradientDrawable makePrimaryButtonBg() {
+        GradientDrawable gd = new GradientDrawable();
+        gd.setColor(colorPrimaryBtn);
+        gd.setCornerRadius(AndroidUtilities.dp(14));
+        return gd;
+    }
+
+    private LinearLayout makeBackBar(Context context, String label, View.OnClickListener onClick) {
+        LinearLayout bar = new LinearLayout(context);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+
+        LinearLayout touchRow = new LinearLayout(context);
+        touchRow.setOrientation(LinearLayout.HORIZONTAL);
+        touchRow.setGravity(Gravity.CENTER_VERTICAL);
+        touchRow.setContentDescription("返回");
+        touchRow.setPadding(AndroidUtilities.dp(2), AndroidUtilities.dp(8), AndroidUtilities.dp(14), AndroidUtilities.dp(8));
+        touchRow.setOnClickListener(onClick);
+
+        ImageView arrow = new ImageView(context);
+        arrow.setImageResource(R.drawable.ic_ab_back);
+        arrow.setColorFilter(new PorterDuffColorFilter(colorText, PorterDuff.Mode.SRC_IN));
+        arrow.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        touchRow.addView(arrow, new LinearLayout.LayoutParams(AndroidUtilities.dp(24), AndroidUtilities.dp(24)));
+
+        if (!TextUtils.isEmpty(label)) {
+            TextView tv = new TextView(context);
+            tv.setText(label);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
+            tv.setTextColor(colorText);
+            LinearLayout.LayoutParams tvLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            tvLp.leftMargin = AndroidUtilities.dp(4);
+            touchRow.addView(tv, tvLp);
+        }
+
+        bar.addView(touchRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, AndroidUtilities.dp(44)));
+        return bar;
+    }
+
+    private TextView makeVersionFooter(Context context) {
+        TextView tv = new TextView(context);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+        tv.setTextColor(colorMutedText);
+        tv.setGravity(Gravity.CENTER);
+        tv.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(16), AndroidUtilities.dp(12), AndroidUtilities.dp(8));
+        tv.setOnClickListener(v -> onVersionFooterTapped());
+        return tv;
+    }
+
+    // ── Page 0: Minimalist +86 Phone Entry ───────────────────────────────────
+
+    private ScrollView buildPhonePage(Context context) {
         ScrollView scroll = new ScrollView(context);
         scroll.setFillViewport(true);
-        scroll.setBackgroundColor(bgColor);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setBackgroundColor(colorBg);
 
         LinearLayout root = new LinearLayout(context);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setGravity(Gravity.CENTER_HORIZONTAL);
-        int sidePad = AndroidUtilities.dp(24);
-        root.setPadding(sidePad, AndroidUtilities.dp(newAccount ? 20 : 34), sidePad, AndroidUtilities.dp(24));
-        scroll.addView(root, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        int sidePad = AndroidUtilities.dp(28);
+        root.setPadding(sidePad, getSafeTopPadding(newAccount ? 8 : 48), sidePad, AndroidUtilities.dp(20));
+        scroll.addView(root, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // Top back/cancel bar when adding a secondary account
         if (newAccount) {
-            LinearLayout topBar = new LinearLayout(context);
-            topBar.setOrientation(LinearLayout.HORIZONTAL);
-            topBar.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-            TextView backBtn = new TextView(context);
-            backBtn.setText("← 取消返回");
-            backBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
-            backBtn.setTypeface(Typeface.DEFAULT_BOLD);
-            backBtn.setTextColor(Theme.isCurrentThemeDark() ? 0xFF60A5FA : 0xFF1F2937);
-            backBtn.setPadding(AndroidUtilities.dp(4), AndroidUtilities.dp(10), AndroidUtilities.dp(12), AndroidUtilities.dp(10));
-            backBtn.setOnClickListener(v -> {
-                cancelPendingRequest();
+            LinearLayout topBar = makeBackBar(context, "取消", v -> {
+                cancelAuthRequest();
                 cancelSmsRequest();
                 stopSmsCountdown();
                 AndroidUtilities.hideKeyboard(fragmentView);
                 finishFragment();
             });
-            topBar.addView(backBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             LinearLayout.LayoutParams topLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            topLp.bottomMargin = AndroidUtilities.dp(6);
+            topLp.bottomMargin = AndroidUtilities.dp(16);
             root.addView(topBar, topLp);
         }
 
-        // Black faceted paper airplane logo
+        // Centered 3D black paper plane logo
         ImageView logo = new ImageView(context);
         logo.setImageResource(R.drawable.fdb_logo);
         logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(AndroidUtilities.dp(76), AndroidUtilities.dp(76));
+        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(AndroidUtilities.dp(84), AndroidUtilities.dp(84));
         root.addView(logo, logoLp);
 
         TextView title = new TextView(context);
         title.setText(newAccount ? "添加发电报账号" : "发电报");
         title.setTypeface(Typeface.DEFAULT_BOLD);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 24);
-        title.setTextColor(textColor);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 26);
+        title.setTextColor(colorText);
         title.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        titleLp.topMargin = AndroidUtilities.dp(10);
+        titleLp.topMargin = AndroidUtilities.dp(16);
         root.addView(title, titleLp);
 
         TextView subtitle = new TextView(context);
         subtitle.setText("安全加密即时通讯");
-        subtitle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
-        subtitle.setTextColor(subTextColor);
+        subtitle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+        subtitle.setTextColor(colorSubText);
         subtitle.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        subLp.topMargin = AndroidUtilities.dp(4);
-        subLp.bottomMargin = AndroidUtilities.dp(18);
+        subLp.topMargin = AndroidUtilities.dp(6);
+        subLp.bottomMargin = AndroidUtilities.dp(34);
         root.addView(subtitle, subLp);
 
-        // Card container
-        LinearLayout card = new LinearLayout(context);
-        card.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable cardDrawable = new GradientDrawable();
-        cardDrawable.setColor(cardBg);
-        cardDrawable.setCornerRadius(AndroidUtilities.dp(18));
-        card.setBackground(cardDrawable);
-        card.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(14), AndroidUtilities.dp(16), AndroidUtilities.dp(16));
-        LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        cardLp.gravity = Gravity.CENTER_HORIZONTAL;
-        root.addView(card, cardLp);
+        // Clean +86 fixed prefix + phone input row
+        phoneInputBox = new LinearLayout(context);
+        phoneInputBox.setOrientation(LinearLayout.HORIZONTAL);
+        phoneInputBox.setGravity(Gravity.CENTER_VERTICAL);
+        phoneInputBox.setBackground(makeInputBgDrawable(false, false));
+        phoneInputBox.setPadding(AndroidUtilities.dp(16), 0, AndroidUtilities.dp(14), 0);
 
-        // Mode toggle tabs
-        tabsContainer = new LinearLayout(context);
-        tabsContainer.setOrientation(LinearLayout.HORIZONTAL);
-        tabsContainer.setPadding(AndroidUtilities.dp(4), AndroidUtilities.dp(4), AndroidUtilities.dp(4), AndroidUtilities.dp(4));
-        GradientDrawable tabsBg = new GradientDrawable();
-        tabsBg.setColor(Theme.isCurrentThemeDark() ? 0xFF0E1016 : 0xFFE5E9F0);
-        tabsBg.setCornerRadius(AndroidUtilities.dp(12));
-        tabsContainer.setBackground(tabsBg);
+        TextView prefixView = new TextView(context);
+        prefixView.setText("+86");
+        prefixView.setTypeface(Typeface.DEFAULT_BOLD);
+        prefixView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16.5f);
+        prefixView.setTextColor(colorText);
+        phoneInputBox.addView(prefixView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        tabLogin = makeTab(context, "账号密码登录");
-        tabRegister = makeTab(context, "新用户注册");
-        tabsContainer.addView(tabLogin, new LinearLayout.LayoutParams(0, AndroidUtilities.dp(36), 1f));
-        tabsContainer.addView(tabRegister, new LinearLayout.LayoutParams(0, AndroidUtilities.dp(36), 1f));
-        LinearLayout.LayoutParams tabsLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tabsLp.bottomMargin = AndroidUtilities.dp(12);
-        card.addView(tabsContainer, tabsLp);
+        View divider = new View(context);
+        divider.setBackgroundColor(colorDivider);
+        LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(AndroidUtilities.dp(1), AndroidUtilities.dp(20));
+        divLp.leftMargin = AndroidUtilities.dp(12);
+        divLp.rightMargin = AndroidUtilities.dp(12);
+        phoneInputBox.addView(divider, divLp);
 
-        tabLogin.setOnClickListener(v -> setMode(false));
-        tabRegister.setOnClickListener(v -> setMode(true));
-
-        // Register-only phone & SMS verification code row
-        phoneField = makeInput(context, "手机号（11位）", InputType.TYPE_CLASS_PHONE, inputBg, textColor, subTextColor);
-        phoneField.setFilters(new InputFilter[]{new InputFilter.LengthFilter(18)});
+        phoneField = new EditText(context);
+        phoneField.setHint("请输入手机号");
+        phoneField.setInputType(InputType.TYPE_CLASS_PHONE);
+        phoneField.setSingleLine(true);
+        phoneField.setBackground(null);
+        phoneField.setTextColor(colorText);
+        phoneField.setHintTextColor(colorMutedText);
+        phoneField.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16.5f);
+        phoneField.setFilters(new InputFilter[]{new InputFilter.LengthFilter(20)});
         phoneField.setImeOptions(EditorInfo.IME_ACTION_NEXT);
+        phoneField.setPadding(0, AndroidUtilities.dp(12), 0, AndroidUtilities.dp(12));
+        phoneField.setOnFocusChangeListener((v, hasFocus) -> phoneInputBox.setBackground(makeInputBgDrawable(hasFocus, false)));
+        phoneField.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
 
-        smsRow = new LinearLayout(context);
-        smsRow.setOrientation(LinearLayout.HORIZONTAL);
-        smsRow.setGravity(Gravity.CENTER_VERTICAL);
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {}
 
-        smsCodeField = makeInput(context, "6 位短信验证码", InputType.TYPE_CLASS_NUMBER, inputBg, textColor, subTextColor);
-        smsCodeField.setFilters(new InputFilter[]{new InputFilter.LengthFilter(6)});
-        smsCodeField.setImeOptions(EditorInfo.IME_ACTION_NEXT);
-        smsRow.addView(smsCodeField, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        sendSmsBtn = new TextView(context);
-        sendSmsBtn.setText("获取验证码");
-        sendSmsBtn.setGravity(Gravity.CENTER);
-        sendSmsBtn.setSingleLine(true);
-        sendSmsBtn.setMaxLines(1);
-        sendSmsBtn.setTextColor(Color.WHITE);
-        sendSmsBtn.setTypeface(Typeface.DEFAULT_BOLD);
-        sendSmsBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
-        sendSmsBtn.setMinWidth(AndroidUtilities.dp(108));
-        sendSmsBtn.setMinHeight(AndroidUtilities.dp(42));
-        sendSmsBtn.setPadding(AndroidUtilities.dp(12), 0, AndroidUtilities.dp(12), 0);
-        GradientDrawable smsBtnBg = new GradientDrawable();
-        smsBtnBg.setColor(primaryBtnBg);
-        smsBtnBg.setCornerRadius(AndroidUtilities.dp(11));
-        sendSmsBtn.setBackground(smsBtnBg);
-        sendSmsBtn.setOnClickListener(v -> onSendSmsCode());
-        LinearLayout.LayoutParams smsBtnLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT);
-        smsBtnLp.leftMargin = AndroidUtilities.dp(8);
-        smsRow.addView(sendSmsBtn, smsBtnLp);
-
-        usernameField = makeInput(context, "账号 / 用户名 / 手机号", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD, inputBg, textColor, subTextColor);
-        nicknameField = makeInput(context, "昵称（选填）", InputType.TYPE_CLASS_TEXT, inputBg, textColor, subTextColor);
-        passwordField = makeInput(context, "密码（至少 6 位）", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD, inputBg, textColor, subTextColor);
-        inviteField = makeInput(context, "管理员 6 位邀请码（选填）", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD, inputBg, textColor, subTextColor);
-
-        usernameField.setImeOptions(EditorInfo.IME_ACTION_NEXT);
-        nicknameField.setImeOptions(EditorInfo.IME_ACTION_NEXT);
-        passwordField.setImeOptions(EditorInfo.IME_ACTION_DONE);
-        inviteField.setImeOptions(EditorInfo.IME_ACTION_DONE);
-
-        TextView.OnEditorActionListener submitActionListener = (v, actionId, event) -> {
-            boolean isEnterKey = event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER && event.getAction() == KeyEvent.ACTION_DOWN;
-            if (actionId == EditorInfo.IME_ACTION_DONE || actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_SEND || isEnterKey) {
-                onSubmit();
-                return true;
+            @Override
+            public void afterTextChanged(Editable s) {
+                if (phoneFormatting) return;
+                String raw = s.toString();
+                String sanitized = sanitizePhoneInput(raw);
+                if (!raw.equals(sanitized)) {
+                    phoneFormatting = true;
+                    s.replace(0, s.length(), sanitized);
+                    phoneFormatting = false;
+                }
+                showPhoneError(null);
             }
-            return false;
-        };
-        passwordField.setOnEditorActionListener((v, actionId, event) -> {
-            if (isRegisterMode && actionId == EditorInfo.IME_ACTION_NEXT) {
-                inviteField.requestFocus();
-                return true;
-            }
-            return submitActionListener.onEditorAction(v, actionId, event);
         });
-        inviteField.setOnEditorActionListener(submitActionListener);
+        phoneInputBox.addView(phoneField, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
 
-        addInput(card, phoneField);
-        LinearLayout.LayoutParams smsRowLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        smsRowLp.bottomMargin = AndroidUtilities.dp(8);
-        card.addView(smsRow, smsRowLp);
-        addInput(card, usernameField);
-        addInput(card, nicknameField);
-        addInput(card, passwordField);
-        addInput(card, inviteField);
+        LinearLayout.LayoutParams phoneBoxLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, AndroidUtilities.dp(54));
+        root.addView(phoneInputBox, phoneBoxLp);
 
-        errorView = new TextView(context);
-        errorView.setTextColor(0xFFEF4444);
-        errorView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
-        errorView.setVisibility(View.GONE);
+        // Minimalist optional invite code input
+        inviteField = new EditText(context);
+        inviteField.setHint("邀请码（选填）");
+        inviteField.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        inviteField.setSingleLine(true);
+        inviteField.setTextColor(colorText);
+        inviteField.setHintTextColor(colorMutedText);
+        inviteField.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15f);
+        inviteField.setFilters(new InputFilter[]{new InputFilter.LengthFilter(16)});
+        inviteField.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        inviteField.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(12), AndroidUtilities.dp(16), AndroidUtilities.dp(12));
+        inviteField.setBackground(makeInputBgDrawable(false, false));
+        inviteField.setOnFocusChangeListener((v, hasFocus) -> inviteField.setBackground(makeInputBgDrawable(hasFocus, false)));
+        inviteField.setOnEditorActionListener((v, actionId, event) -> {
+            boolean isEnter = event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER && event.getAction() == KeyEvent.ACTION_DOWN;
+            if (actionId == EditorInfo.IME_ACTION_DONE || actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_NEXT || isEnter) {
+                onPhoneNextPressed();
+                return true;
+            }
+            return false;
+        });
+        LinearLayout.LayoutParams invLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, AndroidUtilities.dp(52));
+        invLp.topMargin = AndroidUtilities.dp(12);
+        root.addView(inviteField, invLp);
+
+        phoneErrorView = new TextView(context);
+        phoneErrorView.setTextColor(colorBorderError);
+        phoneErrorView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+        phoneErrorView.setGravity(Gravity.START);
+        phoneErrorView.setVisibility(View.GONE);
+        LinearLayout.LayoutParams pErrLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pErrLp.topMargin = AndroidUtilities.dp(10);
+        root.addView(phoneErrorView, pErrLp);
+
+        // Prominent obsidian-black Next button
+        nextStepBtn = new TextView(context);
+        nextStepBtn.setText("下一步");
+        nextStepBtn.setGravity(Gravity.CENTER);
+        nextStepBtn.setTextColor(Color.WHITE);
+        nextStepBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        nextStepBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
+        nextStepBtn.setBackground(makePrimaryButtonBg());
+        nextStepBtn.setOnClickListener(v -> onPhoneNextPressed());
+        LinearLayout.LayoutParams nextLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, AndroidUtilities.dp(52));
+        nextLp.topMargin = AndroidUtilities.dp(20);
+        root.addView(nextStepBtn, nextLp);
+
+        // Subtle quiet gray link to account/password login
+        switchToPasswordBtn = new TextView(context);
+        switchToPasswordBtn.setText("使用账号密码登录");
+        switchToPasswordBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+        switchToPasswordBtn.setTextColor(colorSubText);
+        switchToPasswordBtn.setGravity(Gravity.CENTER);
+        switchToPasswordBtn.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(14), AndroidUtilities.dp(16), AndroidUtilities.dp(14));
+        switchToPasswordBtn.setOnClickListener(v -> {
+            showPhoneError(null);
+            showPasswordError(null);
+            navigateToPage(PAGE_PASSWORD, true);
+        });
+        LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        swLp.topMargin = AndroidUtilities.dp(14);
+        root.addView(switchToPasswordBtn, swLp);
+
+        // Flexible spacer pushes quiet version footer to bottom
+        View spacer = new View(context);
+        root.addView(spacer, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        phoneVersionFooter = makeVersionFooter(context);
+        root.addView(phoneVersionFooter, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        return scroll;
+    }
+
+    // ── Page 1: Step 2 Animated 6-Box OTP Verification ───────────────────────
+
+    private ScrollView buildOtpPage(Context context) {
+        ScrollView scroll = new ScrollView(context);
+        scroll.setFillViewport(true);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setBackgroundColor(colorBg);
+
+        LinearLayout root = new LinearLayout(context);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setGravity(Gravity.CENTER_HORIZONTAL);
+        int sidePad = AndroidUtilities.dp(24);
+        root.setPadding(sidePad, getSafeTopPadding(8), sidePad, AndroidUtilities.dp(24));
+        scroll.addView(root, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // Clean top-left back button
+        LinearLayout topBar = makeBackBar(context, null, v -> navigateBackFromOtp());
+        root.addView(topBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // Official animated Lottie header (sms_incoming_info.json)
+        otpLottieView = new RLottieImageView(context);
+        otpLottieView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        try {
+            otpLottieDrawable = new RLottieDrawable(
+                    R.raw.sms_incoming_info,
+                    AndroidUtilities.dp(92),
+                    AndroidUtilities.dp(92),
+                    true,
+                    null
+            );
+            otpLottieDrawable.setAutoRepeat(1);
+            otpLottieDrawable.setLayerColor("Bubble", colorPrimaryBtn);
+            otpLottieDrawable.setLayerColor("Phone", colorText);
+            otpLottieView.setAutoRepeat(true);
+            otpLottieView.setAnimation(otpLottieDrawable);
+        } catch (Throwable e) {
+            FileLog.e(e);
+            otpLottieView.setImageResource(R.drawable.fdb_logo);
+        }
+        LinearLayout.LayoutParams animLp = new LinearLayout.LayoutParams(AndroidUtilities.dp(92), AndroidUtilities.dp(92));
+        animLp.topMargin = AndroidUtilities.dp(20);
+        root.addView(otpLottieView, animLp);
+
+        TextView otpTitle = new TextView(context);
+        otpTitle.setText("输入验证码");
+        otpTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        otpTitle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 24);
+        otpTitle.setTextColor(colorText);
+        otpTitle.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        titleLp.topMargin = AndroidUtilities.dp(16);
+        root.addView(otpTitle, titleLp);
+
+        otpSubtitleView = new TextView(context);
+        otpSubtitleView.setText("验证码已发送至 +86 138 **** 8000");
+        otpSubtitleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+        otpSubtitleView.setTextColor(colorSubText);
+        otpSubtitleView.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subLp.topMargin = AndroidUtilities.dp(8);
+        subLp.bottomMargin = AndroidUtilities.dp(32);
+        root.addView(otpSubtitleView, subLp);
+
+        // 6 individual rounded OTP digit boxes
+        otpBoxesRow = new LinearLayout(context);
+        otpBoxesRow.setOrientation(LinearLayout.HORIZONTAL);
+        otpBoxesRow.setGravity(Gravity.CENTER);
+
+        int boxWidth = AndroidUtilities.dp(45);
+        int boxHeight = AndroidUtilities.dp(54);
+        int boxGap = AndroidUtilities.dp(8);
+        for (int i = 0; i < OTP_LENGTH; i++) {
+            final int idx = i;
+            OtpDigitEditText box = new OtpDigitEditText(context);
+            box.setGravity(Gravity.CENTER);
+            box.setSingleLine(true);
+            box.setMaxLines(1);
+            box.setInputType(InputType.TYPE_CLASS_NUMBER);
+            box.setTypeface(Typeface.DEFAULT_BOLD);
+            box.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 22);
+            box.setTextColor(colorText);
+            box.setPadding(0, 0, 0, 0);
+            box.setCursorVisible(true);
+            box.setContentDescription("验证码第" + (i + 1) + "位");
+            box.setImeOptions((i == OTP_LENGTH - 1 ? EditorInfo.IME_ACTION_DONE : EditorInfo.IME_ACTION_NEXT) | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+            box.setBackground(makeOtpBoxDrawable(false, false, false));
+
+            box.setOnEmptyBackspace(() -> handleOtpEmptyBackspace(idx));
+            box.setOnKeyListener((v, keyCode, event) -> {
+                if (keyCode == KeyEvent.KEYCODE_DEL && event.getAction() == KeyEvent.ACTION_DOWN) {
+                    if (box.length() == 0 && idx > 0) {
+                        handleOtpEmptyBackspace(idx);
+                        return true;
+                    }
+                }
+                return false;
+            });
+            box.setOnFocusChangeListener((v, hasFocus) -> {
+                if (hasFocus && box.length() > 0) {
+                    box.setSelection(box.length());
+                }
+                updateOtpBoxStyles();
+            });
+            box.addTextChangedListener(new TextWatcher() {
+                @Override
+                public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+
+                @Override
+                public void onTextChanged(CharSequence s, int start, int before, int count) {}
+
+                @Override
+                public void afterTextChanged(Editable s) {
+                    if (otpUpdatingText) return;
+                    cancelOtpErrorClear();
+                    if (otpHasError) {
+                        otpHasError = false;
+                        showOtpError(null);
+                    }
+                    String digits = s.toString().replaceAll("[^0-9]", "");
+                    if (digits.isEmpty()) {
+                        if (s.length() > 0) {
+                            otpUpdatingText = true;
+                            s.clear();
+                            otpUpdatingText = false;
+                        }
+                        updateOtpBoxStyles();
+                        return;
+                    }
+                    if (digits.length() >= OTP_LENGTH) {
+                        fillOtpDigits(digits.substring(0, OTP_LENGTH), 0);
+                        return;
+                    }
+                    if (digits.length() > 1) {
+                        if (idx == OTP_LENGTH - 1) {
+                            String lastChar = digits.substring(digits.length() - 1);
+                            otpUpdatingText = true;
+                            s.replace(0, s.length(), lastChar);
+                            otpUpdatingText = false;
+                            box.setSelection(1);
+                            updateOtpBoxStyles();
+                            checkOtpAutoSubmit();
+                        } else {
+                            fillOtpDigits(digits, idx);
+                        }
+                        return;
+                    }
+                    // Single digit entered
+                    if (!s.toString().equals(digits)) {
+                        otpUpdatingText = true;
+                        s.replace(0, s.length(), digits);
+                        otpUpdatingText = false;
+                    }
+                    box.setSelection(1);
+                    updateOtpBoxStyles();
+                    if (idx < OTP_LENGTH - 1) {
+                        otpBoxes[idx + 1].requestFocus();
+                    }
+                    checkOtpAutoSubmit();
+                }
+            });
+            box.setOnEditorActionListener((v, actionId, event) -> {
+                if (actionId == EditorInfo.IME_ACTION_DONE || actionId == EditorInfo.IME_ACTION_GO) {
+                    checkOtpAutoSubmit();
+                    return true;
+                }
+                return false;
+            });
+
+            otpBoxes[i] = box;
+            LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(boxWidth, boxHeight);
+            if (i < OTP_LENGTH - 1) {
+                bLp.rightMargin = boxGap;
+            }
+            otpBoxesRow.addView(box, bLp);
+        }
+        root.addView(otpBoxesRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        otpErrorView = new TextView(context);
+        otpErrorView.setTextColor(colorBorderError);
+        otpErrorView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
+        otpErrorView.setGravity(Gravity.CENTER);
+        otpErrorView.setVisibility(View.GONE);
+        LinearLayout.LayoutParams oErrLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        oErrLp.topMargin = AndroidUtilities.dp(18);
+        root.addView(otpErrorView, oErrLp);
+
+        resendOtpBtn = new TextView(context);
+        resendOtpBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14.5f);
+        resendOtpBtn.setGravity(Gravity.CENTER);
+        resendOtpBtn.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(12), AndroidUtilities.dp(18), AndroidUtilities.dp(12));
+        resendOtpBtn.setOnClickListener(v -> onResendOtpPressed());
+        LinearLayout.LayoutParams resendLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        resendLp.topMargin = AndroidUtilities.dp(24);
+        root.addView(resendOtpBtn, resendLp);
+
+        return scroll;
+    }
+
+    // ── Page 2: Minimal Account & Password Login ─────────────────────────────
+
+    private ScrollView buildPasswordPage(Context context) {
+        ScrollView scroll = new ScrollView(context);
+        scroll.setFillViewport(true);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setBackgroundColor(colorBg);
+
+        LinearLayout root = new LinearLayout(context);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setGravity(Gravity.CENTER_HORIZONTAL);
+        int sidePad = AndroidUtilities.dp(28);
+        root.setPadding(sidePad, getSafeTopPadding(8), sidePad, AndroidUtilities.dp(20));
+        scroll.addView(root, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        LinearLayout topBar = makeBackBar(context, null, v -> navigateToPage(PAGE_PHONE, false));
+        root.addView(topBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        ImageView logo = new ImageView(context);
+        logo.setImageResource(R.drawable.fdb_logo);
+        logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(AndroidUtilities.dp(72), AndroidUtilities.dp(72));
+        logoLp.topMargin = AndroidUtilities.dp(18);
+        root.addView(logo, logoLp);
+
+        TextView title = new TextView(context);
+        title.setText("账号密码登录");
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 24);
+        title.setTextColor(colorText);
+        title.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        titleLp.topMargin = AndroidUtilities.dp(14);
+        root.addView(title, titleLp);
+
+        TextView subtitle = new TextView(context);
+        subtitle.setText("使用已有账号和密码登录");
+        subtitle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
+        subtitle.setTextColor(colorSubText);
+        subtitle.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subLp.topMargin = AndroidUtilities.dp(6);
+        subLp.bottomMargin = AndroidUtilities.dp(30);
+        root.addView(subtitle, subLp);
+
+        usernameField = makeMinimalInput(context, "账号 / 用户名 / 手机号", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        usernameField.setImeOptions(EditorInfo.IME_ACTION_NEXT);
+        LinearLayout.LayoutParams userLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, AndroidUtilities.dp(52));
+        root.addView(usernameField, userLp);
+
+        passwordField = makeMinimalInput(context, "密码", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        passwordField.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        passwordField.setOnEditorActionListener((v, actionId, event) -> {
+            boolean isEnter = event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER && event.getAction() == KeyEvent.ACTION_DOWN;
+            if (actionId == EditorInfo.IME_ACTION_DONE || actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_SEND || isEnter) {
+                onPasswordLoginPressed();
+                return true;
+            }
+            return false;
+        });
+        LinearLayout.LayoutParams passLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, AndroidUtilities.dp(52));
+        passLp.topMargin = AndroidUtilities.dp(12);
+        root.addView(passwordField, passLp);
+
+        passwordErrorView = new TextView(context);
+        passwordErrorView.setTextColor(colorBorderError);
+        passwordErrorView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+        passwordErrorView.setVisibility(View.GONE);
         LinearLayout.LayoutParams errLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        errLp.topMargin = AndroidUtilities.dp(4);
-        errLp.bottomMargin = AndroidUtilities.dp(4);
-        card.addView(errorView, errLp);
+        errLp.topMargin = AndroidUtilities.dp(10);
+        root.addView(passwordErrorView, errLp);
 
-        submitBtn = new TextView(context);
-        submitBtn.setGravity(Gravity.CENTER);
-        submitBtn.setTextColor(Color.WHITE);
-        submitBtn.setTypeface(Typeface.DEFAULT_BOLD);
-        submitBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
-        GradientDrawable btnBg = new GradientDrawable();
-        btnBg.setColor(primaryBtnBg);
-        btnBg.setCornerRadius(AndroidUtilities.dp(12));
-        submitBtn.setBackground(btnBg);
-        submitBtn.setOnClickListener(v -> onSubmit());
-        LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, AndroidUtilities.dp(46));
-        btnLp.topMargin = AndroidUtilities.dp(10);
-        card.addView(submitBtn, btnLp);
+        passwordSubmitBtn = new TextView(context);
+        passwordSubmitBtn.setText("登录");
+        passwordSubmitBtn.setGravity(Gravity.CENTER);
+        passwordSubmitBtn.setTextColor(Color.WHITE);
+        passwordSubmitBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        passwordSubmitBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
+        passwordSubmitBtn.setBackground(makePrimaryButtonBg());
+        passwordSubmitBtn.setOnClickListener(v -> onPasswordLoginPressed());
+        LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, AndroidUtilities.dp(52));
+        btnLp.topMargin = AndroidUtilities.dp(20);
+        root.addView(passwordSubmitBtn, btnLp);
 
-        // Quiet version footer below card (undocumented 7-rapid-tap ops escape hatch)
-        serverHint = new TextView(context);
-        serverHint.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
-        serverHint.setTextColor(subTextColor);
-        serverHint.setGravity(Gravity.CENTER);
-        serverHint.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(12), AndroidUtilities.dp(8), AndroidUtilities.dp(8));
-        serverHint.setOnClickListener(v -> onVersionFooterTapped());
-        root.addView(serverHint, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        refreshServerHint();
+        TextView backToPhoneLink = new TextView(context);
+        backToPhoneLink.setText("返回手机号验证码登录");
+        backToPhoneLink.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+        backToPhoneLink.setTextColor(colorSubText);
+        backToPhoneLink.setGravity(Gravity.CENTER);
+        backToPhoneLink.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(14), AndroidUtilities.dp(16), AndroidUtilities.dp(14));
+        backToPhoneLink.setOnClickListener(v -> navigateToPage(PAGE_PHONE, false));
+        LinearLayout.LayoutParams linkLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        linkLp.topMargin = AndroidUtilities.dp(14);
+        root.addView(backToPhoneLink, linkLp);
 
-        setMode(false);
-        applyRegisterVisibility();
-        fragmentView = scroll;
-        return fragmentView;
+        View spacer = new View(context);
+        root.addView(spacer, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        passwordVersionFooter = makeVersionFooter(context);
+        root.addView(passwordVersionFooter, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        return scroll;
     }
 
-    private boolean isSelfRegisterAllowed(FdbConfig cfg) {
-        if (cfg == null || !cfg.allowUserRegister()) {
-            return false;
-        }
-        return !"admin_only".equalsIgnoreCase(cfg.getRegistrationMode());
-    }
-
-    private boolean isSmsRequiredMode(FdbConfig cfg) {
-        if (cfg == null) {
-            return false;
-        }
-        String regMode = cfg.getRegistrationMode();
-        if ("sms_open".equalsIgnoreCase(regMode) || "sms_and_invite".equalsIgnoreCase(regMode)) {
-            return true;
-        }
-        if ("open".equalsIgnoreCase(regMode) || "invite_only".equalsIgnoreCase(regMode)
-                || "invite".equalsIgnoreCase(regMode) || "admin_only".equalsIgnoreCase(regMode)) {
-            return false;
-        }
-        return cfg.isSmsRegisterEnabled();
-    }
-
-    private boolean isInviteRequiredMode(FdbConfig cfg) {
-        if (cfg == null) {
-            return false;
-        }
-        String regMode = cfg.getRegistrationMode();
-        return "invite".equalsIgnoreCase(regMode)
-                || "invite_only".equalsIgnoreCase(regMode)
-                || "sms_and_invite".equalsIgnoreCase(regMode);
-    }
-
-    private void applyRegisterVisibility() {
-        FdbConfig cfg = FdbConfig.getInstance(currentAccount);
-        boolean allowReg = isSelfRegisterAllowed(cfg);
-        if (tabRegister != null) {
-            tabRegister.setVisibility(allowReg ? View.VISIBLE : View.GONE);
-        }
-        if (!allowReg && isRegisterMode) {
-            setMode(false);
-            return;
-        }
-        boolean smsRequired = isSmsRequiredMode(cfg);
-        if (smsRow != null) {
-            smsRow.setVisibility(isRegisterMode && smsRequired ? View.VISIBLE : View.GONE);
-        }
-        if (phoneField != null && isRegisterMode) {
-            phoneField.setHint(smsRequired ? "手机号（11位，必填）" : "手机号（11位）");
-        }
-        if (inviteField != null && isRegisterMode) {
-            inviteField.setHint(isInviteRequiredMode(cfg) ? "管理员 6 位邀请码（必填）" : "管理员 6 位邀请码（选填）");
-        }
-    }
-
-    private TextView makeTab(Context context, String label) {
-        TextView tv = new TextView(context);
-        tv.setText(label);
-        tv.setGravity(Gravity.CENTER);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
-        tv.setTypeface(Typeface.DEFAULT_BOLD);
-        return tv;
-    }
-
-    private EditText makeInput(Context context, String hint, int inputType, int bg, int fg, int hintColor) {
+    private EditText makeMinimalInput(Context context, String hint, int inputType) {
         EditText et = new EditText(context);
         et.setHint(hint);
         et.setInputType(inputType);
         et.setSingleLine(true);
-        et.setTextColor(fg);
-        et.setHintTextColor(hintColor);
-        et.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14.5f);
-        et.setMinHeight(AndroidUtilities.dp(42));
-        et.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(10), AndroidUtilities.dp(14), AndroidUtilities.dp(10));
-        GradientDrawable gd = new GradientDrawable();
-        gd.setColor(bg);
-        gd.setCornerRadius(AndroidUtilities.dp(11));
-        gd.setStroke(AndroidUtilities.dp(1), Theme.isCurrentThemeDark() ? 0xFF282E3D : 0xFFD6DCE5);
-        et.setBackground(gd);
+        et.setTextColor(colorText);
+        et.setHintTextColor(colorMutedText);
+        et.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15.5f);
+        et.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(12), AndroidUtilities.dp(16), AndroidUtilities.dp(12));
+        et.setBackground(makeInputBgDrawable(false, false));
+        et.setOnFocusChangeListener((v, hasFocus) -> et.setBackground(makeInputBgDrawable(hasFocus, false)));
         return et;
     }
 
-    private void addInput(LinearLayout parent, EditText et) {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = AndroidUtilities.dp(8);
-        parent.addView(et, lp);
+    // ── Smooth Official-Grade Slide Transition (320ms EASE_OUT_QUINT) ────────
+
+    private View getPageView(int page) {
+        if (page == PAGE_OTP) return otpPage;
+        if (page == PAGE_PASSWORD) return passwordPage;
+        return phonePage;
     }
 
-    private void refreshServerHint() {
-        if (serverHint != null) {
-            serverHint.setText("发电报 v" + FdbBuildConfig.APP_VERSION_NAME);
+    private void navigateToPage(int targetPage, boolean forward) {
+        if (targetPage == currentPage || pagesContainer == null) {
+            return;
         }
-    }
-
-    private void setMode(boolean register) {
-        FdbConfig cfg = FdbConfig.getInstance(currentAccount);
-        if (register && !isSelfRegisterAllowed(cfg)) {
-            showError("管理员已关闭自助注册，请联系管理员开通账号");
-            register = false;
+        if (pageTransitionAnimator != null) {
+            pageTransitionAnimator.cancel();
+            pageTransitionAnimator = null;
         }
-        isRegisterMode = register;
-        int activeBg = Theme.isCurrentThemeDark() ? 0xFF2563EB : 0xFF111827;
-        int inactiveText = Theme.getColor(Theme.key_windowBackgroundWhiteGrayText);
+        final int fromPage = currentPage;
+        final View outView = getPageView(fromPage);
+        final View inView = getPageView(targetPage);
+        currentPage = targetPage;
 
-        GradientDrawable activeDrawable = new GradientDrawable();
-        activeDrawable.setColor(activeBg);
-        activeDrawable.setCornerRadius(AndroidUtilities.dp(9));
-
-        tabLogin.setBackground(register ? null : activeDrawable);
-        tabLogin.setTextColor(register ? inactiveText : Color.WHITE);
-        tabRegister.setBackground(register ? activeDrawable : null);
-        tabRegister.setTextColor(register ? Color.WHITE : inactiveText);
-
-        boolean smsRequired = isSmsRequiredMode(cfg);
-        phoneField.setVisibility(register ? View.VISIBLE : View.GONE);
-        phoneField.setHint(smsRequired ? "手机号（11位，必填）" : "手机号（11位）");
-        smsRow.setVisibility(register && smsRequired ? View.VISIBLE : View.GONE);
-        nicknameField.setVisibility(register ? View.VISIBLE : View.GONE);
-        inviteField.setVisibility(register ? View.VISIBLE : View.GONE);
-
-        usernameField.setHint(register ? "用户名（选填，默认用手机号）" : "账号 / 用户名 / 手机号");
-        inviteField.setHint(isInviteRequiredMode(cfg) ? "管理员 6 位邀请码（必填）" : "管理员 6 位邀请码（选填）");
-
-        passwordField.setImeOptions(register ? EditorInfo.IME_ACTION_NEXT : EditorInfo.IME_ACTION_DONE);
-        submitBtn.setText(register ? "立即注册并登录" : "立即登录");
-        updateSmsButtonState();
-        showError(null);
-    }
-
-    private void showError(String msg) {
-        if (errorView == null) return;
-        if (TextUtils.isEmpty(msg)) {
-            errorView.setVisibility(View.GONE);
-            errorView.setText("");
-        } else {
-            errorView.setTextColor(0xFFEF4444);
-            errorView.setText(msg);
-            errorView.setVisibility(View.VISIBLE);
-        }
-    }
-
-    private void showNotice(String msg) {
-        if (errorView == null || TextUtils.isEmpty(msg)) return;
-        errorView.setTextColor(0xFF10B981);
-        errorView.setText(msg);
-        errorView.setVisibility(View.VISIBLE);
-    }
-
-    private void setBusy(boolean b) {
-        busy = b;
-        if (submitBtn != null) {
-            submitBtn.setEnabled(!b);
-            submitBtn.setAlpha(b ? 0.6f : 1f);
-            submitBtn.setText(b ? "正在安全连接..." : (isRegisterMode ? "立即注册并登录" : "立即登录"));
-        }
-        updateSmsButtonState();
-    }
-
-    private void updateSmsButtonState() {
-        if (sendSmsBtn == null) return;
-        if (smsSending) {
-            sendSmsBtn.setEnabled(false);
-            sendSmsBtn.setAlpha(0.6f);
-            sendSmsBtn.setText("发送中...");
-        } else if (smsCooldownSec > 0) {
-            sendSmsBtn.setEnabled(false);
-            sendSmsBtn.setAlpha(0.6f);
-            sendSmsBtn.setText(smsCooldownSec + "s 后重发");
-        } else {
-            sendSmsBtn.setEnabled(!busy);
-            sendSmsBtn.setAlpha(busy ? 0.6f : 1f);
-            sendSmsBtn.setText("获取验证码");
-        }
-    }
-
-    private void startSmsCountdown(int seconds) {
-        stopSmsCountdown();
-        smsCooldownSec = Math.max(1, seconds);
-        updateSmsButtonState();
-        smsCountdownRunnable = new Runnable() {
-            @Override
-            public void run() {
-                if (isFinished || sendSmsBtn == null) {
-                    stopSmsCountdown();
-                    return;
+        // Hide the third unused page immediately
+        for (int p = 0; p <= PAGE_PASSWORD; p++) {
+            if (p != fromPage && p != targetPage) {
+                View other = getPageView(p);
+                if (other != null) {
+                    other.setVisibility(View.GONE);
+                    other.setTranslationX(0f);
+                    other.setAlpha(1f);
                 }
-                if (smsCooldownSec <= 1) {
-                    smsCooldownSec = 0;
-                    smsCountdownRunnable = null;
-                    updateSmsButtonState();
-                    return;
-                }
-                smsCooldownSec--;
-                updateSmsButtonState();
-                AndroidUtilities.runOnUIThread(this, 1000L);
             }
-        };
-        AndroidUtilities.runOnUIThread(smsCountdownRunnable, 1000L);
+        }
+
+        if (fromPage == PAGE_OTP && otpLottieView != null) {
+            otpLottieView.stopAnimation();
+        }
+        if (targetPage == PAGE_OTP && otpLottieView != null) {
+            if (otpLottieDrawable != null) {
+                otpLottieDrawable.setCurrentFrame(0);
+            }
+            otpLottieView.playAnimation();
+        }
+
+        int width = pagesContainer.getWidth();
+        if (width <= 0) {
+            outView.setVisibility(View.GONE);
+            outView.setTranslationX(0f);
+            outView.setAlpha(1f);
+            inView.setVisibility(View.VISIBLE);
+            inView.setTranslationX(0f);
+            inView.setAlpha(1f);
+            onPageEntered(targetPage);
+            return;
+        }
+
+        float inStartX = forward ? width * 0.85f : -width * 0.85f;
+        float outEndX = forward ? -width * 0.30f : width * 0.30f;
+
+        inView.setVisibility(View.VISIBLE);
+        inView.setTranslationX(inStartX);
+        inView.setAlpha(0f);
+
+        AnimatorSet set = new AnimatorSet();
+        set.setDuration(SLIDE_DURATION_MS);
+        set.setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT);
+        set.playTogether(
+                ObjectAnimator.ofFloat(inView, View.TRANSLATION_X, inStartX, 0f),
+                ObjectAnimator.ofFloat(inView, View.ALPHA, 0f, 1f),
+                ObjectAnimator.ofFloat(outView, View.TRANSLATION_X, outView.getTranslationX(), outEndX),
+                ObjectAnimator.ofFloat(outView, View.ALPHA, outView.getAlpha(), 0f)
+        );
+        final boolean[] cancelled = new boolean[]{false};
+        set.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationCancel(Animator animation) {
+                cancelled[0] = true;
+            }
+
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                if (pageTransitionAnimator == set) {
+                    pageTransitionAnimator = null;
+                }
+                if (!cancelled[0]) {
+                    outView.setVisibility(View.GONE);
+                    outView.setTranslationX(0f);
+                    outView.setAlpha(1f);
+                    inView.setTranslationX(0f);
+                    inView.setAlpha(1f);
+                    onPageEntered(targetPage);
+                }
+            }
+        });
+        pageTransitionAnimator = set;
+        set.start();
+    }
+
+    private void onPageEntered(int page) {
+        if (isFinished) return;
+        if (page == PAGE_OTP) {
+            if (otpBoxes[0] != null) {
+                otpBoxes[0].requestFocus();
+                AndroidUtilities.showKeyboard(otpBoxes[0]);
+            }
+        } else if (page == PAGE_PHONE) {
+            if (phoneField != null) {
+                phoneField.requestFocus();
+                phoneField.setSelection(phoneField.length());
+            }
+        } else if (page == PAGE_PASSWORD) {
+            if (usernameField != null) {
+                usernameField.requestFocus();
+            }
+        }
+    }
+
+    private void navigateBackFromOtp() {
+        cancelAuthRequest();
+        cancelOtpErrorClear();
+        setOtpSubmitting(false);
+        showOtpError(null);
+        AndroidUtilities.hideKeyboard(fragmentView);
+        navigateToPage(PAGE_PHONE, false);
+    }
+
+    // ── OTP 6-Box Helpers ────────────────────────────────────────────────────
+
+    private void handleOtpEmptyBackspace(int idx) {
+        if (otpSubmitting || idx <= 0) return;
+        cancelOtpErrorClear();
+        otpHasError = false;
+        showOtpError(null);
+        otpUpdatingText = true;
+        otpBoxes[idx - 1].setText("");
+        otpUpdatingText = false;
+        otpBoxes[idx - 1].requestFocus();
+        updateOtpBoxStyles();
+    }
+
+    private void fillOtpDigits(String digits, int startIdx) {
+        if (TextUtils.isEmpty(digits)) return;
+        otpUpdatingText = true;
+        int lastFilled = startIdx;
+        for (int i = 0; i < digits.length() && (startIdx + i) < OTP_LENGTH; i++) {
+            int pos = startIdx + i;
+            otpBoxes[pos].setText(String.valueOf(digits.charAt(i)));
+            otpBoxes[pos].setSelection(1);
+            lastFilled = pos;
+        }
+        otpUpdatingText = false;
+        updateOtpBoxStyles();
+        int nextFocus = Math.min(OTP_LENGTH - 1, lastFilled + 1);
+        otpBoxes[nextFocus].requestFocus();
+        if (otpBoxes[nextFocus].length() > 0) {
+            otpBoxes[nextFocus].setSelection(otpBoxes[nextFocus].length());
+        }
+        checkOtpAutoSubmit();
+    }
+
+    private void clearOtpBoxes(boolean focusFirst) {
+        otpUpdatingText = true;
+        for (int i = 0; i < OTP_LENGTH; i++) {
+            if (otpBoxes[i] != null) {
+                otpBoxes[i].setText("");
+            }
+        }
+        otpUpdatingText = false;
+        otpHasError = false;
+        updateOtpBoxStyles();
+        if (focusFirst && otpBoxes[0] != null) {
+            otpBoxes[0].requestFocus();
+        }
+    }
+
+    private String getOtpCode() {
+        StringBuilder sb = new StringBuilder(OTP_LENGTH);
+        for (int i = 0; i < OTP_LENGTH; i++) {
+            if (otpBoxes[i] != null && otpBoxes[i].getText() != null) {
+                sb.append(otpBoxes[i].getText().toString().trim());
+            }
+        }
+        return sb.toString();
+    }
+
+    private void updateOtpBoxStyles() {
+        for (int i = 0; i < OTP_LENGTH; i++) {
+            EditText box = otpBoxes[i];
+            if (box != null) {
+                box.setBackground(makeOtpBoxDrawable(box.isFocused(), box.length() > 0, otpHasError));
+            }
+        }
+    }
+
+    private void shakeOtpBoxes() {
+        if (otpBoxesRow == null) return;
+        float d = AndroidUtilities.dp(8);
+        ObjectAnimator shake = ObjectAnimator.ofFloat(otpBoxesRow, View.TRANSLATION_X, 0f, -d, d, -d * 0.7f, d * 0.7f, -d * 0.35f, 0f);
+        shake.setDuration(360);
+        shake.start();
+    }
+
+    private void checkOtpAutoSubmit() {
+        if (otpSubmitting || currentPage != PAGE_OTP) return;
+        String code = getOtpCode();
+        if (code.length() == OTP_LENGTH) {
+            submitOtpCode(code);
+        }
+    }
+
+    // ── Phone Normalization & Formatting ─────────────────────────────────────
+
+    private static String sanitizePhoneInput(String raw) {
+        if (raw == null) return "";
+        String trimmed = raw.trim();
+        // Strip leading +86 / 0086 when pasted with country code or whitespace
+        String digits = trimmed.replaceAll("[^0-9]", "");
+        if (digits.startsWith("0086") && digits.length() >= 15) {
+            digits = digits.substring(4);
+        } else if (digits.startsWith("86") && digits.length() >= 13) {
+            digits = digits.substring(2);
+        } else if (trimmed.startsWith("+86") && digits.startsWith("86") && digits.length() > 2) {
+            digits = digits.substring(2);
+        }
+        if (digits.length() > 11 && digits.startsWith("1")) {
+            digits = digits.substring(0, 11);
+        }
+        return digits;
     }
 
     private static String normalizeChinaMobile(String raw) {
-        if (raw == null) {
-            return "";
-        }
+        if (raw == null) return "";
         String cleaned = raw.trim().replaceAll("[\\s\\-()]+", "");
         if (cleaned.startsWith("+86")) {
             cleaned = cleaned.substring(3);
@@ -655,38 +1219,26 @@ public class FdbLoginActivity extends BaseFragment {
         } else if (cleaned.startsWith("86") && cleaned.length() == 13) {
             cleaned = cleaned.substring(2);
         }
-        return cleaned;
+        return cleaned.replaceAll("[^0-9]", "");
     }
 
     private static boolean isValidChinaMobile(String phone) {
-        if (phone == null || phone.length() != 11) {
-            return false;
-        }
-        if (phone.charAt(0) != '1') {
-            return false;
-        }
+        if (phone == null || phone.length() != 11) return false;
+        if (phone.charAt(0) != '1') return false;
         char second = phone.charAt(1);
-        if (second < '3' || second > '9') {
-            return false;
-        }
+        if (second < '3' || second > '9') return false;
         for (int i = 2; i < 11; i++) {
             char c = phone.charAt(i);
-            if (c < '0' || c > '9') {
-                return false;
-            }
+            if (c < '0' || c > '9') return false;
         }
         return true;
     }
 
-    private static String maskPhone(String phone) {
+    private static String formatMaskedPhoneSpaced(String phone) {
         if (phone != null && phone.length() == 11) {
-            return phone.substring(0, 3) + "****" + phone.substring(7);
+            return phone.substring(0, 3) + " **** " + phone.substring(7);
         }
         return phone != null ? phone : "";
-    }
-
-    private static String encodeQueryComponent(String value) {
-        return Uri.encode(value != null ? value : "");
     }
 
     private static int parseFloodWaitSeconds(String code) {
@@ -708,50 +1260,215 @@ public class FdbLoginActivity extends BaseFragment {
         return 0;
     }
 
-    private void onSendSmsCode() {
-        if (smsSending || smsCooldownSec > 0 || busy) return;
+    private boolean isInviteRequiredMode(FdbConfig cfg) {
+        if (cfg == null) return false;
+        String regMode = cfg.getRegistrationMode();
+        return "invite".equalsIgnoreCase(regMode)
+                || "invite_only".equalsIgnoreCase(regMode)
+                || "sms_and_invite".equalsIgnoreCase(regMode);
+    }
+
+    // ── UI State Helpers ─────────────────────────────────────────────────────
+
+    private void refreshVersionFooters() {
+        String text = "发电报 v" + FdbBuildConfig.APP_VERSION_NAME;
+        if (phoneVersionFooter != null) {
+            phoneVersionFooter.setText(text);
+        }
+        if (passwordVersionFooter != null) {
+            passwordVersionFooter.setText(text);
+        }
+    }
+
+    private void refreshInviteHint() {
+        if (inviteField == null) return;
         FdbConfig cfg = FdbConfig.getInstance(currentAccount);
-        if (!isSelfRegisterAllowed(cfg)) {
-            showError("管理员已关闭自助注册，请联系管理员开通账号");
-            return;
+        inviteField.setHint(isInviteRequiredMode(cfg) ? "邀请码（新用户必填）" : "邀请码（选填）");
+    }
+
+    private void showPhoneError(String msg) {
+        if (phoneErrorView == null) return;
+        if (TextUtils.isEmpty(msg)) {
+            phoneErrorView.setVisibility(View.GONE);
+            phoneErrorView.setText("");
+        } else {
+            phoneErrorView.setTextColor(colorBorderError);
+            phoneErrorView.setText(msg);
+            phoneErrorView.setVisibility(View.VISIBLE);
         }
-        if (!isSmsRequiredMode(cfg)) {
-            showError("当前未开启短信验证码注册");
-            return;
+    }
+
+    private void showOtpError(String msg) {
+        if (otpErrorView == null) return;
+        if (TextUtils.isEmpty(msg)) {
+            otpErrorView.setVisibility(View.GONE);
+            otpErrorView.setText("");
+        } else {
+            otpErrorView.setTextColor(colorBorderError);
+            otpErrorView.setText(msg);
+            otpErrorView.setVisibility(View.VISIBLE);
         }
+    }
+
+    private void showOtpStatus(String msg) {
+        if (otpErrorView == null || TextUtils.isEmpty(msg)) return;
+        otpErrorView.setTextColor(colorSubText);
+        otpErrorView.setText(msg);
+        otpErrorView.setVisibility(View.VISIBLE);
+    }
+
+    private void showPasswordError(String msg) {
+        if (passwordErrorView == null) return;
+        if (TextUtils.isEmpty(msg)) {
+            passwordErrorView.setVisibility(View.GONE);
+            passwordErrorView.setText("");
+        } else {
+            passwordErrorView.setTextColor(colorBorderError);
+            passwordErrorView.setText(msg);
+            passwordErrorView.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private void setPhoneBusy(boolean busy) {
+        if (nextStepBtn != null) {
+            nextStepBtn.setEnabled(!busy);
+            nextStepBtn.setAlpha(busy ? 0.65f : 1f);
+            nextStepBtn.setText(busy ? "正在发送验证码..." : "下一步");
+        }
+        if (phoneField != null) {
+            phoneField.setEnabled(!busy);
+        }
+        if (inviteField != null) {
+            inviteField.setEnabled(!busy);
+        }
+    }
+
+    private void setOtpSubmitting(boolean submitting) {
+        otpSubmitting = submitting;
+        for (int i = 0; i < OTP_LENGTH; i++) {
+            if (otpBoxes[i] != null) {
+                otpBoxes[i].setEnabled(!submitting);
+            }
+        }
+        updateResendView();
+    }
+
+    private void setPasswordBusy(boolean busy) {
+        passwordSubmitting = busy;
+        if (passwordSubmitBtn != null) {
+            passwordSubmitBtn.setEnabled(!busy);
+            passwordSubmitBtn.setAlpha(busy ? 0.65f : 1f);
+            passwordSubmitBtn.setText(busy ? "正在登录..." : "登录");
+        }
+    }
+
+    private void updateResendView() {
+        if (resendOtpBtn == null) return;
+        if (smsSending) {
+            resendOtpBtn.setEnabled(false);
+            resendOtpBtn.setTextColor(colorMutedText);
+            resendOtpBtn.setTypeface(Typeface.DEFAULT);
+            resendOtpBtn.setText("正在重新获取...");
+        } else if (smsCooldownSec > 0) {
+            resendOtpBtn.setEnabled(false);
+            resendOtpBtn.setTextColor(colorMutedText);
+            resendOtpBtn.setTypeface(Typeface.DEFAULT);
+            resendOtpBtn.setText(smsCooldownSec + "秒后重新获取");
+        } else {
+            resendOtpBtn.setEnabled(!otpSubmitting);
+            resendOtpBtn.setTextColor(otpSubmitting ? colorMutedText : colorPrimaryBtn);
+            resendOtpBtn.setTypeface(Typeface.DEFAULT_BOLD);
+            resendOtpBtn.setText("重新获取验证码");
+        }
+    }
+
+    private void startSmsCountdown(int seconds) {
+        stopSmsCountdown();
+        smsCooldownSec = Math.max(1, seconds);
+        updateResendView();
+        smsCountdownRunnable = new Runnable() {
+            @Override
+            public void run() {
+                if (isFinished || resendOtpBtn == null) {
+                    stopSmsCountdown();
+                    return;
+                }
+                if (smsCooldownSec <= 1) {
+                    smsCooldownSec = 0;
+                    smsCountdownRunnable = null;
+                    updateResendView();
+                    return;
+                }
+                smsCooldownSec--;
+                updateResendView();
+                AndroidUtilities.runOnUIThread(this, 1000L);
+            }
+        };
+        AndroidUtilities.runOnUIThread(smsCountdownRunnable, 1000L);
+    }
+
+    // ── Step 1 Action: Send SMS Code (sms-auth:<phone>[|<invite>]) ───────────
+
+    private void onPhoneNextPressed() {
+        if (smsSending || otpSubmitting) return;
         String phone = normalizeChinaMobile(phoneField.getText().toString());
         if (!isValidChinaMobile(phone)) {
-            showError("请输入有效的 11 位中国大陆手机号");
+            showPhoneError("请输入有效的 11 位中国大陆手机号");
+            phoneInputBox.setBackground(makeInputBgDrawable(true, true));
             phoneField.requestFocus();
             return;
         }
-        showError(null);
+        String invite = inviteField.getText().toString().replaceAll("\\s+", "");
+        sendSmsAuthCode(phone, invite, false);
+    }
+
+    private void onResendOtpPressed() {
+        if (smsSending || smsCooldownSec > 0 || otpSubmitting) return;
+        if (!isValidChinaMobile(pendingPhone)) {
+            navigateBackFromOtp();
+            return;
+        }
+        sendSmsAuthCode(pendingPhone, pendingInvite, true);
+    }
+
+    private void sendSmsAuthCode(final String phone, final String invite, final boolean isResend) {
+        showPhoneError(null);
+        if (isResend) {
+            showOtpError(null);
+        }
         cancelSmsRequest();
         smsSending = true;
-        updateSmsButtonState();
+        if (!isResend) {
+            setPhoneBusy(true);
+            AndroidUtilities.hideKeyboard(fragmentView);
+        }
+        updateResendView();
         FdbConfig.applySavedServerToNative();
 
-        final int[] smsReqIdHolder = new int[1];
+        final int[] reqIdHolder = new int[1];
         smsTimeoutRunnable = () -> {
-            if (!smsSending || smsRequestId == 0 || smsRequestId != smsReqIdHolder[0]) {
+            if (!smsSending || smsRequestId == 0 || smsRequestId != reqIdHolder[0]) {
                 return;
             }
             cancelSmsRequest();
-            updateSmsButtonState();
-            if (isRegisterMode) {
-                showError("获取验证码超时，请检查网络连接后重试");
+            setPhoneBusy(false);
+            updateResendView();
+            if (isResend && currentPage == PAGE_OTP) {
+                showOtpError("网络连接超时，请检查网络后重试");
+            } else {
+                showPhoneError("网络连接超时，请检查网络后重试");
             }
         };
         AndroidUtilities.runOnUIThread(smsTimeoutRunnable, SMS_TIMEOUT_MS);
 
         TLRPC.TL_auth_sendCode req = new TLRPC.TL_auth_sendCode();
-        req.phone_number = "sms:" + phone;
+        req.phone_number = "sms-auth:" + phone + (TextUtils.isEmpty(invite) ? "" : "|" + invite);
         req.api_id = BuildVars.APP_ID;
         req.api_hash = BuildVars.APP_HASH;
         req.settings = new TLRPC.TL_codeSettings();
 
-        smsReqIdHolder[0] = ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
-            if (isFinished || smsRequestId == 0 || smsRequestId != smsReqIdHolder[0]) {
+        reqIdHolder[0] = ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+            if (isFinished || smsRequestId == 0 || smsRequestId != reqIdHolder[0]) {
                 return;
             }
             if (smsTimeoutRunnable != null) {
@@ -760,274 +1477,266 @@ public class FdbLoginActivity extends BaseFragment {
             }
             smsRequestId = 0;
             smsSending = false;
+            setPhoneBusy(false);
+
             if (error != null) {
                 int floodSec = parseFloodWaitSeconds(error.text);
                 if (floodSec > 0) {
                     startSmsCountdown(Math.min(floodSec, 300));
                 } else {
-                    updateSmsButtonState();
+                    updateResendView();
                 }
-                if (isRegisterMode) {
-                    showError(mapAuthError(error.text, ERR_CTX_SMS));
+                String msg = mapAuthError(error.text, ERR_CTX_SMS);
+                if (isResend && currentPage == PAGE_OTP) {
+                    showOtpError(msg);
+                } else {
+                    showPhoneError(msg);
+                }
+            } else if (response instanceof TLRPC.TL_auth_sentCodeSuccess) {
+                TLRPC.TL_auth_sentCodeSuccess success = (TLRPC.TL_auth_sentCodeSuccess) response;
+                if (success.authorization instanceof TLRPC.TL_auth_authorization) {
+                    completeAuth((TLRPC.TL_auth_authorization) success.authorization, false);
+                } else {
+                    showPhoneError("登录响应异常，请稍后重试");
                 }
             } else if (response instanceof TLRPC.auth_SentCode) {
                 TLRPC.auth_SentCode sent = (TLRPC.auth_SentCode) response;
+                pendingPhone = phone;
+                pendingInvite = invite;
+                pendingPhoneCodeHash = sent.phone_code_hash != null ? sent.phone_code_hash : "";
                 int cooldown = sent.timeout > 0 ? sent.timeout : DEFAULT_SMS_COOLDOWN_SEC;
                 startSmsCountdown(cooldown);
-                if (isRegisterMode) {
-                    showNotice("短信验证码已发送至 " + maskPhone(phone) + "，请注意查收");
-                    if (smsCodeField != null) {
-                        smsCodeField.requestFocus();
-                    }
+                if (otpSubtitleView != null) {
+                    otpSubtitleView.setText("验证码已发送至 +86 " + formatMaskedPhoneSpaced(phone));
+                }
+                if (isResend) {
+                    clearOtpBoxes(true);
+                    showOtpStatus("已重新发送验证码，请注意查收");
+                } else {
+                    clearOtpBoxes(false);
+                    showOtpError(null);
+                    navigateToPage(PAGE_OTP, true);
                 }
             } else {
-                updateSmsButtonState();
-                if (isRegisterMode) {
-                    showError("短信验证码响应异常，请稍后重试");
+                updateResendView();
+                if (isResend && currentPage == PAGE_OTP) {
+                    showOtpError("验证码发送失败，请稍后重试");
+                } else {
+                    showPhoneError("验证码发送失败，请稍后重试");
                 }
             }
         }), ConnectionsManager.RequestFlagWithoutLogin | ConnectionsManager.RequestFlagFailOnServerErrors);
-        smsRequestId = smsReqIdHolder[0];
+        smsRequestId = reqIdHolder[0];
     }
 
-    private void onSubmit() {
-        if (busy) return;
-        FdbConfig cfg = FdbConfig.getInstance(currentAccount);
-        if (isRegisterMode && !isSelfRegisterAllowed(cfg)) {
-            showError("管理员已关闭自助注册，请联系管理员开通账号");
+    // ── Step 2 Action: Auto-Submit 6-Digit OTP (TL_auth_signIn) ──────────────
+
+    private void submitOtpCode(final String code) {
+        if (otpSubmitting || code == null || code.length() != OTP_LENGTH) return;
+        cancelAuthRequest();
+        cancelOtpErrorClear();
+        setOtpSubmitting(true);
+        otpHasError = false;
+        updateOtpBoxStyles();
+        showOtpStatus("正在验证并登录...");
+        FdbConfig.applySavedServerToNative();
+
+        final int[] reqIdHolder = new int[1];
+        authTimeoutRunnable = () -> {
+            if (!otpSubmitting || authRequestId == 0 || authRequestId != reqIdHolder[0]) {
+                return;
+            }
+            cancelAuthRequest();
+            setOtpSubmitting(false);
+            showOtpError("网络连接超时，请检查网络后重试");
+        };
+        AndroidUtilities.runOnUIThread(authTimeoutRunnable, AUTH_TIMEOUT_MS);
+
+        TLRPC.TL_auth_signIn req = new TLRPC.TL_auth_signIn();
+        req.flags = 1;
+        req.phone_number = pendingPhone;
+        req.phone_code_hash = pendingPhoneCodeHash;
+        req.phone_code = code;
+
+        reqIdHolder[0] = ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+            if (isFinished || authRequestId == 0 || authRequestId != reqIdHolder[0]) {
+                return;
+            }
+            if (authTimeoutRunnable != null) {
+                AndroidUtilities.cancelRunOnUIThread(authTimeoutRunnable);
+                authTimeoutRunnable = null;
+            }
+            authRequestId = 0;
+            setOtpSubmitting(false);
+
+            if (error != null) {
+                otpHasError = true;
+                updateOtpBoxStyles();
+                shakeOtpBoxes();
+                showOtpError(mapAuthError(error.text, ERR_CTX_OTP));
+                cancelOtpErrorClear();
+                otpClearAfterErrorRunnable = () -> {
+                    otpClearAfterErrorRunnable = null;
+                    if (!isFinished && currentPage == PAGE_OTP && !otpSubmitting) {
+                        clearOtpBoxes(true);
+                    }
+                };
+                AndroidUtilities.runOnUIThread(otpClearAfterErrorRunnable, 480L);
+            } else if (response instanceof TLRPC.TL_auth_authorization) {
+                AndroidUtilities.hideKeyboard(fragmentView);
+                completeAuth((TLRPC.TL_auth_authorization) response, false);
+            } else {
+                otpHasError = true;
+                updateOtpBoxStyles();
+                shakeOtpBoxes();
+                showOtpError("验证失败，请核对验证码后重试");
+            }
+        }), ConnectionsManager.RequestFlagWithoutLogin | ConnectionsManager.RequestFlagFailOnServerErrors);
+        authRequestId = reqIdHolder[0];
+    }
+
+    // ── Secondary Action: Account & Password Login (Admin / Legacy) ──────────
+
+    private void onPasswordLoginPressed() {
+        if (passwordSubmitting) return;
+        String account = usernameField.getText().toString().trim();
+        String password = passwordField.getText().toString();
+        if (TextUtils.isEmpty(account)) {
+            showPasswordError("请输入账号、用户名或手机号");
+            usernameField.requestFocus();
             return;
         }
-        String password = passwordField.getText().toString();
-        if (!isRegisterMode) {
-            String account = usernameField.getText().toString().trim();
-            if (TextUtils.isEmpty(account)) {
-                showError("请输入账号、用户名或手机号");
-                return;
-            }
-            if (password.length() < 6) {
-                showError("密码长度不能少于 6 位");
-                return;
-            }
-            AndroidUtilities.hideKeyboard(fragmentView);
-            showError(null);
-            cancelPendingRequest();
-            setBusy(true);
-            FdbConfig.applySavedServerToNative();
-
-            final int[] reqIdHolder = new int[1];
-            requestTimeoutRunnable = () -> {
-                if (!busy || pendingRequestId == 0 || pendingRequestId != reqIdHolder[0]) {
-                    return;
-                }
-                cancelPendingRequest();
-                setBusy(false);
-                showError("连接超时，请检查网络连接后重试");
-            };
-            AndroidUtilities.runOnUIThread(requestTimeoutRunnable, AUTH_TIMEOUT_MS);
-
-            TLRPC.TL_auth_signIn req = new TLRPC.TL_auth_signIn();
-            req.flags = 1;
-            req.phone_number = account;
-            req.phone_code_hash = "fdb-login";
-            req.phone_code = password;
-            reqIdHolder[0] = ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
-                if (isFinished || pendingRequestId == 0 || pendingRequestId != reqIdHolder[0]) {
-                    return;
-                }
-                if (requestTimeoutRunnable != null) {
-                    AndroidUtilities.cancelRunOnUIThread(requestTimeoutRunnable);
-                    requestTimeoutRunnable = null;
-                }
-                pendingRequestId = 0;
-                setBusy(false);
-                if (error != null) {
-                    showError(mapAuthError(error.text, ERR_CTX_LOGIN));
-                } else if (response instanceof TLRPC.TL_auth_authorization) {
-                    completeAuth((TLRPC.TL_auth_authorization) response, false);
-                } else {
-                    showError("登录响应异常，请检查网络连接后重试");
-                }
-            }), ConnectionsManager.RequestFlagWithoutLogin | ConnectionsManager.RequestFlagFailOnServerErrors);
-            pendingRequestId = reqIdHolder[0];
-        } else {
-            String phone = normalizeChinaMobile(phoneField.getText().toString());
-            String smsCode = smsCodeField.getText().toString().replaceAll("\\s+", "");
-            String username = usernameField.getText().toString().trim();
-            String nickname = nicknameField.getText().toString().trim();
-            String inviteCode = inviteField.getText().toString().replaceAll("\\s+", "");
-
-            boolean smsRequired = isSmsRequiredMode(cfg);
-            boolean inviteRequired = isInviteRequiredMode(cfg);
-
-            if (smsRequired) {
-                if (!isValidChinaMobile(phone)) {
-                    showError("请输入有效的 11 位中国大陆手机号");
-                    phoneField.requestFocus();
-                    return;
-                }
-                if (smsCode.length() != 6) {
-                    showError("请先获取并输入 6 位短信验证码");
-                    smsCodeField.requestFocus();
-                    return;
-                }
-            } else {
-                if (TextUtils.isEmpty(phone) && TextUtils.isEmpty(username)) {
-                    showError("请填写 11 位手机号或用户名");
-                    return;
-                }
-                if (!TextUtils.isEmpty(phone) && !isValidChinaMobile(phone)) {
-                    showError("请输入有效的 11 位中国大陆手机号");
-                    phoneField.requestFocus();
-                    return;
-                }
-            }
-            if (password.length() < 6) {
-                showError("密码长度不能少于 6 位");
-                passwordField.requestFocus();
-                return;
-            }
-            if (inviteRequired && TextUtils.isEmpty(inviteCode)) {
-                showError("当前已开启邀请注册，请填写管理员 6 位专属邀请码");
-                inviteField.requestFocus();
-                return;
-            }
-
-            String effectiveUsername = !TextUtils.isEmpty(username) ? username : phone;
-            String effectiveNickname = !TextUtils.isEmpty(nickname) ? nickname : effectiveUsername;
-
-            AndroidUtilities.hideKeyboard(fragmentView);
-            showError(null);
-            cancelPendingRequest();
-            setBusy(true);
-            FdbConfig.applySavedServerToNative();
-
-            final int[] reqIdHolder = new int[1];
-            requestTimeoutRunnable = () -> {
-                if (!busy || pendingRequestId == 0 || pendingRequestId != reqIdHolder[0]) {
-                    return;
-                }
-                cancelPendingRequest();
-                setBusy(false);
-                showError("连接超时，请检查网络连接后重试");
-            };
-            AndroidUtilities.runOnUIThread(requestTimeoutRunnable, AUTH_TIMEOUT_MS);
-
-            TLRPC.TL_auth_signUp req = new TLRPC.TL_auth_signUp();
-            req.phone_number = effectiveUsername;
-            req.phone_code_hash = "fdb-signup-v2:phone=" + encodeQueryComponent(phone)
-                    + "&code=" + encodeQueryComponent(smsCode)
-                    + "&invite=" + encodeQueryComponent(inviteCode);
-            req.first_name = effectiveNickname;
-            req.last_name = password;
-            reqIdHolder[0] = ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
-                if (isFinished || pendingRequestId == 0 || pendingRequestId != reqIdHolder[0]) {
-                    return;
-                }
-                if (requestTimeoutRunnable != null) {
-                    AndroidUtilities.cancelRunOnUIThread(requestTimeoutRunnable);
-                    requestTimeoutRunnable = null;
-                }
-                pendingRequestId = 0;
-                setBusy(false);
-                if (error != null) {
-                    showError(mapAuthError(error.text, ERR_CTX_SIGNUP));
-                } else if (response instanceof TLRPC.TL_auth_authorization) {
-                    completeAuth((TLRPC.TL_auth_authorization) response, true);
-                } else {
-                    showError("注册响应异常，请重试");
-                }
-            }), ConnectionsManager.RequestFlagWithoutLogin | ConnectionsManager.RequestFlagFailOnServerErrors);
-            pendingRequestId = reqIdHolder[0];
+        if (password.length() < 6) {
+            showPasswordError("密码长度不能少于 6 位");
+            passwordField.requestFocus();
+            return;
         }
+
+        AndroidUtilities.hideKeyboard(fragmentView);
+        showPasswordError(null);
+        cancelAuthRequest();
+        setPasswordBusy(true);
+        FdbConfig.applySavedServerToNative();
+
+        final int[] reqIdHolder = new int[1];
+        authTimeoutRunnable = () -> {
+            if (!passwordSubmitting || authRequestId == 0 || authRequestId != reqIdHolder[0]) {
+                return;
+            }
+            cancelAuthRequest();
+            setPasswordBusy(false);
+            showPasswordError("网络连接超时，请检查网络后重试");
+        };
+        AndroidUtilities.runOnUIThread(authTimeoutRunnable, AUTH_TIMEOUT_MS);
+
+        TLRPC.TL_auth_signIn req = new TLRPC.TL_auth_signIn();
+        req.flags = 1;
+        req.phone_number = account;
+        req.phone_code_hash = "fdb-login";
+        req.phone_code = password;
+
+        reqIdHolder[0] = ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+            if (isFinished || authRequestId == 0 || authRequestId != reqIdHolder[0]) {
+                return;
+            }
+            if (authTimeoutRunnable != null) {
+                AndroidUtilities.cancelRunOnUIThread(authTimeoutRunnable);
+                authTimeoutRunnable = null;
+            }
+            authRequestId = 0;
+            setPasswordBusy(false);
+
+            if (error != null) {
+                showPasswordError(mapAuthError(error.text, ERR_CTX_PASSWORD));
+            } else if (response instanceof TLRPC.TL_auth_authorization) {
+                completeAuth((TLRPC.TL_auth_authorization) response, false);
+            } else {
+                showPasswordError("登录失败，请检查网络后重试");
+            }
+        }), ConnectionsManager.RequestFlagWithoutLogin | ConnectionsManager.RequestFlagFailOnServerErrors);
+        authRequestId = reqIdHolder[0];
     }
 
+    // ── Consumer-Friendly Error Mapping (Zero Technical Jargon) ──────────────
+
     private String mapAuthError(String code, int ctx) {
-        if (TextUtils.isEmpty(code)) return "连接超时，请检查网络连接后重试";
-        String upper = code.toUpperCase(Locale.US);
-        if (upper.contains("SMS_REQUIRED")) {
-            return "请先获取并输入 6 位短信验证码";
+        if (TextUtils.isEmpty(code)) {
+            return "网络连接超时，请检查网络后重试";
         }
+        String upper = code.toUpperCase(Locale.US);
         if (upper.contains("PHONE_CODE_EXPIRED")) {
-            return "短信验证码已过期，请重新获取验证码";
+            return "验证码已过期，请重新获取";
         }
         if (upper.contains("PHONE_CODE_INVALID")) {
-            if (ctx == ERR_CTX_LOGIN) {
-                return "账号或密码不正确";
-            }
-            return "短信验证码不正确，请核对后重试";
+            return ctx == ERR_CTX_PASSWORD ? "账号或密码不正确" : "验证码不正确，请重新输入";
         }
         if (upper.contains("PASSWORD_HASH_INVALID") || upper.contains("INVALID_CREDENTIALS")) {
             return "账号或密码不正确";
         }
         if (upper.contains("SMS_DISABLED")) {
-            return "当前未开启短信验证码注册，请使用管理员邀请码注册或联系管理员";
+            return "暂未开启短信登录，请使用账号密码登录";
         }
         if (upper.contains("SMS_SEND_FAILED")) {
-            return "短信验证码发送失败，请稍后重试或联系管理员";
+            return "短信验证码发送失败，请稍后重试";
         }
         if (upper.contains("PHONE_NUMBER_UNOCCUPIED") || upper.contains("USER_NOT_FOUND") || upper.contains("USERNAME_NOT_FOUND")) {
-            return "账号不存在，请先注册新账号";
+            return ctx == ERR_CTX_PASSWORD ? "账号不存在，请核对输入或使用手机号验证码登录" : "该手机号暂未开通，请联系管理员";
         }
         if (upper.contains("PHONE_NUMBER_BANNED") || upper.contains("USER_DEACTIVATED") || upper.contains("USER_BANNED")) {
-            return "该账号已被管理员封禁或停用";
-        }
-        if (upper.contains("PHONE_NUMBER_OCCUPIED")) {
-            if (ctx == ERR_CTX_SMS) {
-                return "该手机号已注册，请直接返回登录";
-            }
-            return "该手机号或用户名已被注册，请更换或直接登录";
-        }
-        if (upper.contains("USERNAME_OCCUPIED")) {
-            return "该用户名已被占用，请更换用户名";
+            return "该账号已被停用，请联系管理员";
         }
         if (upper.contains("PHONE_NUMBER_INVALID")) {
-            if (ctx == ERR_CTX_SMS) {
-                return "手机号格式无效，请输入 11 位中国大陆手机号";
-            }
-            if (ctx == ERR_CTX_SIGNUP) {
-                return "手机号或用户名格式无效（手机号需为 11 位，用户名仅支持字母、数字和下划线）";
-            }
-            return "账号格式无效，请输入正确的用户名或手机号";
-        }
-        if (upper.contains("USERNAME_INVALID")) {
-            return "用户名格式无效（仅支持字母、数字和下划线）";
+            return ctx == ERR_CTX_PASSWORD ? "账号格式不正确，请核对后重试" : "请输入有效的 11 位中国大陆手机号";
         }
         if (upper.contains("INVITE_REQUIRED")) {
-            return "当前已开启邀请注册，请填写管理员 6 位专属邀请码";
+            return "新用户需要填写邀请码，请联系管理员获取";
         }
         if (upper.contains("INVITE_HASH_INVALID") || upper.contains("INVITE_CODE_INVALID") || upper.contains("INVITE_INVALID")) {
-            return "管理员 6 位邀请码无效或已停用";
+            return "邀请码无效或已停用，请核对后重试";
         }
         if (upper.contains("SIGNUP_DISABLED") || upper.contains("REGISTER_DISABLED")) {
-            return "管理员已关闭自助注册，请联系管理员开通账号";
-        }
-        if (upper.contains("PASSWORD_TOO_SHORT") || upper.contains("FIRSTNAME_INVALID")) {
-            return "密码长度至少需要 6 位，或昵称格式无效";
+            return "当前暂未开放新用户注册，请联系管理员";
         }
         if (upper.contains("FLOOD_WAIT")) {
             int sec = parseFloodWaitSeconds(code);
             if (sec > 0) {
                 return "操作过于频繁，请 " + sec + " 秒后再试";
             }
-            return "尝试过于频繁，请稍候 1 分钟再试";
+            return "操作过于频繁，请稍后再试";
         }
         if (upper.contains("AUTH_KEY_UNREGISTERED") || upper.contains("SESSION_REVOKED")) {
-            return "安全会话已失效，请重新登录";
+            return "登录状态已失效，请重新登录";
         }
         if (upper.contains("TIMEOUT") || upper.contains("NETWORK") || upper.contains("CONNECT")) {
-            return "连接超时，请检查网络连接后重试";
+            return "网络连接超时，请检查网络后重试";
         }
-        return (ctx == ERR_CTX_SMS ? "获取验证码失败：" : "认证失败：") + code;
+        FileLog.e("FdbLoginActivity auth error [ctx=" + ctx + "]: " + code);
+        if (ctx == ERR_CTX_SMS) {
+            return "验证码发送失败，请稍后重试";
+        }
+        if (ctx == ERR_CTX_OTP) {
+            return "验证失败，请核对验证码后重试";
+        }
+        return "登录失败，请稍后重试";
     }
+
+    // ── Complete Session Setup & Enter Main Chat ─────────────────────────────
 
     private void completeAuth(TLRPC.TL_auth_authorization res, boolean afterSignup) {
         if (res == null || res.user == null) {
-            showError("服务器未返回有效用户信息");
+            if (currentPage == PAGE_OTP) {
+                showOtpError("登录信息异常，请重试");
+            } else if (currentPage == PAGE_PASSWORD) {
+                showPasswordError("登录信息异常，请重试");
+            } else {
+                showPhoneError("登录信息异常，请重试");
+            }
             return;
         }
         cancelAppConfigRequest();
         cancelSmsRequest();
         stopSmsCountdown();
+        cancelOtpErrorClear();
         // Clear any stale FdbConfig state on this account slot before loading fresh appConfig
         FdbConfig.getInstance(currentAccount).clearAccountState();
 
@@ -1049,7 +1758,6 @@ public class FdbLoginActivity extends BaseFragment {
         MessagesController.getInstance(currentAccount).loadAppConfig();
         MessagesController.getInstance(currentAccount).loadWebBrowserConfig();
         MessagesController.getInstance(currentAccount).checkPeerColors(false);
-        // D-P0-4: immediately pull server auto-download settings (FileSizeMax=0) right after login
         DownloadController.getInstance(currentAccount).loadAutoDownloadConfig(true);
         if (res.future_auth_token != null) {
             AuthTokensHelper.saveLogInToken(res);
@@ -1081,6 +1789,50 @@ public class FdbLoginActivity extends BaseFragment {
                 NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.mainUserInfoChanged);
                 LocaleController.getInstance().loadRemoteLanguages(currentAccount);
             }
+        }
+    }
+
+    /**
+     * EditText subclass that intercepts soft-keyboard backspace on an empty OTP box
+     * (via InputConnection.deleteSurroundingText / sendKeyEvent) so jumping to the
+     * previous box works reliably across all Android IMEs.
+     */
+    private static class OtpDigitEditText extends EditText {
+        private Runnable onEmptyBackspace;
+
+        OtpDigitEditText(Context context) {
+            super(context);
+        }
+
+        void setOnEmptyBackspace(Runnable callback) {
+            this.onEmptyBackspace = callback;
+        }
+
+        @Override
+        public InputConnection onCreateInputConnection(EditorInfo outAttrs) {
+            InputConnection ic = super.onCreateInputConnection(outAttrs);
+            if (ic == null) return null;
+            return new InputConnectionWrapper(ic, true) {
+                @Override
+                public boolean deleteSurroundingText(int beforeLength, int afterLength) {
+                    if (beforeLength == 1 && afterLength == 0 && length() == 0 && onEmptyBackspace != null) {
+                        onEmptyBackspace.run();
+                        return true;
+                    }
+                    return super.deleteSurroundingText(beforeLength, afterLength);
+                }
+
+                @Override
+                public boolean sendKeyEvent(KeyEvent event) {
+                    if (event != null && event.getAction() == KeyEvent.ACTION_DOWN
+                            && event.getKeyCode() == KeyEvent.KEYCODE_DEL
+                            && length() == 0 && onEmptyBackspace != null) {
+                        onEmptyBackspace.run();
+                        return true;
+                    }
+                    return super.sendKeyEvent(event);
+                }
+            };
         }
     }
 }

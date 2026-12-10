@@ -99,8 +99,8 @@ def main() -> int:
     port = int(port_raw)
     base_url = os.environ.get("FDB_PUBLIC_BASE_URL", "").strip() or "http://127.0.0.1:18800"
     pem = os.environ.get("FDB_RSA_PUBKEY_PEM", "").strip() or PLACEHOLDER_RSA_PEM
-    version_name = os.environ.get("FDB_VERSION_NAME", "").strip() or "4.0.3"
-    version_code = int(os.environ.get("FDB_VERSION_CODE", "").strip() or "4000003")
+    version_name = os.environ.get("FDB_VERSION_NAME", "").strip() or "4.0.4"
+    version_code = int(os.environ.get("FDB_VERSION_CODE", "").strip() or "4000004")
 
     # Normalize SPKI or PKCS#1 PEM into PKCS#1 PEM + compute MTProto 64-bit fingerprint
     pem, fingerprint = normalize_to_pkcs1_and_fingerprint(pem)

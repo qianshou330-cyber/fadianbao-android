@@ -4642,7 +4642,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
             @Override
             public boolean onItemClick(View view, int position) {
-                if (position == versionRow) {
+                if (position == versionRow && BuildVars.DEBUG_PRIVATE_VERSION) {
                     pressCount++;
                     if (pressCount >= 2 || BuildVars.DEBUG_PRIVATE_VERSION) {
                         AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity(), resourcesProvider);
@@ -11078,14 +11078,14 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 languageRow = rowCount++;
                 devicesSectionRow = rowCount++;
                 // FDB: Scrubbed commercial (Premium/Stars/TON/Business/Gifts) and external Telegram Help/FAQ/Policy rows.
-                if (BuildVars.LOGS_ENABLED || BuildVars.DEBUG_PRIVATE_VERSION) {
+                if (BuildVars.DEBUG_PRIVATE_VERSION) {
                     helpSectionCell = rowCount++;
                     debugHeaderRow = rowCount++;
-                }
-                if (BuildVars.LOGS_ENABLED) {
-                    sendLogsRow = rowCount++;
-                    sendLastLogsRow = rowCount++;
-                    clearLogsRow = rowCount++;
+                    if (BuildVars.LOGS_ENABLED) {
+                        sendLogsRow = rowCount++;
+                        sendLastLogsRow = rowCount++;
+                        clearLogsRow = rowCount++;
+                    }
                 }
                 if (BuildVars.DEBUG_VERSION) {
                     switchBackendRow = rowCount++;
@@ -14801,7 +14801,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     null,
                     org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowMultiAccount() ? new SearchResult(502, getString(R.string.AddAnotherAccount), 0, () -> {
                         if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowMultiAccount()) {
-                            org.telegram.messenger.FdbConfig.showRestrictedToast(f.getContext(), "管理员已关闭单客户端多账号切换");
+                            org.telegram.messenger.FdbConfig.showRestrictedToast(f.getContext(), "当前功能暂未开放，请联系管理员");
                             return;
                         }
                         int freeAccount = -1;

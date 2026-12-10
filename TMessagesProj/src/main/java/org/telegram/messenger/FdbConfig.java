@@ -647,11 +647,11 @@ public class FdbConfig {
                 return false;
             }
             if (port < 1 || port > 65535) {
-                showRestrictedToast(activity, "MTProto 端口必须在 1 到 65535 之间");
+                showRestrictedToast(activity, "服务端口必须在 1 到 65535 之间");
                 return false;
             }
             if (!TextUtils.isEmpty(baseUrl) && !isValidHttpUrl(baseUrl.trim())) {
-                showRestrictedToast(activity, "更新/API 地址格式无效（需以 http:// 或 https:// 开头）");
+                showRestrictedToast(activity, "更新地址格式无效（需以 http:// 或 https:// 开头）");
                 return false;
             }
             host = trimmedHost;
@@ -756,13 +756,13 @@ public class FdbConfig {
         box.setPadding(pad, AndroidUtilities.dp(10), pad, AndroidUtilities.dp(4));
 
         TextView hint = new TextView(activity);
-        hint.setText("支持零重编热切换节点（亦支持导入 fdb_server.json）。切换新服务器后将自动退出当前登录态。");
+        hint.setText("切换新服务地址后将自动退出当前登录状态。");
         hint.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
         hint.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
         box.addView(hint);
 
         final EditText hostInput = new EditText(activity);
-        hostInput.setHint("服务器 IP 或域名");
+        hostInput.setHint("服务器地址或域名");
         hostInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         hostInput.setText(currentHost);
         hostInput.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
@@ -774,7 +774,7 @@ public class FdbConfig {
         box.addView(hostInput, lpHost);
 
         final EditText portInput = new EditText(activity);
-        portInput.setHint("MTProto 端口（1-65535，默认 18802）");
+        portInput.setHint("服务端口（1-65535）");
         portInput.setInputType(InputType.TYPE_CLASS_NUMBER);
         portInput.setText(String.valueOf(currentPort));
         portInput.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
@@ -786,7 +786,7 @@ public class FdbConfig {
         box.addView(portInput, lpPort);
 
         final EditText urlInput = new EditText(activity);
-        urlInput.setHint("API/更新地址（留空或改主机时自动推导）");
+        urlInput.setHint("更新服务地址（留空时自动推导）");
         urlInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         urlInput.setText(currentUrl);
         urlInput.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
@@ -800,13 +800,13 @@ public class FdbConfig {
         final AlertDialog[] dialogHolder = new AlertDialog[1];
 
         TextView resetRow = new TextView(activity);
-        resetRow.setText("恢复默认节点");
+        resetRow.setText("恢复默认配置");
         resetRow.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
         resetRow.setTextColor(Theme.getColor(Theme.key_dialogTextBlue2));
         resetRow.setPadding(0, AndroidUtilities.dp(10), AndroidUtilities.dp(8), AndroidUtilities.dp(6));
         resetRow.setOnClickListener(v -> {
             saveServerOverride(activity, "", 0, "");
-            showSafeToast("已恢复默认服务器配置", Toast.LENGTH_SHORT);
+            showSafeToast("已恢复默认服务配置", Toast.LENGTH_SHORT);
             if (onSaved != null) {
                 onSaved.run();
             }
@@ -822,7 +822,7 @@ public class FdbConfig {
         box.addView(resetRow, lpReset);
 
         AlertDialog.Builder builder = new AlertDialog.Builder(activity);
-        builder.setTitle("切换发电报服务器节点");
+        builder.setTitle("服务连接配置");
         builder.setView(box);
         builder.setPositiveButton("保存并重连", (dialog, which) -> {
             String h = hostInput.getText().toString().trim();
@@ -833,7 +833,7 @@ public class FdbConfig {
             } catch (Throwable ignored) {
             }
             if (TextUtils.isEmpty(h) || !isValidHost(h)) {
-                showSafeToast("服务器地址无效，请输入合法 IP 或域名", Toast.LENGTH_SHORT);
+                showSafeToast("服务器地址无效，请输入合法地址或域名", Toast.LENGTH_SHORT);
                 return;
             }
             if (p < 1 || p > 65535) {
@@ -846,11 +846,11 @@ public class FdbConfig {
                 u = "";
             }
             if (!TextUtils.isEmpty(u) && !isValidHttpUrl(u)) {
-                showSafeToast("更新/API 地址格式无效（需以 http:// 或 https:// 开头）", Toast.LENGTH_SHORT);
+                showSafeToast("更新地址格式无效（需以 http:// 或 https:// 开头）", Toast.LENGTH_SHORT);
                 return;
             }
             if (saveServerOverride(activity, h, p, u)) {
-                showSafeToast("已切换服务器至 " + h + ":" + p, Toast.LENGTH_LONG);
+                showSafeToast("已切换服务配置", Toast.LENGTH_LONG);
                 if (onSaved != null) {
                     onSaved.run();
                 }
@@ -884,7 +884,7 @@ public class FdbConfig {
         }
     }
 
-    // ── Real In-App APK Updater (/api/v1/updater/check?platform=android) ─────
+    // ── Real In-App Updater (/api/v1/updater/check?platform=android) ─────────
 
     public static void checkAppUpdate(Activity activity, boolean manual) {
         if (!isActivityAlive(activity)) return;
@@ -907,7 +907,7 @@ public class FdbConfig {
         if (!isValidHttpUrl(checkUrl)) {
             UPDATE_CHECK_IN_FLIGHT.set(false);
             if (manual) {
-                showSafeToast("检查更新失败：更新地址无效", Toast.LENGTH_SHORT);
+                showSafeToast("暂时无法检查更新，请稍后重试", Toast.LENGTH_SHORT);
             }
             return;
         }
@@ -921,7 +921,7 @@ public class FdbConfig {
                 int code = conn.getResponseCode();
                 if (code != 200) {
                     if (manual) {
-                        showSafeToast("检查更新失败（HTTP " + code + "），请稍后重试", Toast.LENGTH_SHORT);
+                        showSafeToast("检查更新失败，请稍后重试", Toast.LENGTH_SHORT);
                     }
                     return;
                 }
@@ -946,13 +946,13 @@ public class FdbConfig {
                     String sha = rel.optString("sha256", "");
                     if (TextUtils.isEmpty(sha)) sha = json.optString("sha256", "");
                     final String expectedSha256 = sha.trim();
-                    final String changelog = rel.optString("changelog", json.optString("release_notes", "修复已知问题并优化体验"));
+                    final String changelog = rel.optString("changelog", json.optString("release_notes", "修复已知问题并优化使用体验"));
                     final boolean force = rel.optBoolean("force_update", json.optBoolean("force_update", false));
                     if (!TextUtils.isEmpty(dlUrl) && isValidHttpUrl(dlUrl)) {
                         if (!isValidSha256(expectedSha256)) {
                             FileLog.e("FdbUpdater: rejected update manifest with missing/invalid sha256");
                             if (manual) {
-                                showSafeToast("更新清单校验信息不完整，请稍后重试", Toast.LENGTH_LONG);
+                                showSafeToast("更新信息暂不可用，请稍后重试", Toast.LENGTH_LONG);
                             }
                             return;
                         }
@@ -962,11 +962,12 @@ public class FdbConfig {
                     }
                 }
                 if (manual) {
-                    showSafeToast("当前已是最新版本 v" + FdbBuildConfig.APP_VERSION_NAME, Toast.LENGTH_SHORT);
+                    showSafeToast("当前版本已是最新 v" + FdbBuildConfig.APP_VERSION_NAME, Toast.LENGTH_SHORT);
                 }
             } catch (Throwable e) {
+                FileLog.e(e);
                 if (manual) {
-                    showSafeToast("检查更新失败：" + e.getMessage(), Toast.LENGTH_SHORT);
+                    showSafeToast("网络连接异常，暂时无法检查更新", Toast.LENGTH_SHORT);
                 }
             } finally {
                 UPDATE_CHECK_IN_FLIGHT.set(false);
@@ -1027,11 +1028,11 @@ public class FdbConfig {
     ) {
         if (!isActivityAlive(activity)) return;
         if (!isValidSha256(expectedSha256)) {
-            showSafeToast("更新清单缺少有效 SHA-256 校验摘要，已拒绝不安全下载", Toast.LENGTH_LONG);
+            showSafeToast("安装包校验信息异常，请稍后重试", Toast.LENGTH_LONG);
             return;
         }
         if (!isValidHttpUrl(primaryUrl)) {
-            showSafeToast("下载地址协议不受支持，已拒绝下载", Toast.LENGTH_LONG);
+            showSafeToast("下载地址暂不可用，请稍后重试", Toast.LENGTH_LONG);
             return;
         }
         if (!UPDATE_DOWNLOAD_IN_FLIGHT.compareAndSet(false, true)) {
@@ -1042,7 +1043,7 @@ public class FdbConfig {
         final AtomicBoolean cancelled = new AtomicBoolean(false);
         final AlertDialog progressDialog = new AlertDialog(activity, AlertDialog.ALERT_TYPE_LOADING);
         progressDialog.setTitle("正在下载发电报 v" + verName);
-        progressDialog.setMessage("正在连接下载服务器...");
+        progressDialog.setMessage("正在准备下载...");
         progressDialog.setProgress(0);
         progressDialog.setCancelable(!force);
         progressDialog.setCanceledOnTouchOutside(false);
@@ -1093,7 +1094,7 @@ public class FdbConfig {
                     if (i > 0) {
                         AndroidUtilities.runOnUIThread(() -> {
                             if (isActivityAlive(activity) && progressDialog.isShowing()) {
-                                progressDialog.setMessage("主线路下载失败，正在切换备用镜像...");
+                                progressDialog.setMessage("正在切换备用线路下载...");
                                 progressDialog.setProgress(0);
                             }
                         });
@@ -1119,14 +1120,20 @@ public class FdbConfig {
                         }
                         if (!expectedSha256.equalsIgnoreCase(actualSha)) {
                             apkFile.delete();
-                            lastError = "安装包 SHA-256 校验不匹配，已拒绝安装";
+                            lastError = "安装包校验失败，请重新下载";
                             continue;
                         }
                         success = true;
                         break;
                     } catch (Throwable e) {
+                        FileLog.e(e);
                         apkFile.delete();
-                        lastError = e.getMessage();
+                        String msg = e.getMessage();
+                        if (!TextUtils.isEmpty(msg) && msg.matches(".*[\\u4e00-\\u9fff].*")) {
+                            lastError = msg;
+                        } else {
+                            lastError = "下载失败，请检查网络连接后重试";
+                        }
                     }
                 }
             } finally {
@@ -1134,7 +1141,7 @@ public class FdbConfig {
             }
 
             final boolean ok = success;
-            final String errMsg = lastError != null ? lastError : "下载失败，请检查网络连接";
+            final String errMsg = lastError != null ? lastError : "下载失败，请检查网络连接后重试";
             AndroidUtilities.runOnUIThread(() -> {
                 try {
                     if (progressDialog.isShowing()) {
@@ -1184,7 +1191,7 @@ public class FdbConfig {
             DownloadProgressCallback callback
     ) throws Exception {
         if (!isValidHttpUrl(urlStr)) {
-            throw new Exception("不支持的下载协议（仅支持 HTTP/HTTPS）");
+            throw new Exception("下载地址暂不可用，请稍后重试");
         }
         HttpURLConnection conn = null;
         try {
@@ -1205,23 +1212,23 @@ public class FdbConfig {
                     conn.disconnect();
                     conn = null;
                     if (TextUtils.isEmpty(location)) {
-                        throw new Exception("重定向地址为空");
+                        throw new Exception("下载地址异常，请稍后重试");
                     }
                     String nextUrl = new URL(new URL(currentUrl), location).toString();
                     if (!isValidHttpUrl(nextUrl)) {
-                        throw new Exception("重定向协议不安全（仅支持 HTTP/HTTPS）");
+                        throw new Exception("下载地址暂不可用，请稍后重试");
                     }
                     currentUrl = nextUrl;
                     continue;
                 }
                 if (code != 200) {
-                    throw new Exception("服务器返回 HTTP " + code);
+                    throw new Exception("下载服务繁忙，请稍后重试");
                 }
                 connectedOk = true;
                 break;
             }
             if (!connectedOk || conn == null) {
-                throw new Exception("下载重定向次数过多");
+                throw new Exception("下载连接异常，请稍后重试");
             }
             long total = conn.getContentLengthLong();
             MessageDigest md = MessageDigest.getInstance("SHA-256");
@@ -1275,7 +1282,7 @@ public class FdbConfig {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !activity.getPackageManager().canRequestPackageInstalls()) {
             AlertDialog.Builder pb = new AlertDialog.Builder(activity);
             pb.setTitle("需要允许安装应用权限");
-            pb.setMessage("安装包已下载并通过 SHA-256 完整性校验。请在系统设置中开启「允许来自此来源的应用」，然后返回继续安装发电报 v" + verName + "。");
+            pb.setMessage("安装包已下载完成。请在系统设置中开启「允许来自此来源的应用」，然后返回继续安装发电报 v" + verName + "。");
             pb.setPositiveButton("前往开启权限", (d, w) -> {
                 try {
                     Intent permIntent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
@@ -1343,7 +1350,7 @@ public class FdbConfig {
                 activity.startActivity(fallback);
             } catch (Throwable e2) {
                 FileLog.e(e2);
-                showSafeToast("唤起系统安装器失败：" + e2.getMessage(), Toast.LENGTH_LONG);
+                showSafeToast("无法打开安装界面，请在系统设置中检查安装权限", Toast.LENGTH_LONG);
             }
         }
         if (force) {

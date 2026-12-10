@@ -9,6 +9,7 @@
 package org.telegram.messenger;
 
 import android.os.SystemClock;
+import android.text.TextUtils;
 
 import org.telegram.messenger.utils.ImmutableByteArrayOutputStream;
 import org.telegram.tgnet.ConnectionsManager;
@@ -22,12 +23,15 @@ import org.telegram.ui.Storage.CacheModel;
 
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.io.RandomAccessFile;
 import java.nio.channels.FileChannel;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Scanner;
 import java.util.concurrent.CountDownLatch;
 import java.util.zip.GZIPInputStream;
@@ -868,6 +872,102 @@ public class FileLoadOperation {
         return currentDownloadChunkSize != 0 && !forceSmallChunk && !isStory && !isStream;
     }
 
+    private static volatile HashSet<String> fdbBundledStickers;
+    private static final Object fdbBundledStickersLock = new Object();
+
+    private static HashSet<String> getFdbBundledStickers() {
+        HashSet<String> set = fdbBundledStickers;
+        if (set == null) {
+            synchronized (fdbBundledStickersLock) {
+                set = fdbBundledStickers;
+                if (set == null) {
+                    HashSet<String> loaded = new HashSet<>();
+                    try {
+                        if (ApplicationLoader.applicationContext != null) {
+                            String[] files = ApplicationLoader.applicationContext.getAssets().list("fdb_stickers");
+                            if (files != null) {
+                                Collections.addAll(loaded, files);
+                            }
+                        }
+                    } catch (Throwable e) {
+                        FileLog.e(e);
+                    }
+                    fdbBundledStickers = loaded;
+                    set = loaded;
+                }
+            }
+        }
+        return set;
+    }
+
+    private static boolean copyStreamToFile(InputStream in, File outFile) throws Exception {
+        byte[] buf = new byte[16384];
+        long total = 0;
+        try (FileOutputStream fos = new FileOutputStream(outFile)) {
+            int read;
+            while ((read = in.read(buf)) != -1) {
+                fos.write(buf, 0, read);
+                total += read;
+            }
+            fos.flush();
+        }
+        return total > 0;
+    }
+
+    private static boolean tryCopyBundledStickerAsset(long docId, File targetFile, boolean shouldUngzip) {
+        if (docId <= 0 || targetFile == null || ApplicationLoader.applicationContext == null) {
+            return false;
+        }
+        String assetName = docId + ".tgs";
+        HashSet<String> bundled = getFdbBundledStickers();
+        if (bundled.isEmpty() || !bundled.contains(assetName)) {
+            return false;
+        }
+        String assetPath = "fdb_stickers/" + assetName;
+        File parentDir = targetFile.getParentFile();
+        if (parentDir != null && !parentDir.exists()) {
+            parentDir.mkdirs();
+        }
+        File tmpFile = new File(parentDir != null ? parentDir : targetFile.getAbsoluteFile().getParentFile(),
+                targetFile.getName() + ".fdb_asset_" + Thread.currentThread().getId() + ".tmp");
+        try {
+            boolean written = false;
+            if (shouldUngzip) {
+                try (InputStream raw = ApplicationLoader.applicationContext.getAssets().open(assetPath);
+                     GZIPInputStream gis = new GZIPInputStream(raw)) {
+                    written = copyStreamToFile(gis, tmpFile);
+                } catch (ZipException notGzipped) {
+                    try (InputStream raw = ApplicationLoader.applicationContext.getAssets().open(assetPath)) {
+                        written = copyStreamToFile(raw, tmpFile);
+                    }
+                }
+            } else {
+                try (InputStream raw = ApplicationLoader.applicationContext.getAssets().open(assetPath)) {
+                    written = copyStreamToFile(raw, tmpFile);
+                }
+            }
+            if (!written) {
+                return false;
+            }
+            if (tmpFile.renameTo(targetFile)) {
+                return targetFile.exists() && targetFile.length() > 0;
+            }
+            if (targetFile.exists() && targetFile.length() > 0) {
+                return true;
+            }
+            if (AndroidUtilities.copyFile(tmpFile, targetFile)) {
+                return targetFile.exists() && targetFile.length() > 0;
+            }
+        } catch (Throwable e) {
+            FileLog.e(e, false);
+        } finally {
+            if (tmpFile.exists()) {
+                tmpFile.delete();
+            }
+        }
+        return false;
+    }
+
     public boolean start(final FileLoadOperationStream stream, final long streamOffset, final boolean streamPriority) {
         startTime = System.currentTimeMillis();
         updateParams();
@@ -1060,6 +1160,11 @@ public class FileLoadOperation {
             finalFileExist = false;
         }
 
+        if (!finalFileExist && !encryptFile && location instanceof TLRPC.TL_inputDocumentFileLocation && location.id > 0 && (TextUtils.isEmpty(location.thumb_size) || ungzip)) {
+            if (tryCopyBundledStickerAsset(location.id, cacheFileFinal, ungzip)) {
+                finalFileExist = cacheFileFinalReady = true;
+            }
+        }
 
         if (!finalFileExist) {
             cacheFileTemp = new File(tempPath, fileNameTemp);
