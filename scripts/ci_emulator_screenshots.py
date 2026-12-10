@@ -73,16 +73,25 @@ def get_screen_size() -> tuple[int, int]:
 
 
 def dump_ui_xml() -> Optional[ET.Element]:
-    for _ in range(3):
-        run_adb(["shell", "uiautomator", "dump", "/sdcard/window_dump.xml"], timeout=20)
-        res = run_adb(["exec-out", "cat", "/sdcard/window_dump.xml"], timeout=15)
+    for attempt in range(2):
+        cmd = ["shell", "uiautomator", "dump"]
+        if attempt == 1:
+            cmd.append("--compressed")
+        cmd.append("/sdcard/window_dump.xml")
+        try:
+            run_adb(cmd, timeout=12)
+            res = run_adb(["exec-out", "cat", "/sdcard/window_dump.xml"], timeout=10)
+        except subprocess.TimeoutExpired:
+            # Live 60fps .tgs Lottie animations keep Accessibility idle-wait busy; return None so caller uses fallback coords.
+            time.sleep(0.5)
+            continue
         xml_text = (res.stdout or "").strip()
         if xml_text.startswith("<?xml") or xml_text.startswith("<hierarchy"):
             try:
                 return ET.fromstring(xml_text)
             except ET.ParseError:
                 pass
-        time.sleep(1)
+        time.sleep(0.8)
     return None
 
 
@@ -574,7 +583,12 @@ def main() -> int:
     # 5. Private 1v1 chat (.tgs animated stickers rendered as stickers + voice message check)
     # 6. Open emoji/sticker tray inside chat (proving 282 local-bundled .tgs animated stickers load at 0ms)
     if logged_in:
-        tap(int(w * 0.5), int(h * 0.27), wait=2.5)
+        root_chats = dump_ui_xml()
+        dm_row = find_node(root_chats, text_contains="测试二号") or find_node(root_chats, desc_contains="测试二号")
+        if dm_row is not None:
+            tap_node(dm_row, wait=2.5)
+        else:
+            tap(int(w * 0.5), int(h * 0.36), wait=2.5)
         take_screenshot(
             out_dir,
             "05_private_chat_voice_stickers.png",

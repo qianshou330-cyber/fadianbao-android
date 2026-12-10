@@ -5528,6 +5528,7 @@
     <string name="MainTabsContacts">联系人</string>
     <string name="MainTabsProfile">个人资料</string>
     <string name="MainTabsSettings">设置</string>
+    <string name="NewsTitle">动态</string>
     <string name="MakeYourFirstCall">进行您的第一次通话</string>
     <string name="MakeYourFirstCallHint">您可以同时与最多 %d 位朋友进行端到端加密通话。</string>
     <string name="ManageDeviceStorage">管理设备存储</string>

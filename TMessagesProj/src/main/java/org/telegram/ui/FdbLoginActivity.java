@@ -727,14 +727,14 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         subLp.bottomMargin = AndroidUtilities.dp(32);
         root.addView(otpSubtitleView, subLp);
 
-        // 6 individual rounded OTP digit boxes
+        // 6 individual rounded OTP digit boxes (equal-weight responsive width prevents clipping on 320dp/360dp screens)
         otpBoxesRow = new LinearLayout(context);
         otpBoxesRow.setOrientation(LinearLayout.HORIZONTAL);
         otpBoxesRow.setGravity(Gravity.CENTER);
+        otpBoxesRow.setWeightSum(OTP_LENGTH);
 
-        int boxWidth = AndroidUtilities.dp(45);
-        int boxHeight = AndroidUtilities.dp(54);
-        int boxGap = AndroidUtilities.dp(8);
+        int boxHeight = AndroidUtilities.dp(52);
+        int boxGap = AndroidUtilities.dp(6);
         for (int i = 0; i < OTP_LENGTH; i++) {
             final int idx = i;
             OtpDigitEditText box = new OtpDigitEditText(context);
@@ -833,13 +833,13 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
             });
 
             otpBoxes[i] = box;
-            LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(boxWidth, boxHeight);
+            LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(0, boxHeight, 1f);
             if (i < OTP_LENGTH - 1) {
                 bLp.rightMargin = boxGap;
             }
             otpBoxesRow.addView(box, bLp);
         }
-        root.addView(otpBoxesRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(otpBoxesRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         otpErrorView = new TextView(context);
         otpErrorView.setTextColor(colorBorderError);
