@@ -971,7 +971,7 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         et.setHint(hint);
         et.setSingleLine(true);
         et.setInputType(inputType);
-        if ((inputType & InputType.TYPE_TEXT_VARIATION_PASSWORD) == InputType.TYPE_TEXT_VARIATION_PASSWORD) {
+        if ((inputType & InputType.TYPE_MASK_VARIATION) == InputType.TYPE_TEXT_VARIATION_PASSWORD) {
             et.setTransformationMethod(android.text.method.PasswordTransformationMethod.getInstance());
         }
         et.setTextColor(colorText);

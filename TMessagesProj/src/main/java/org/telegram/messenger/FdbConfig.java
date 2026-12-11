@@ -1051,7 +1051,7 @@ public class FdbConfig {
                     }
                 }
                 if (manual) {
-                    showSafeToast("当前版本已是最新 v" + FdbBuildConfig.APP_VERSION_NAME, Toast.LENGTH_SHORT);
+                    showSafeToast("当前版本已是最新 v" + FdbBuildConfig.APP_VERSION_NAME, Toast.LENGTH_LONG);
                 }
             } catch (Throwable e) {
                 FileLog.e(e);

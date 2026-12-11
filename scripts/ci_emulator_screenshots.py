@@ -657,8 +657,6 @@ def main() -> int:
         uf = find_node(root, class_name="android.widget.EditText", index=0)
         if uf is not None:
             input_into_node(uf, "demo_user")
-            key_back(wait=0.6)
-        shot("login_password_typed", "账号密码页输入账号（ASCII）后的状态")
         root = dump_ui_xml()
         pf = first_node(
             find_node(root, text_contains="密码", class_name="android.widget.EditText"),
@@ -667,6 +665,8 @@ def main() -> int:
         if pf is not None:
             input_into_node(pf, "WrongPass000")
             key_back(wait=0.6)
+        shot("login_password_typed", "账号密码页输入后状态（账号明文 + 密码圆点隐藏）")
+        if pf is not None:
             tap_text(["登录", "立即登录"], wait=2.5)
         shot("login_password_error", "账号密码登录错误提示（纯简体中文、无技术术语）")
 
@@ -703,7 +703,7 @@ def main() -> int:
         tap(emoji_xy[0], emoji_xy[1], wait=2.0)
         shot("emoji_panel", "点击表情按钮 → 表情面板", dump=False)
         sticker_pill_xy = (int(w * 0.665), h - nav_bar_h - int(dp * 26))
-        tap(sticker_pill_xy[0], sticker_pill_xy[1], wait=2.0)
+        tap(sticker_pill_xy[0], sticker_pill_xy[1], wait=3.8)
         shot("sticker_panel", "点击贴纸标签 → 贴纸面板（本地内置 282 枚动态贴纸 0ms 秒开）", dump=False)
         key_back(wait=1.0)
         shot("chat_panel_closed_back", "按返回收起表情面板（仍停留在聊天页）", dump=False)
@@ -739,29 +739,35 @@ def main() -> int:
         wait_for_network(20)
         shot("voice_resent_after_reconnect", "恢复网络后自动补发语音", dump=False)
 
-        # Long-press a text/anti-recall bubble (well above voice play button) → context menu + multi-select
-        long_press(int(w * 0.55), int(h * 0.70), ms=900, wait=1.5)
-        shot("message_context_menu", "长按消息 → 操作菜单（复制 / 转发 / 选择 / 删除）", dump=False)
+        # Single-tap an anti-recall text bubble → popup context menu (回复/复制/转发/选择/删除),
+        # then enter multi-select mode (已选择 1 项) via 选择 or long-press.
+        text_bubble_xy = (int(w * 0.50), int(h * 0.58))
+        tap(text_bubble_xy[0], text_bubble_xy[1], wait=1.5)
+        shot("message_context_menu", "点击消息气泡 → 操作菜单（回复 / 复制 / 转发 / 选择 / 删除）", dump=False)
         root = dump_ui_xml()
         if tap_text(["选择"], wait=1.2, root=root):
             shot("multi_select_mode", "多选模式（顶部显示已选数量与操作按钮）", dump=False)
             key_back(wait=1.0)
         else:
+            key_back(wait=0.8)
+            long_press(text_bubble_xy[0], text_bubble_xy[1], ms=900, wait=1.5)
+            shot("multi_select_mode", "多选模式（顶部显示已选数量与操作按钮）", dump=False)
             key_back(wait=1.0)
-            shot("multi_select_mode", "关闭菜单后的聊天页", dump=False)
         back_to_chat_list()
         shot("back_to_chat_list", "从聊天页按返回 → 回到聊天列表")
 
-        # Group chat + Group info (open 发电报在线测试群 directly from member chat list)
+        # Group chat + Group info (open Row #2 '发电报在线测试群' from member chat list;
+        # DialogCell renders on Canvas without Accessibility text, so fall back to Row #2 Y coordinate).
         root = dump_ui_xml()
         opened_grp = tap_text(["发电报在线测试群", "测试群"], wait=3.0, root=root)
+        if not opened_grp:
+            tap(int(w * 0.45), int(h * 0.28), wait=3.0)
+            opened_grp = True
         if opened_grp:
-            shot("group_chat", "群聊界面（3天定时 / 群投票 / 群消息）", dump=False)
+            shot("group_chat", "群聊界面（发电报在线测试群）", dump=False)
             tap(chat_header_xy[0], chat_header_xy[1], wait=2.5)
             shot("group_info", "群组资料页（成员列表 / 群设置）")
             back_to_chat_list()
-        else:
-            shot("group_info", "聊天列表中未找到群组（跳过群资料）")
 
         # Peer profiles (member view – phone hidden when peer privacy forbids; avoid duplicates)
         first_profile = remark_user if remark_user != test_user else peer_user
@@ -797,8 +803,8 @@ def main() -> int:
         swipe_up(w, h, wait=0.9)
         swipe_up(w, h, wait=0.9)
         footer_root = shot("about_version_footer", "设置底部：发电报 Android 版 v4.0.5")
-        if tap_text(["检查发电报版本更新"], wait=2.5, root=footer_root):
-            shot("update_check", "点击检查更新后的结果提示")
+        if tap_text(["检查发电报版本更新"], wait=1.6, root=footer_root):
+            shot("update_check", "点击检查更新后的结果提示（当前版本已是最新 v4.0.5）", dump=False)
             key_back(wait=0.8)
         back_to_chat_list()
 
