@@ -169,6 +169,13 @@ def find_node(
     return None
 
 
+def first_node(*candidates: Optional[ET.Element]) -> Optional[ET.Element]:
+    for c in candidates:
+        if c is not None:
+            return c
+    return None
+
+
 def collect_texts(root: Optional[ET.Element]) -> list[str]:
     if root is None:
         return []
@@ -242,7 +249,7 @@ def find_and_tap_row(
         root = dump_ui_xml()
         node = None
         for lbl in labels:
-            node = find_node(root, text_exact=lbl) or find_node(root, text_contains=lbl)
+            node = first_node(find_node(root, text_exact=lbl), find_node(root, text_contains=lbl))
             if node is not None:
                 break
         if node is not None:
@@ -390,9 +397,9 @@ def switch_to_password_login() -> bool:
     # Already on password page?
     if find_node(root, text_contains="返回手机号验证码登录") is not None:
         return True
-    toggle = (
-        find_node(root, text_exact="使用账号密码登录")
-        or find_node(root, text_contains="账号密码登录")
+    toggle = first_node(
+        find_node(root, text_exact="使用账号密码登录"),
+        find_node(root, text_contains="账号密码登录"),
     )
     if tap_node(toggle, wait=1.0):
         return True
@@ -403,14 +410,14 @@ def login_with_credentials(username: str, password: str, w: int, h: int) -> bool
     switch_to_password_login()
     root = dump_ui_xml()
 
-    user_field = (
-        find_node(root, text_contains="账号", class_name="android.widget.EditText")
-        or find_node(root, text_contains="用户名", class_name="android.widget.EditText")
-        or find_node(root, class_name="android.widget.EditText", index=0)
+    user_field = first_node(
+        find_node(root, text_contains="账号", class_name="android.widget.EditText"),
+        find_node(root, text_contains="用户名", class_name="android.widget.EditText"),
+        find_node(root, class_name="android.widget.EditText", index=0),
     )
-    pass_field = (
-        find_node(root, text_contains="密码", class_name="android.widget.EditText")
-        or find_node(root, class_name="android.widget.EditText", index=1)
+    pass_field = first_node(
+        find_node(root, text_contains="密码", class_name="android.widget.EditText"),
+        find_node(root, class_name="android.widget.EditText", index=1),
     )
     if user_field is None or pass_field is None:
         print("[WARN] Could not locate password login input fields")
@@ -418,17 +425,17 @@ def login_with_credentials(username: str, password: str, w: int, h: int) -> bool
 
     input_into_node(user_field, username)
     root = dump_ui_xml()
-    pass_field = (
-        find_node(root, text_contains="密码", class_name="android.widget.EditText")
-        or find_node(root, class_name="android.widget.EditText", index=1)
+    pass_field = first_node(
+        find_node(root, text_contains="密码", class_name="android.widget.EditText"),
+        find_node(root, class_name="android.widget.EditText", index=1),
     )
     input_into_node(pass_field, password)
     # Hide soft keyboard so submit button is clearly tappable
     key_back(wait=0.8)
     root = dump_ui_xml()
-    btn = (
-        find_node(root, text_exact="登录")
-        or find_node(root, text_contains="立即登录")
+    btn = first_node(
+        find_node(root, text_exact="登录"),
+        find_node(root, text_contains="立即登录"),
     )
     if not tap_node(btn, wait=5.0):
         run_adb(["shell", "input", "keyevent", "66"])
@@ -452,10 +459,10 @@ def login_with_credentials(username: str, password: str, w: int, h: int) -> bool
 def open_settings_screen(w: int, h: int) -> bool:
     root = dump_ui_xml()
     for label in ("设置", "Settings"):
-        n = find_node(root, text_exact=label) or find_node(root, desc_contains=label)
+        n = first_node(find_node(root, text_exact=label), find_node(root, desc_contains=label))
         if tap_node(n, wait=1.5):
             return True
-    nav = find_node(root, desc_contains="导航") or find_node(root, desc_contains="Open navigation")
+    nav = first_node(find_node(root, desc_contains="导航"), find_node(root, desc_contains="Open navigation"))
     if nav is not None:
         tap_node(nav, wait=1.2)
     else:
@@ -471,10 +478,10 @@ def open_settings_screen(w: int, h: int) -> bool:
 def open_stickers_tray_in_chat(w: int, h: int) -> bool:
     """Open the emoji/sticker tray inside an active chat and switch to the Stickers tab."""
     root = dump_ui_xml()
-    emoji_btn = (
-        find_node(root, desc_contains="表情、贴纸")
-        or find_node(root, desc_contains="Emoji")
-        or find_node(root, desc_contains="贴纸")
+    emoji_btn = first_node(
+        find_node(root, desc_contains="表情、贴纸"),
+        find_node(root, desc_contains="Emoji"),
+        find_node(root, desc_contains="贴纸"),
     )
     if emoji_btn is not None:
         tap_node(emoji_btn, wait=1.6)
@@ -483,10 +490,10 @@ def open_stickers_tray_in_chat(w: int, h: int) -> bool:
         tap(int(w * 0.08), int(h * 0.93), wait=1.6)
 
     root = dump_ui_xml()
-    sticker_tab = (
-        find_node(root, text_exact="贴纸")
-        or find_node(root, desc_contains="贴纸")
-        or find_node(root, text_exact="Stickers")
+    sticker_tab = first_node(
+        find_node(root, text_exact="贴纸"),
+        find_node(root, desc_contains="贴纸"),
+        find_node(root, text_exact="Stickers"),
     )
     if sticker_tab is not None:
         tap_node(sticker_tab, wait=1.6)
@@ -539,7 +546,11 @@ def tap_text(labels: list[str], wait: float = 1.4, root: Optional[ET.Element] = 
     if root is None:
         root = dump_ui_xml()
     for lbl in labels:
-        node = find_node(root, text_exact=lbl) or find_node(root, text_contains=lbl) or find_node(root, desc_contains=lbl)
+        node = first_node(
+            find_node(root, text_exact=lbl),
+            find_node(root, text_contains=lbl),
+            find_node(root, desc_contains=lbl),
+        )
         if node is not None and tap_node(node, wait=wait):
             return True
     return False
@@ -610,9 +621,9 @@ def main() -> int:
     shot("login_phone_cold_launch", "冷启动 +86 手机号登录页（零 IP / 零技术术语）")
 
     root = dump_ui_xml()
-    phone_input = (
-        find_node(root, text_contains="手机号", class_name="android.widget.EditText")
-        or find_node(root, class_name="android.widget.EditText", index=0)
+    phone_input = first_node(
+        find_node(root, text_contains="手机号", class_name="android.widget.EditText"),
+        find_node(root, class_name="android.widget.EditText", index=0),
     )
     if phone_input is not None:
         input_into_node(phone_input, "13800138000")
@@ -620,12 +631,22 @@ def main() -> int:
     shot("login_phone_typed", "输入 11 位手机号后（下一步按钮可点）")
 
     root = dump_ui_xml()
-    tapped_next = tap_node(find_node(root, text_exact="下一步") or find_node(root, text_contains="下一步"), wait=4.0)
+    tapped_next = tap_node(
+        first_node(find_node(root, text_exact="下一步"), find_node(root, text_contains="下一步")),
+        wait=4.0,
+    )
     # Skip uiautomator dump here: OTP page has a 60fps Lottie animation that stalls idle-wait.
     shot("login_otp_step2", "第 2 步 6 格验证码页（倒计时 + 动画）" if tapped_next else "未找到下一步按钮", dump=False)
 
     if tapped_next:
-        key_back(wait=1.2)
+        # On OTP screen the numeric soft keyboard opens automatically: first back dismisses keyboard,
+        # tapping top-left back arrow (or a second back) returns to the +86 phone step.
+        key_back(wait=0.8)
+        tap(int(w * 0.09), action_bar_y, wait=1.5)
+        for _ in range(2):
+            if find_node(dump_ui_xml(), text_contains="账号密码登录") is not None:
+                break
+            key_back(wait=1.2)
     shot("login_otp_back_to_phone", "验证码页按返回 → 回到手机号页（保留已填号码）")
 
     toggled_pw = switch_to_password_login()
@@ -639,21 +660,25 @@ def main() -> int:
             key_back(wait=0.6)
         shot("login_password_typed", "账号密码页输入账号（ASCII）后的状态")
         root = dump_ui_xml()
-        pf = find_node(root, text_contains="密码", class_name="android.widget.EditText") or find_node(root, class_name="android.widget.EditText", index=1)
+        pf = first_node(
+            find_node(root, text_contains="密码", class_name="android.widget.EditText"),
+            find_node(root, class_name="android.widget.EditText", index=1),
+        )
         if pf is not None:
             input_into_node(pf, "WrongPass000")
             key_back(wait=0.6)
             tap_text(["登录", "立即登录"], wait=2.5)
         shot("login_password_error", "账号密码登录错误提示（纯简体中文、无技术术语）")
-        tap_text(["返回手机号验证码登录"], wait=1.0)
 
     # ── B. Member account ──────────────────────────────────────────────────
     logged_in = False
     if test_user and test_pass:
         print("[STEP] Logging in member CI account...")
+        launch_app(clear_data=True)
         logged_in = login_with_credentials(test_user, test_pass, w, h)
     elif admin_user and admin_pass:
         print("[STEP] No member account; logging in admin CI account...")
+        launch_app(clear_data=True)
         logged_in = login_with_credentials(admin_user, admin_pass, w, h)
     time.sleep(2.5)
     shot("chat_list", "主界面聊天列表（24 小时制）" if logged_in else "未登录（未配置测试账号）", check_ampm=True)
@@ -790,7 +815,7 @@ def main() -> int:
         # Edit contact (remark / note) from the profile menu
         opened_edit = tap_text(["编辑联系人", "编辑"], wait=1.8, root=root)
         if not opened_edit:
-            more_btn = find_node(root, desc_contains="更多选项") or find_node(root, desc_contains="More options")
+            more_btn = first_node(find_node(root, desc_contains="更多选项"), find_node(root, desc_contains="More options"))
             if not tap_node(more_btn, wait=1.2):
                 tap(overflow_xy[0], overflow_xy[1], wait=1.2)
             opened_edit = tap_text(["编辑联系人", "编辑", "添加为联系人"], wait=1.8)
@@ -835,8 +860,8 @@ def main() -> int:
     valid_count = sum(1 for item in manifest if item["valid_png"])
     total_leaks = sum(len(item.get("ui_leaks", [])) for item in manifest)
     print(f"[DONE] Captured {valid_count}/{len(manifest)} valid PNG screenshots in {out_dir} (ui_leaks={total_leaks})")
-    if valid_count < 4:
-        print("[ERROR] Too few valid screenshots captured!", file=sys.stderr)
+    if valid_count < 25:
+        print(f"[ERROR] Too few valid screenshots captured ({valid_count} < 25)!", file=sys.stderr)
         return 1
     return 0
 
