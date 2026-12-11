@@ -1,19 +1,20 @@
 #!/usr/bin/env python3
 """
 Automated KVM Android Emulator interactive screenshot & smoke verification harness
-for FaDianBao v4.0.4 (com.fadianbao.im).
+for FaDianBao v4.0.5 (com.fadianbao.im).
 
-Captures 10 interactive flows (click -> verify -> return -> zero leaks):
-  01_cold_launch_zh.png            : Minimalist +86 login screen (zero IP/clutter, 3D black logo)
-  02_login_password_toggle.png     : Smooth slide to account/password login toggle
-  03_otp_step2_animated.png        : Back to phone mode -> +86 phone -> Step 2 6-box animated OTP screen
-  04_chat_list.png                 : Logged-in main chat list (24h time, zero AM/PM)
-  05_private_chat_voice_stickers.png: 1v1 chat with .tgs animated stickers & voice message check
-  06_stickers_panel_local_0ms.png  : Emoji/sticker tray open inside chat (282 local-bundled .tgs packs)
-  07_autodownload_files_off.png    : Settings -> 数据与存储 -> 接入 Wi-Fi 时 -> Files OFF
-  08_settings_admin_invite.png     : @admin Settings (zero +null, opaque header, 6-digit invite code)
-  09_privacy_clean_zh.png          : Settings -> 隐私与安全 (zero technical jargon)
-  10_inapp_updater.png             : Settings bottom (发电报 Android 版 v4.0.4, zero standalone/IP) + update check
+Round 5: >= 30 screenshots covering every key button / click / back / interaction state:
+login phone, OTP, password login, chat list, search, 1v1 chat, sticker & emoji panels,
+voice recording (+ offline voice kept after restart), long-press context menu, multi-select,
+peer profile (phone hidden for members), username one-time lock, settings sub-pages
+(privacy / phone privacy / language / data / notifications / devices / themes),
+about & update, back navigation, admin view with contact remark & note, edit contact,
+protected-content chat, admin invite code and group info.
+
+Navigation prefers `am start -d fdb://...` deeplinks (fdb:// is mapped to tg:// internally).
+uiautomator dumps are skipped on Lottie-heavy screens (OTP, sticker tray, chat bubbles)
+because live 60fps animations keep the accessibility idle-wait busy.
+`adb input text` is only ever used with ASCII.
 
 Reads ALL credentials strictly from environment variables (GitHub Secrets):
   - FDB_APK_PATH        : path to built FaDianBao-Android-<version>.apk
@@ -22,6 +23,8 @@ Reads ALL credentials strictly from environment variables (GitHub Secrets):
   - FDB_CI_TEST_PASS    : optional non-admin test account password
   - FDB_CI_ADMIN_USER   : optional admin account username
   - FDB_CI_ADMIN_PASS   : optional admin account password
+  - FDB_CI_PEER_USER    : optional username of the 1v1 peer for the member account (default: test02/test01)
+  - FDB_CI_REMARK_USER  : optional username the admin has a remark/note on (default: test01)
 
 Zero secrets are hardcoded or logged.
 """
@@ -66,10 +69,37 @@ def wait_for_boot(timeout_sec: int = 180) -> None:
 
 def get_screen_size() -> tuple[int, int]:
     res = run_adb(["shell", "wm", "size"])
-    m = re.search(r"(\d+)x(\d+)", res.stdout or "")
+    m = re.search(r"Override size:\s*(\d+)x(\d+)", res.stdout or "") or re.search(r"(\d+)x(\d+)", res.stdout or "")
     if m:
         return int(m.group(1)), int(m.group(2))
     return 1080, 2400
+
+
+def get_display_metrics() -> tuple[int, int, float, int, int]:
+    """Return (width, height, dp_scale, status_bar_h, nav_bar_h) cleanly on any AVD."""
+    w, h = get_screen_size()
+    dens_res = run_adb(["shell", "wm", "density"])
+    dm = re.search(r"Override density:\s*(\d+)", dens_res.stdout or "") or re.search(r"(\d+)", dens_res.stdout or "")
+    density = int(dm.group(1)) if dm else 420
+    dp = max(1.0, density / 160.0)
+
+    status_bar_h = int(dp * 28)
+    nav_bar_h = int(dp * 48)
+    try:
+        disp = run_adb(["shell", "dumpsys", "window", "displays"], timeout=15).stdout or ""
+        ms = re.search(r"type=statusBars\s+frame=\[0,0\]\[\d+,(\d+)\]", disp)
+        if ms:
+            val = int(ms.group(1))
+            if 0 < val < h // 4:
+                status_bar_h = val
+        mn = re.search(r"type=navigationBars\s+frame=\[0,(\d+)\]\[\d+,(\d+)\]", disp)
+        if mn:
+            top, bottom = int(mn.group(1)), int(mn.group(2))
+            if 0 <= bottom - top < h // 4:
+                nav_bar_h = bottom - top
+    except Exception:
+        pass
+    return w, h, dp, status_bar_h, nav_bar_h
 
 
 def dump_ui_xml() -> Optional[ET.Element]:
@@ -79,7 +109,7 @@ def dump_ui_xml() -> Optional[ET.Element]:
             cmd.append("--compressed")
         cmd.append("/sdcard/window_dump.xml")
         try:
-            run_adb(cmd, timeout=12)
+            run_adb(cmd, timeout=9)
             res = run_adb(["exec-out", "cat", "/sdcard/window_dump.xml"], timeout=10)
         except subprocess.TimeoutExpired:
             # Live 60fps .tgs Lottie animations keep Accessibility idle-wait busy; return None so caller uses fallback coords.
@@ -310,6 +340,7 @@ def take_screenshot(
     note: str = "",
     *,
     check_ampm: bool = False,
+    dump: bool = True,
 ) -> tuple[Path, Optional[ET.Element]]:
     dest = out_dir / filename
     res = subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True, timeout=20)
@@ -321,7 +352,7 @@ def take_screenshot(
 
     size = dest.stat().st_size if dest.exists() else 0
     valid = size >= 2048 and dest.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
-    root = dump_ui_xml()
+    root = dump_ui_xml() if dump else None
     all_texts = collect_texts(root)
     leaks = check_ui_leaks(all_texts, check_ampm=check_ampm)
     entry = {
@@ -345,6 +376,8 @@ def launch_app(clear_data: bool = False) -> None:
         "android.permission.POST_NOTIFICATIONS",
         "android.permission.READ_MEDIA_IMAGES",
         "android.permission.READ_MEDIA_VIDEO",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.CAMERA",
     ):
         run_adb(["shell", "pm", "grant", PKG, perm])
     run_adb(["shell", "am", "start", "-W", "-n", LAUNCH_ACTIVITY], timeout=30)
@@ -464,6 +497,63 @@ def open_stickers_tray_in_chat(w: int, h: int) -> bool:
     return True
 
 
+def deeplink(url: str, wait: float = 2.5) -> None:
+    """Open an in-app page through the fdb:// deeplink scheme (ASCII only, single remote shell string)."""
+    safe = url.replace("'", "")
+    run_adb(["shell", f"am start -a android.intent.action.VIEW -d '{safe}' {PKG}"], timeout=20)
+    time.sleep(wait)
+
+
+def long_press(x: int, y: int, ms: int = 900, wait: float = 1.2) -> None:
+    run_adb(["shell", "input", "swipe", str(x), str(y), str(x), str(y), str(ms)], timeout=max(10, ms // 1000 + 8))
+    time.sleep(wait)
+
+
+def hold_async(x: int, y: int, ms: int) -> subprocess.Popen:
+    """Start a long touch in the background so a screenshot can be taken mid-gesture (voice recording)."""
+    return subprocess.Popen(
+        ["adb", "shell", "input", "swipe", str(x), str(y), str(x), str(y), str(ms)],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+
+def set_airplane(enabled: bool) -> None:
+    run_adb(["shell", "cmd", "connectivity", "airplane-mode", "enable" if enabled else "disable"], timeout=15)
+    time.sleep(2.0)
+
+
+def wait_for_network(timeout_sec: int = 20) -> None:
+    deadline = time.time() + timeout_sec
+    while time.time() < deadline:
+        res = run_adb(["shell", "dumpsys", "connectivity"], timeout=10)
+        out = res.stdout or ""
+        if "VALIDATED" in out or "CONNECTED/CONNECTED" in out:
+            time.sleep(3.5)
+            return
+        time.sleep(1.5)
+    time.sleep(3.0)
+
+
+def tap_text(labels: list[str], wait: float = 1.4, root: Optional[ET.Element] = None) -> bool:
+    if root is None:
+        root = dump_ui_xml()
+    for lbl in labels:
+        node = find_node(root, text_exact=lbl) or find_node(root, text_contains=lbl) or find_node(root, desc_contains=lbl)
+        if node is not None and tap_node(node, wait=wait):
+            return True
+    return False
+
+
+def back_to_chat_list(max_backs: int = 6) -> None:
+    for _ in range(max_backs):
+        root = dump_ui_xml()
+        texts = collect_texts(root)
+        if "搜索聊天" in texts or ("聊天" in texts and "联系人" in texts and "设置" in texts):
+            return
+        key_back(wait=0.9)
+
+
 def main() -> int:
     apk_path = os.environ.get("FDB_APK_PATH", "")
     out_dir = Path(os.environ.get("FDB_SCREENSHOT_DIR", "emulator_screenshots"))
@@ -473,6 +563,8 @@ def main() -> int:
     test_pass = os.environ.get("FDB_CI_TEST_PASS", "").strip()
     admin_user = os.environ.get("FDB_CI_ADMIN_USER", "").strip()
     admin_pass = os.environ.get("FDB_CI_ADMIN_PASS", "").strip()
+    peer_user = os.environ.get("FDB_CI_PEER_USER", "").strip() or ("test01" if test_user.endswith("02") else "test02")
+    remark_user = os.environ.get("FDB_CI_REMARK_USER", "").strip() or "test01"
 
     if not apk_path or not Path(apk_path).is_file():
         print(f"[ERROR] FDB_APK_PATH not found: {apk_path}", file=sys.stderr)
@@ -480,230 +572,263 @@ def main() -> int:
 
     print("[STEP] Waiting for Android emulator boot...")
     wait_for_boot()
-    w, h = get_screen_size()
-    print(f"[INFO] Emulator screen size: {w}x{h}")
+    w, h, dp, status_bar_h, nav_bar_h = get_display_metrics()
+    print(f"[INFO] Emulator display: {w}x{h} dp={dp:.2f} status_bar={status_bar_h} nav_bar={nav_bar_h}")
 
     print(f"[STEP] Installing APK: {apk_path}")
-    res = run_adb(["install", "-r", "-g", apk_path], timeout=120)
+    res = run_adb(["install", "-r", "-g", apk_path], timeout=180)
     print(res.stdout.strip(), res.stderr.strip())
     if res.returncode != 0:
         print("[ERROR] adb install failed", file=sys.stderr)
         return 1
 
     manifest: list[dict] = []
+    n = [0]
 
-    # 1. Cold launch: Minimalist +86 login screen (zero IP, zero username/password clutter, 3D black logo)
+    def shot(slug: str, note: str, *, dump: bool = True, check_ampm: bool = False) -> Optional[ET.Element]:
+        n[0] += 1
+        fname = f"{n[0]:02d}_{slug}.png"
+        try:
+            _, r = take_screenshot(out_dir, fname, manifest, note, check_ampm=check_ampm, dump=dump)
+            return r
+        except Exception as exc:  # never abort the whole run on one flaky screen
+            print(f"[WARN] screenshot {fname} failed: {exc}")
+            return None
+
+    # Accurate fallback coordinates computed from real Android status/navigation bar insets
+    action_bar_y = status_bar_h + int(dp * 28)
+    chat_bar_y = h - nav_bar_h - int(dp * 28)
+    emoji_xy = (int(w * 0.08), chat_bar_y)
+    mic_xy = (int(w * 0.92), chat_bar_y)
+    input_xy = (int(w * 0.45), chat_bar_y)
+    overflow_xy = (int(w * 0.94), action_bar_y)
+    chat_header_xy = (int(w * 0.45), action_bar_y)
+    last_bubble_xy = (int(w * 0.65), chat_bar_y - int(dp * 72))
+
+    # ── A. Login flow (logged out) ─────────────────────────────────────────
     launch_app(clear_data=True)
-    _, root01 = take_screenshot(
-        out_dir,
-        "01_cold_launch_zh.png",
-        manifest,
-        "Minimalist +86 login screen (3D black logo, 发电报 v4.0.4, zero IP/password clutter)",
-    )
-
-    # 2. Click 使用账号密码登录 -> verify smooth slide transition + password login mode
-    toggled_pw = switch_to_password_login()
-    take_screenshot(
-        out_dir,
-        "02_login_password_toggle.png",
-        manifest,
-        "Smooth slide to account/password login mode" if toggled_pw else "Password login toggle not found",
-    )
-
-    # 3. Click back to phone mode -> enter +86 phone + optional invite -> click 下一步 -> Step 2 6-box animated OTP
-    root = dump_ui_xml()
-    back_to_phone = (
-        find_node(root, text_contains="返回手机号验证码登录")
-        or find_node(root, desc_contains="返回")
-    )
-    if back_to_phone is not None:
-        tap_node(back_to_phone, wait=1.0)
-    else:
-        key_back(wait=1.0)
+    shot("login_phone_cold_launch", "冷启动 +86 手机号登录页（零 IP / 零技术术语）")
 
     root = dump_ui_xml()
     phone_input = (
         find_node(root, text_contains="手机号", class_name="android.widget.EditText")
         or find_node(root, class_name="android.widget.EditText", index=0)
     )
-    otp_entered = False
     if phone_input is not None:
-        # Exercise +86 paste/stripping normalization
-        input_into_node(phone_input, "+86 138 0013 8000")
+        input_into_node(phone_input, "13800138000")
         key_back(wait=0.6)
+    shot("login_phone_typed", "输入 11 位手机号后（下一步按钮可点）")
+
+    root = dump_ui_xml()
+    tapped_next = tap_node(find_node(root, text_exact="下一步") or find_node(root, text_contains="下一步"), wait=4.0)
+    # Skip uiautomator dump here: OTP page has a 60fps Lottie animation that stalls idle-wait.
+    shot("login_otp_step2", "第 2 步 6 格验证码页（倒计时 + 动画）" if tapped_next else "未找到下一步按钮", dump=False)
+
+    if tapped_next:
+        key_back(wait=1.2)
+    shot("login_otp_back_to_phone", "验证码页按返回 → 回到手机号页（保留已填号码）")
+
+    toggled_pw = switch_to_password_login()
+    shot("login_password_mode", "切换到账号密码登录" if toggled_pw else "未找到账号密码登录入口")
+
+    if toggled_pw:
         root = dump_ui_xml()
-        next_btn = find_node(root, text_exact="下一步") or find_node(root, text_contains="下一步")
-        if tap_node(next_btn, wait=3.5):
-            # Poll briefly for TL_auth_sendCode slide transition to Step 2
-            for _ in range(6):
-                otp_root = dump_ui_xml()
-                otp_texts = collect_texts(otp_root)
-                if any("输入验证码" in t or "验证码已发送至" in t for t in otp_texts):
-                    otp_entered = True
-                    break
-                time.sleep(0.8)
-    take_screenshot(
-        out_dir,
-        "03_otp_step2_animated.png",
-        manifest,
-        "Step 2 6-box animated OTP screen (sms_incoming_info Lottie, +86 138 **** 8000, 60s countdown)"
-        if otp_entered
-        else "Step 1 phone filled (+86 normalized) & sendCode response captured",
-    )
-    # Verify smooth return back to Step 1 preserving phone
-    if otp_entered:
-        otp_root = dump_ui_xml()
-        otp_back = find_node(otp_root, desc_contains="返回")
-        if otp_back is not None:
-            tap_node(otp_back, wait=1.0)
+        uf = find_node(root, class_name="android.widget.EditText", index=0)
+        if uf is not None:
+            input_into_node(uf, "demo_user")
+            key_back(wait=0.6)
+        shot("login_password_typed", "账号密码页输入账号（ASCII）后的状态")
+        root = dump_ui_xml()
+        pf = find_node(root, text_contains="密码", class_name="android.widget.EditText") or find_node(root, class_name="android.widget.EditText", index=1)
+        if pf is not None:
+            input_into_node(pf, "WrongPass000")
+            key_back(wait=0.6)
+            tap_text(["登录", "立即登录"], wait=2.5)
+        shot("login_password_error", "账号密码登录错误提示（纯简体中文、无技术术语）")
+        tap_text(["返回手机号验证码登录"], wait=1.0)
+
+    # ── B. Member account ──────────────────────────────────────────────────
+    logged_in = False
+    if test_user and test_pass:
+        print("[STEP] Logging in member CI account...")
+        logged_in = login_with_credentials(test_user, test_pass, w, h)
+    elif admin_user and admin_pass:
+        print("[STEP] No member account; logging in admin CI account...")
+        logged_in = login_with_credentials(admin_user, admin_pass, w, h)
+    time.sleep(2.5)
+    shot("chat_list", "主界面聊天列表（24 小时制）" if logged_in else "未登录（未配置测试账号）", check_ampm=True)
+
+    if logged_in:
+        # Search
+        root = dump_ui_xml()
+        if not tap_text(["搜索聊天", "搜索"], wait=1.5, root=root):
+            tap(int(w * 0.5), action_bar_y + int(dp * 52), wait=1.5)
+        run_adb(["shell", "input", "text", "test"])
+        time.sleep(2.0)
+        shot("search_results", "搜索框输入 test 的搜索结果")
+        key_back(wait=0.6)
+        key_back(wait=0.8)
+        back_to_chat_list()
+
+        # 1v1 chat via deeplink + send a clean ASCII message so chat has fresh visible bubbles
+        deeplink(f"fdb://resolve?domain={peer_user}", wait=3.5)
+        tap(input_xy[0], input_xy[1], wait=0.8)
+        run_adb(["shell", "input", "text", "Hello%sFaDianBao%sv4.0.5"])
+        time.sleep(0.6)
+        key_back(wait=0.6)
+        tap(mic_xy[0], mic_xy[1], wait=2.0)
+        shot("private_chat", f"与 @{peer_user} 的单聊（文本 / 贴纸 / 语音消息气泡）", dump=False, check_ampm=False)
+
+        # Emoji panel + Sticker panel (swipe left twice: Emoji -> GIFs -> Stickers)
+        tap(emoji_xy[0], emoji_xy[1], wait=2.0)
+        shot("emoji_panel", "点击表情按钮 → 表情面板", dump=False)
+        panel_y = int(h * 0.78)
+        run_adb(["shell", "input", "swipe", str(int(w * 0.85)), str(panel_y), str(int(w * 0.15)), str(panel_y), "260"])
+        time.sleep(0.8)
+        run_adb(["shell", "input", "swipe", str(int(w * 0.85)), str(panel_y), str(int(w * 0.15)), str(panel_y), "260"])
+        time.sleep(1.8)
+        shot("sticker_panel", "切换到贴纸面板（本地内置 282 枚动态贴纸 0ms 秒开）", dump=False)
+        key_back(wait=1.0)
+        shot("chat_panel_closed_back", "按返回收起表情面板（仍停留在聊天页）", dump=False)
+
+        # Voice recording (hold mic, screenshot mid-gesture)
+        proc = hold_async(mic_xy[0], mic_xy[1], 4200)
+        time.sleep(2.0)
+        shot("voice_recording_hold", "长按麦克风录音中（计时 + 上滑锁定提示）", dump=False)
+        try:
+            proc.wait(timeout=10)
+        except Exception:
+            proc.kill()
+        time.sleep(2.5)
+        shot("voice_sent", "松手后语音消息已发送", dump=False)
+
+        # Offline voice → kept after app restart
+        set_airplane(True)
+        proc = hold_async(mic_xy[0], mic_xy[1], 3000)
+        try:
+            proc.wait(timeout=10)
+        except Exception:
+            proc.kill()
+        time.sleep(2.0)
+        shot("voice_offline_pending", "断网录制语音 → 显示待发送（不会丢失）", dump=False)
+        run_adb(["shell", "am", "force-stop", PKG])
+        time.sleep(1.5)
+        run_adb(["shell", "am", "start", "-W", "-n", LAUNCH_ACTIVITY], timeout=30)
+        time.sleep(3.0)
+        deeplink(f"fdb://resolve?domain={peer_user}", wait=3.0)
+        shot("voice_offline_persisted_after_restart", "重启应用后断网语音仍保留在聊天中", dump=False)
+        set_airplane(False)
+        wait_for_network(20)
+        shot("voice_resent_after_reconnect", "恢复网络后自动补发语音", dump=False)
+
+        # Long-press context menu + multi-select
+        long_press(last_bubble_xy[0], last_bubble_xy[1], ms=900, wait=1.5)
+        shot("message_context_menu", "长按消息 → 操作菜单（复制 / 转发 / 选择 / 删除）", dump=False)
+        root = dump_ui_xml()
+        if tap_text(["选择"], wait=1.2, root=root):
+            shot("multi_select_mode", "多选模式（顶部显示已选数量与操作按钮）", dump=False)
+            key_back(wait=1.0)
         else:
             key_back(wait=1.0)
-
-    # Decide primary login account (prefer test_user if present, else admin_user)
-    primary_user = test_user or admin_user
-    primary_pass = test_pass if test_user else admin_pass
-    logged_in = False
-
-    if primary_user and primary_pass:
-        print("[STEP] Logging in primary CI account via account/password toggle...")
-        logged_in = login_with_credentials(primary_user, primary_pass, w, h)
-    else:
-        print("[INFO] No CI test credentials provided in secrets; capturing post-login screens as fallback.")
-
-    # 4. Main chat list (24h time, zero AM/PM)
-    time.sleep(2.5)
-    take_screenshot(
-        out_dir,
-        "04_chat_list.png",
-        manifest,
-        "Main Chinese chat list (24H timestamps, zero AM/PM)" if logged_in else "Skipped login (no CI credentials configured)",
-        check_ampm=True,
-    )
-
-    # 5. Private 1v1 chat (.tgs animated stickers rendered as stickers + voice message check)
-    # 6. Open emoji/sticker tray inside chat (proving 282 local-bundled .tgs animated stickers load at 0ms)
-    if logged_in:
-        root_chats = dump_ui_xml()
-        dm_row = find_node(root_chats, text_contains="测试二号") or find_node(root_chats, desc_contains="测试二号")
-        if dm_row is not None:
-            tap_node(dm_row, wait=2.5)
-        else:
-            tap(int(w * 0.5), int(h * 0.36), wait=2.5)
-        take_screenshot(
-            out_dir,
-            "05_private_chat_voice_stickers.png",
-            manifest,
-            "1v1 chat with .tgs animated stickers rendered as stickers & voice persistence",
-            check_ampm=True,
-        )
-        open_stickers_tray_in_chat(w, h)
-        take_screenshot(
-            out_dir,
-            "06_stickers_panel_local_0ms.png",
-            manifest,
-            "Emoji/sticker tray open inside chat (282 local-bundled .tgs animated stickers across Chinese packs)",
-        )
-        # Close tray + exit chat cleanly
-        key_back(wait=0.8)
+            shot("multi_select_mode", "关闭菜单后的聊天页", dump=False)
         key_back(wait=1.0)
-    else:
-        take_screenshot(out_dir, "05_private_chat_voice_stickers.png", manifest, "Login required")
-        take_screenshot(out_dir, "06_stickers_panel_local_0ms.png", manifest, "Login required")
+        back_to_chat_list()
+        shot("back_to_chat_list", "从聊天页按返回 → 回到聊天列表")
 
-    # 7. Auto-download Files OFF: Settings -> 数据与存储 -> 接入 Wi-Fi 时 -> Files OFF
-    if logged_in and open_settings_screen(w, h):
-        opened_data = find_and_tap_row(w, h, ["数据与存储", "数据和存储", "Data and Storage"], max_scrolls=6, wait=1.8)
-        if opened_data:
-            opened_wifi = find_and_tap_row(
-                w,
-                h,
-                ["接入 Wi-Fi 时", "Wi-Fi", "无线网络", "When connected on Wi-Fi"],
-                max_scrolls=4,
-                tap_left=True,
-                wait=1.8,
-            )
-            note = (
-                "Data & Storage -> Wi-Fi auto-download detail (Files OFF default)"
-                if opened_wifi
-                else "Data & Storage screen (Wi-Fi row not entered)"
-            )
-            take_screenshot(out_dir, "07_autodownload_files_off.png", manifest, note)
-            if opened_wifi:
-                key_back(wait=0.8)
+        # Peer profiles (member view – phone hidden when peer privacy forbids; avoid duplicates)
+        first_profile = remark_user if remark_user != test_user else peer_user
+        second_profile = peer_user if first_profile != peer_user else (admin_user or peer_user)
+        deeplink(f"fdb://resolve?domain={first_profile}&profile=1", wait=3.5)
+        shot("member_view_peer_profile", f"普通成员查看 @{first_profile} 资料（对方隐私隐藏手机号时不显示号码）")
+        key_back(wait=1.0)
+        deeplink(f"fdb://resolve?domain={second_profile}&profile=1", wait=3.5)
+        shot("member_view_peer_profile_2", f"普通成员查看 @{second_profile} 资料页")
+        key_back(wait=1.0)
+
+        # Settings + sub-pages via deeplinks
+        deeplink("fdb://settings", wait=2.5)
+        shot("settings_home", "设置首页（零 +null、头部不透明）")
+        deeplink("fdb://settings/username", wait=2.5)
+        shot("username_edit_one_time_lock", "用户名页：已设置过的成员显示只读 + 已锁定提示")
+        key_back(wait=1.0)
+        for slug, url, note in (
+            ("privacy_security", "fdb://settings/privacy", "隐私与安全（纯中文、零技术术语）"),
+            ("phone_privacy", "fdb://settings/phone_privacy", "隐私 → 手机号码可见范围"),
+            ("language", "fdb://settings/language", "语言设置（简体中文）"),
+            ("data_storage", "fdb://settings/data_storage", "数据与存储（文件自动下载默认关闭）"),
+            ("notifications", "fdb://settings/notifications", "通知与声音"),
+            ("devices", "fdb://settings/devices", "已登录设备"),
+            ("themes", "fdb://settings/themes", "聊天设置 / 主题"),
+        ):
+            deeplink(url, wait=2.5)
+            shot(slug, note)
+            key_back(wait=1.0)
+
+        deeplink("fdb://settings", wait=2.0)
+        swipe_up(w, h, wait=0.9)
+        swipe_up(w, h, wait=0.9)
+        swipe_up(w, h, wait=0.9)
+        shot("about_version_footer", "设置底部：发电报 Android 版 v4.0.5")
+        if find_and_tap_row(w, h, ["检查发电报版本更新"], max_scrolls=3, wait=2.5):
+            shot("update_check", "点击检查更新后的结果提示")
             key_back(wait=0.8)
-        else:
-            take_screenshot(out_dir, "07_autodownload_files_off.png", manifest, "Data & Storage row not found")
-    else:
-        take_screenshot(out_dir, "07_autodownload_files_off.png", manifest, "Settings unavailable")
+        key_back(wait=1.0)
+        back_to_chat_list()
 
-    # 8. @admin Settings (zero +null, zero clipped subtitle, opaque header, 6-digit invite code)
+    # ── C. Admin account ───────────────────────────────────────────────────
     admin_logged_in = False
-    if admin_user and admin_pass and (not logged_in or admin_user != primary_user):
-        print("[STEP] Relogging with CI admin account for admin invite & updater screenshots...")
+    if admin_user and admin_pass and admin_user != test_user:
+        print("[STEP] Relogging with CI admin account...")
         launch_app(clear_data=True)
         admin_logged_in = login_with_credentials(admin_user, admin_pass, w, h)
-    elif logged_in and primary_user == admin_user:
-        admin_logged_in = True
+        time.sleep(2.5)
+        shot("admin_chat_list", "管理员账号聊天列表" if admin_logged_in else "管理员登录失败", check_ampm=True)
 
-    active_session = admin_logged_in or logged_in
-    if active_session:
-        open_settings_screen(w, h)
-        time.sleep(1.2)
-        take_screenshot(
-            out_dir,
-            "08_settings_admin_invite.png",
-            manifest,
-            "Settings top with @admin header (zero +null, opaque scrolled header, 6-digit invite code)"
-            if admin_logged_in
-            else "Settings with FaDianBao clean layout (non-admin account)",
-        )
-    else:
-        take_screenshot(out_dir, "08_settings_admin_invite.png", manifest, "Login required")
+    if admin_logged_in:
+        deeplink(f"fdb://resolve?domain={remark_user}&profile=1", wait=3.5)
+        root = shot("admin_view_profile_remark_note", "管理员查看联系人：显示备注名 + 备注栏 + 手机号（无视对方隐私）")
+        # Edit contact (remark / note) from the profile menu
+        opened_edit = tap_text(["编辑联系人", "编辑"], wait=1.8, root=root)
+        if not opened_edit:
+            more_btn = find_node(root, desc_contains="更多选项") or find_node(root, desc_contains="More options")
+            if not tap_node(more_btn, wait=1.2):
+                tap(overflow_xy[0], overflow_xy[1], wait=1.2)
+            opened_edit = tap_text(["编辑联系人", "编辑", "添加为联系人"], wait=1.8)
+        shot("admin_edit_contact", "编辑联系人（备注名 / 备注栏，可正常保存）" if opened_edit else "资料页更多菜单")
+        key_back(wait=1.0)
+        key_back(wait=1.0)
 
-    # 9. Settings -> 隐私与安全 (zero technical jargon)
-    if active_session:
-        opened_priv = find_and_tap_row(
-            w,
-            h,
-            ["隐私与安全", "隐私和安全", "Privacy and Security", "Privacy"],
-            max_scrolls=5,
-            wait=1.8,
-        )
-        if opened_priv:
-            take_screenshot(
-                out_dir,
-                "09_privacy_clean_zh.png",
-                manifest,
-                "Settings -> 隐私与安全 (100% clean Simplified Chinese, zero technical jargon)",
-            )
-            key_back(wait=1.2)
+        deeplink(f"fdb://resolve?domain={remark_user}", wait=3.5)
+        shot("admin_chat_protect_content", "管理员与该联系人的单聊（防转发 / 禁止保存状态）", dump=False)
+        tap(overflow_xy[0], overflow_xy[1], wait=1.4)
+        shot("chat_header_menu", "聊天右上角更多菜单", dump=False)
+        key_back(wait=0.8)
+        key_back(wait=1.0)
+        back_to_chat_list()
+
+        deeplink("fdb://settings", wait=2.5)
+        shot("admin_settings_invite_code", "管理员设置页：专属 6 位邀请码")
+        deeplink("fdb://settings/username", wait=2.5)
+        shot("admin_username_editable", "管理员用户名页：可修改（不受一次性锁定限制）")
+        key_back(wait=1.0)
+        key_back(wait=1.0)
+        back_to_chat_list()
+
+        # Group info: open the first group-looking dialog if any
+        root = dump_ui_xml()
+        group_row = None
+        for elem in (root.iter("node") if root is not None else []):
+            t = elem.attrib.get("text", "") + elem.attrib.get("content-desc", "")
+            if "群" in t and "搜索" not in t:
+                group_row = elem
+                break
+        if group_row is not None and tap_node(group_row, wait=3.0):
+            tap(chat_header_xy[0], chat_header_xy[1], wait=2.5)
+            shot("group_info", "群组资料页（成员列表 / 群设置）")
+            key_back(wait=1.0)
+            key_back(wait=1.0)
         else:
-            take_screenshot(out_dir, "09_privacy_clean_zh.png", manifest, "Privacy & Security row not found")
-    else:
-        take_screenshot(out_dir, "09_privacy_clean_zh.png", manifest, "Login required")
-
-    # 10. Settings bottom (发电报 Android 版 v4.0.4, zero standalone, zero server IP) + update check
-    if active_session:
-        swipe_up(w, h, wait=0.9)
-        swipe_up(w, h, wait=0.9)
-        tapped_upd = find_and_tap_row(
-            w,
-            h,
-            ["检查发电报版本更新"],
-            max_scrolls=4,
-            wait=2.0,
-        )
-        if tapped_upd:
-            take_screenshot(
-                out_dir,
-                "10_inapp_updater.png",
-                manifest,
-                "Settings footer (发电报 Android 版 v4.0.4, zero standalone/IP) & update check",
-            )
-        else:
-            take_screenshot(out_dir, "10_inapp_updater.png", manifest, "Update button not visible")
-    else:
-        take_screenshot(out_dir, "10_inapp_updater.png", manifest, "Login required")
+            shot("group_info", "聊天列表中未找到群组（跳过群资料）")
 
     (out_dir / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
 

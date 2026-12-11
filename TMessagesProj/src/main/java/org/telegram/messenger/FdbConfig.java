@@ -140,6 +140,10 @@ public class FdbConfig {
     private String serverVersion = FdbBuildConfig.APP_VERSION_NAME;
     private boolean smsRegisterEnabled = true;
     private String registrationMode = "";
+    // Round 5: one-time username lock & contact note length (per-viewer appConfig keys)
+    private boolean usernameLocked = false;
+    private boolean usernameOneTimeOnly = true;
+    private int contactNoteLengthLimit = 256;
 
     public static FdbConfig getInstance(int account) {
         int idx = Math.max(0, Math.min(account, UserConfig.MAX_ACCOUNT_COUNT - 1));
@@ -214,6 +218,9 @@ public class FdbConfig {
             serverVersion = prefs.getString("fdb_version", FdbBuildConfig.APP_VERSION_NAME);
             smsRegisterEnabled = prefs.getBoolean("fdb_sms_register_enabled", true);
             registrationMode = prefs.getString("fdb_registration_mode", "");
+            usernameLocked = prefs.getBoolean("fdb_username_locked", false);
+            usernameOneTimeOnly = prefs.getBoolean("fdb_username_one_time_only", true);
+            contactNoteLengthLimit = prefs.getInt("fdb_contact_note_length_limit", 256);
         }
     }
 
@@ -230,6 +237,9 @@ public class FdbConfig {
             serverVersion = FdbBuildConfig.APP_VERSION_NAME;
             smsRegisterEnabled = true;
             registrationMode = "";
+            usernameLocked = false;
+            usernameOneTimeOnly = true;
+            contactNoteLengthLimit = 256;
         }
         Utilities.globalQueue.postRunnable(() -> {
             try {
@@ -247,6 +257,7 @@ public class FdbConfig {
         if (object == null || object.value == null) return;
         final Map<String, Boolean> toSaveBool = new HashMap<>();
         final Map<String, String> toSaveStr = new HashMap<>();
+        final Map<String, Integer> toSaveInt = new HashMap<>();
         boolean foundAny = false;
         synchronized (this) {
             for (int i = 0, n = object.value.size(); i < n; i++) {
@@ -277,6 +288,21 @@ public class FdbConfig {
                     registrationMode = ((TLRPC.TL_jsonString) kv.value).value;
                     toSaveStr.put("fdb_registration_mode", registrationMode);
                     foundAny = true;
+                } else if ("fdb_username_locked".equals(k) && kv.value instanceof TLRPC.TL_jsonBool) {
+                    usernameLocked = ((TLRPC.TL_jsonBool) kv.value).value;
+                    toSaveBool.put("fdb_username_locked", usernameLocked);
+                    foundAny = true;
+                } else if ("fdb_username_one_time_only".equals(k) && kv.value instanceof TLRPC.TL_jsonBool) {
+                    usernameOneTimeOnly = ((TLRPC.TL_jsonBool) kv.value).value;
+                    toSaveBool.put("fdb_username_one_time_only", usernameOneTimeOnly);
+                    foundAny = true;
+                } else if ("contact_note_length_limit".equals(k) && kv.value instanceof TLRPC.TL_jsonNumber) {
+                    int limit = (int) ((TLRPC.TL_jsonNumber) kv.value).value;
+                    if (limit > 0) {
+                        contactNoteLengthLimit = limit;
+                        toSaveInt.put("fdb_contact_note_length_limit", limit);
+                        foundAny = true;
+                    }
                 } else if (k.startsWith("fdb_") && kv.value instanceof TLRPC.TL_jsonBool) {
                     String flagName = k.substring(4);
                     if (DEFAULT_FLAGS.containsKey(flagName)) {
@@ -299,6 +325,9 @@ public class FdbConfig {
                         }
                         for (Map.Entry<String, String> e : toSaveStr.entrySet()) {
                             editor.putString(e.getKey(), e.getValue());
+                        }
+                        for (Map.Entry<String, Integer> e : toSaveInt.entrySet()) {
+                            editor.putInt(e.getKey(), e.getValue());
                         }
                         editor.apply();
                     }
@@ -339,6 +368,66 @@ public class FdbConfig {
 
     public synchronized String getRegistrationMode() {
         return registrationMode != null ? registrationMode : "";
+    }
+
+    /** Username already set once by a non-admin → read-only. Admins are never locked. */
+    public synchronized boolean isUsernameLocked() {
+        return usernameLocked && !isAdmin;
+    }
+
+    /** Server policy: a username can only be set once (non-admin). */
+    public synchronized boolean isUsernameOneTimeOnly() {
+        return usernameOneTimeOnly && !isAdmin;
+    }
+
+    /** Locally mark the username as locked right after the first successful set. */
+    public void markUsernameLocked() {
+        synchronized (this) {
+            if (isAdmin || !usernameOneTimeOnly) {
+                return;
+            }
+            usernameLocked = true;
+        }
+        Utilities.globalQueue.postRunnable(() -> {
+            try {
+                SharedPreferences prefs = getPrefs();
+                if (prefs != null) {
+                    prefs.edit().putBoolean("fdb_username_locked", true).apply();
+                }
+            } catch (Throwable ignored) {
+            }
+        });
+        notifyListeners(currentAccount);
+    }
+
+    public synchronized int getContactNoteLengthLimit() {
+        return contactNoteLengthLimit > 0 ? contactNoteLengthLimit : 256;
+    }
+
+    public static final String USERNAME_LOCKED_TEXT = "用户名仅支持设置一次，已锁定不可修改；如需变更请联系管理员";
+    public static final String USERNAME_ONE_TIME_CONFIRM_TEXT = "用户名只能设置一次，设置后不可修改";
+
+    /**
+     * Map FaDianBao-specific server RPC errors to friendly Simplified Chinese text.
+     * Returns null when the error is not one of ours so callers keep stock handling.
+     */
+    public static String mapFdbError(String text) {
+        if (text == null) {
+            return null;
+        }
+        if (text.contains("USERNAME_CHANGE_LOCKED")) {
+            return USERNAME_LOCKED_TEXT;
+        }
+        if (text.contains("CHAT_WRITE_FORBIDDEN") || text.contains("USER_MUTED") || text.contains("USER_BANNED_IN_CHANNEL")) {
+            return "您已被禁言";
+        }
+        if (text.contains("CHAT_FORWARDS_RESTRICTED")) {
+            return "对方已开启禁止转发";
+        }
+        if (text.contains("USER_DEACTIVATED_BAN") || text.contains("ACCOUNT_FROZEN")) {
+            return "账号已冻结，请联系客服解冻";
+        }
+        return null;
     }
 
     // ── Strictly Orthogonal Content Protection Helpers (Zero Client Admin Bypass) ──

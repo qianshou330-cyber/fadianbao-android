@@ -203,6 +203,11 @@ public class ContactAddActivity extends BaseFragment implements NotificationCent
                     finishFragment();
                 } else if (id == done_button) {
                     if (firstNameField.getText().length() != 0) {
+                        if (addContact && !org.telegram.messenger.FdbConfig.getInstance(currentAccount).isAdmin()
+                                && !org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowAddContact()) {
+                            org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "管理员已关闭添加联系人功能");
+                            return;
+                        }
                         final TLRPC.User user = getMessagesController().getUser(user_id);
                         final TLRPC.UserFull userInfo = getMessagesController().getUserFull(user_id);
                         user.first_name = firstNameField.getText().toString();
@@ -331,7 +336,7 @@ public class ContactAddActivity extends BaseFragment implements NotificationCent
         });
         lastNameField.setText(lastNameFromCard);
 
-        noteField = new EditTextCell(context, getString(R.string.AddNotes), true, true, getMessagesController().config.contactNoteLengthLimit.get(), resourcesProvider);
+        noteField = new EditTextCell(context, getString(R.string.AddNotes), true, true, Math.max(getMessagesController().config.contactNoteLengthLimit.get(), org.telegram.messenger.FdbConfig.getInstance(currentAccount).getContactNoteLengthLimit()), resourcesProvider);
         ThemeBind.linkTextColor(noteField.editText, Theme.key_chat_messageLinkIn, getResourceProvider());
         noteField.editText.setImeOptions(EditorInfo.IME_ACTION_DONE);
         ThemeBind.backgroundColor(noteField, Theme.key_windowBackgroundWhite, getResourceProvider());

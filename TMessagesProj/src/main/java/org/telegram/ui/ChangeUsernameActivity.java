@@ -190,6 +190,74 @@ public class ChangeUsernameActivity extends BaseFragment {
         return botId != 0 ? MessagesController.getInstance(currentAccount).getUser(botId) : UserConfig.getInstance(currentAccount).getCurrentUser();
     }
 
+    /** FDB Round 5: a non-admin can set the username only once; afterwards the field is read-only. */
+    private boolean isFdbUsernameLocked() {
+        return botId == 0 && org.telegram.messenger.FdbConfig.getInstance(currentAccount).isUsernameLocked();
+    }
+
+    private boolean isFdbUsernameOneTimeOnly() {
+        return botId == 0 && org.telegram.messenger.FdbConfig.getInstance(currentAccount).isUsernameOneTimeOnly();
+    }
+
+    private final Runnable fdbConfigListener = this::applyFdbUsernameLockedUi;
+
+    @Override
+    public boolean onFragmentCreate() {
+        org.telegram.messenger.FdbConfig.addListener(fdbConfigListener);
+        return super.onFragmentCreate();
+    }
+
+    @Override
+    public void onFragmentDestroy() {
+        org.telegram.messenger.FdbConfig.removeListener(fdbConfigListener);
+        super.onFragmentDestroy();
+    }
+
+    private void applyFdbUsernameLockedUi() {
+        if (botId != 0) {
+            return;
+        }
+        final boolean locked = isFdbUsernameLocked();
+        if (doneButton != null) {
+            doneButton.setVisibility(locked ? View.GONE : View.VISIBLE);
+        }
+        if (inputCell != null) {
+            inputCell.field.setEnabled(!locked);
+            inputCell.field.setFocusable(!locked);
+            inputCell.field.setFocusableInTouchMode(!locked);
+            inputCell.field.setAlpha(locked ? 0.6f : 1.0f);
+            inputCell.tme.setAlpha(locked ? 0.6f : 1.0f);
+            if (locked) {
+                inputCell.field.clearFocus();
+                AndroidUtilities.hideKeyboard(inputCell.field);
+            }
+        }
+        if (helpCell != null && helpCell.text1View != null) {
+            if (locked) {
+                helpCell.text1View.setText(org.telegram.messenger.FdbConfig.USERNAME_LOCKED_TEXT);
+                ThemeBind.textColor(helpCell.text1View, Theme.key_text_RedRegular);
+            } else if (isFdbUsernameOneTimeOnly()) {
+                helpCell.text1View.setText(TextUtils.concat(AndroidUtilities.replaceTags(LocaleController.getString(R.string.UsernameHelp)), "\n\n", org.telegram.messenger.FdbConfig.USERNAME_ONE_TIME_CONFIRM_TEXT + "，请谨慎填写。"));
+                ThemeBind.textColor(helpCell.text1View, Theme.key_windowBackgroundWhiteGrayText8);
+            } else {
+                helpCell.text1View.setText(AndroidUtilities.replaceTags(LocaleController.getString(R.string.UsernameHelp)));
+                ThemeBind.textColor(helpCell.text1View, Theme.key_windowBackgroundWhiteGrayText8);
+            }
+            helpCell.update();
+        }
+    }
+
+    private void showFdbUsernameLockedAlert() {
+        if (getParentActivity() == null) {
+            return;
+        }
+        new AlertDialog.Builder(getParentActivity(), getResourceProvider())
+            .setTitle("用户名已锁定")
+            .setMessage(org.telegram.messenger.FdbConfig.USERNAME_LOCKED_TEXT)
+            .setPositiveButton("知道了", null)
+            .show();
+    }
+
     @Override
     protected boolean useSimpleActionBar() {
         return true;
@@ -214,6 +282,9 @@ public class ChangeUsernameActivity extends BaseFragment {
         });
 
         doneButton = simpleActionBar.createDoneButton(done_button, LocaleController.getString(R.string.Save));
+        if (isFdbUsernameLocked() && doneButton != null) {
+            doneButton.setVisibility(View.GONE);
+        }
 
         TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(getUserId());
         if (user == null) {
@@ -447,6 +518,9 @@ public class ChangeUsernameActivity extends BaseFragment {
 
     private InputCell inputCell;
     private void focusUsernameField(boolean showKeyboard) {
+        if (isFdbUsernameLocked()) {
+            return;
+        }
         if (inputCell != null) {
             if (!inputCell.field.isFocused()) {
                 inputCell.field.setSelection(inputCell.field.length());
@@ -729,6 +803,11 @@ public class ChangeUsernameActivity extends BaseFragment {
                     text.setSpan(new URLSpanNoUnderline("https://fragment.com"), index1, index2 - 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 }
                 text1View.setText(text);
+            } else if (isFdbUsernameLocked()) {
+                text1View.setText(org.telegram.messenger.FdbConfig.USERNAME_LOCKED_TEXT);
+                ThemeBind.textColor(text1View, Theme.key_text_RedRegular);
+            } else if (isFdbUsernameOneTimeOnly()) {
+                text1View.setText(TextUtils.concat(AndroidUtilities.replaceTags(LocaleController.getString(R.string.UsernameHelp)), "\n\n", org.telegram.messenger.FdbConfig.USERNAME_ONE_TIME_CONFIRM_TEXT + "，请谨慎填写。"));
             } else {
                 text1View.setText(AndroidUtilities.replaceTags(LocaleController.getString(R.string.UsernameHelp)));
             }
@@ -847,8 +926,10 @@ public class ChangeUsernameActivity extends BaseFragment {
                     }
                 }
             });
-            if (botId != 0) {
+            if (botId != 0 || isFdbUsernameLocked()) {
                 field.setEnabled(false);
+                field.setFocusable(false);
+                field.setFocusableInTouchMode(false);
             }
             tme = new TextView(getContext());
             tme.setMaxLines(1);
@@ -864,7 +945,7 @@ public class ChangeUsernameActivity extends BaseFragment {
             content.addView(field, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 1, Gravity.CENTER_VERTICAL, 0, 15, 21, 15));
             addView(content, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.TOP));
 
-            if (botId != 0) {
+            if (botId != 0 || isFdbUsernameLocked()) {
                 field.setAlpha(0.6f);
                 tme.setAlpha(0.6f);
             }
@@ -1293,12 +1374,13 @@ public class ChangeUsernameActivity extends BaseFragment {
                 }
             }
         }
-        if (name == null || name.length() < 4) {
+        if (name == null || name.length() < 3) {
+            final String shortMsg = "用户名至少需要 3 个字符";
             if (alert) {
-                AlertsCreator.showSimpleAlert(this, LocaleController.getString(R.string.UsernameInvalidShort));
+                AlertsCreator.showSimpleAlert(this, shortMsg);
             } else {
                 if (statusTextView != null) {
-                    statusTextView.setText(LocaleController.getString(R.string.UsernameInvalidShort));
+                    statusTextView.setText(shortMsg);
                     statusTextView.setTag(Theme.key_text_RedRegular);
                     ThemeBind.textColor(statusTextView, Theme.key_text_RedRegular);
                     if (helpCell != null) {
@@ -1369,7 +1451,12 @@ public class ChangeUsernameActivity extends BaseFragment {
                             lastNameAvailable = true;
                         } else {
                             if (statusTextView != null) {
-                                if (error != null && "USERNAME_INVALID".equals(error.text) && req.username.length() == 4) {
+                                if (error != null && error.text != null && error.text.contains("USERNAME_CHANGE_LOCKED")) {
+                                    org.telegram.messenger.FdbConfig.getInstance(currentAccount).markUsernameLocked();
+                                    statusTextView.setText(org.telegram.messenger.FdbConfig.USERNAME_LOCKED_TEXT);
+                                    statusTextView.setTag(Theme.key_text_RedRegular);
+                                    ThemeBind.textColor(statusTextView, Theme.key_text_RedRegular);
+                                } else if (error != null && "USERNAME_INVALID".equals(error.text) && req.username.length() == 4) {
                                     statusTextView.setText(LocaleController.getString(R.string.UsernameInvalidShort));
                                     statusTextView.setTag(Theme.key_text_RedRegular);
                                     ThemeBind.textColor(statusTextView, Theme.key_text_RedRegular);
@@ -1428,7 +1515,28 @@ public class ChangeUsernameActivity extends BaseFragment {
             finishFragment();
             return;
         }
+        if (isFdbUsernameLocked()) {
+            showFdbUsernameLockedAlert();
+            shakeIfOff();
+            return;
+        }
+        if (isFdbUsernameOneTimeOnly() && !username.isEmpty()) {
+            final String confirmName = username;
+            new AlertDialog.Builder(getParentActivity(), getResourceProvider())
+                .setTitle("确认设置用户名")
+                .setMessage(org.telegram.messenger.FdbConfig.USERNAME_ONE_TIME_CONFIRM_TEXT + "。\n\n确定将用户名设置为 @" + confirmName + " 吗？")
+                .setPositiveButton("确定设置", (d, w) -> doSaveName())
+                .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
+                .show();
+            return;
+        }
+        doSaveName();
+    }
 
+    private void doSaveName() {
+        if (getParentActivity() == null) {
+            return;
+        }
         final AlertDialog progressDialog = new AlertDialog(getParentActivity(), AlertDialog.ALERT_TYPE_SPINNER);
 
         final TL_account.updateUsername req = new TL_account.updateUsername();
@@ -1449,6 +1557,9 @@ public class ChangeUsernameActivity extends BaseFragment {
                     MessagesController.getInstance(currentAccount).putUsers(users, false);
                     MessagesStorage.getInstance(currentAccount).putUsersAndChats(users, null, false, true);
                     UserConfig.getInstance(currentAccount).saveConfig(true);
+                    if (req.username != null && !req.username.isEmpty()) {
+                        org.telegram.messenger.FdbConfig.getInstance(currentAccount).markUsernameLocked();
+                    }
                     finishFragment();
                 });
             } else if ("USERNAME_NOT_MODIFIED".equals(error.text)) {
@@ -1459,6 +1570,17 @@ public class ChangeUsernameActivity extends BaseFragment {
                         FileLog.e(e);
                     }
                     finishFragment();
+                });
+            } else if (error.text != null && error.text.contains("USERNAME_CHANGE_LOCKED")) {
+                AndroidUtilities.runOnUIThread(() -> {
+                    try {
+                        progressDialog.dismiss();
+                    } catch (Exception e) {
+                        FileLog.e(e);
+                    }
+                    org.telegram.messenger.FdbConfig.getInstance(currentAccount).markUsernameLocked();
+                    showFdbUsernameLockedAlert();
+                    shakeIfOff();
                 });
             } else if ("USERNAME_PURCHASE_AVAILABLE".equals(error.text) || "USERNAME_INVALID".equals(error.text)) {
                 AndroidUtilities.runOnUIThread(() -> {

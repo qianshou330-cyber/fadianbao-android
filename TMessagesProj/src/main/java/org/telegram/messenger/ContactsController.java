@@ -2419,7 +2419,12 @@ public class ContactsController extends BaseController {
         if (user == null) {
             return;
         }
-        if (!FdbConfig.getInstance(currentAccount).allowAddContact()) {
+        // FDB: allow_add_contact=false only blocks adding NEW strangers. Editing an existing
+        // contact's remark/note, or any admin/staff action, must always go through.
+        // Do not trust user.contact here because ContactAddActivity sets it optimistically before calling addContact().
+        final boolean fdbExistingContact = contactsDict.get(user.id) != null;
+        if (!fdbExistingContact && !FdbConfig.getInstance(currentAccount).isAdmin()
+                && !FdbConfig.getInstance(currentAccount).allowAddContact()) {
             FdbConfig.showRestrictedToast(null, "管理员已关闭添加联系人功能");
             return;
         }

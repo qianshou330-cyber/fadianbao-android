@@ -3907,6 +3907,13 @@ public class ChatActivity extends BaseFragment implements
                         hideTagSelector();
                     }
                 } else if (id == save_to) {
+                    // FDB: block multi-select saving when protected content / media download is restricted.
+                    boolean fdbSaveBlocked = isPeerNoForwards() || hasSelectedNoforwardsMessage()
+                            || org.telegram.messenger.FdbConfig.getInstance(currentAccount).isMediaDownloadRestricted();
+                    if (fdbSaveBlocked) {
+                        BulletinFactory.of(ChatActivity.this).createErrorBulletin("对方已开启禁止转发，无法保存", themeDelegate).show();
+                        return;
+                    }
                     ArrayList<MessageObject> messageObjects = new ArrayList<>();
                     for (int a = 1; a >= 0; a--) {
                         for (int b = 0; b < selectedMessagesIds[a].size(); b++) {
@@ -12856,6 +12863,10 @@ public class ChatActivity extends BaseFragment implements
     }
 
     private boolean canSaveSelectedMessage(MessageObject messageObject) {
+        // FDB: multi-select save must honour admin media-download restriction / global protect content.
+        if (org.telegram.messenger.FdbConfig.getInstance(currentAccount).isMediaDownloadRestricted()) {
+            return false;
+        }
         return !isPeerNoForwards() && !(messageObject.messageOwner != null && messageObject.messageOwner.noforwards) && !messageObject.isRoundOnce() && !messageObject.isVoiceOnce();
     }
 
@@ -20784,7 +20795,7 @@ public class ChatActivity extends BaseFragment implements
                 final boolean spam = isSpamMarkedDialog();
                 final boolean premium = !spam && getMessagesController().isPremiumUser(currentUser);
                 final TLRPC.EmojiStatus emojiStatus = !spam && !titleEmojiStatusHidden ? currentUser.emoji_status : null;
-                if (!TextUtils.isEmpty(currentUser.phone)) {
+                if (!TextUtils.isEmpty(currentUser.phone) && TextUtils.isEmpty(currentUser.first_name) && TextUtils.isEmpty(currentUser.last_name)) {
                     avatarContainer.setTitle(PhoneFormat.getInstance().format("+" + currentUser.phone), currentUser.scam, currentUser.fake, spam, currentUser.verified, premium, emojiStatus, animated);
                 } else {
                     avatarContainer.setTitle(AndroidUtilities.removeRTL(AndroidUtilities.removeDiacritics(UserObject.getUserName(currentUser))), currentUser.scam, currentUser.fake, spam, currentUser.verified, premium, emojiStatus, animated);

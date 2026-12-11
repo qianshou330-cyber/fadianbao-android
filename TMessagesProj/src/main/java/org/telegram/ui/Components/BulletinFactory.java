@@ -103,6 +103,10 @@ public final class BulletinFactory {
 
     /** The text of a server error: the codes the app can tell in words, "An error occurred: CODE" for the others. */
     public static String errorText(String code) {
+        final String fdbMapped = org.telegram.messenger.FdbConfig.mapFdbError(code);
+        if (fdbMapped != null) {
+            return fdbMapped;
+        }
         if ("STARGIFT_ALREADY_TRANSFERRED".equals(code)) {
             return LocaleController.getString(R.string.GiftErrorAlreadyTransferred);
         }

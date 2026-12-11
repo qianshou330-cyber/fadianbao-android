@@ -333,6 +333,7 @@ public class MessagesStorage extends BaseController {
             database.executeFast("PRAGMA secure_delete = ON").stepThis().dispose();
             database.executeFast("PRAGMA temp_store = MEMORY").stepThis().dispose();
             database.executeFast("PRAGMA journal_mode = WAL").stepThis().dispose();
+            database.executeFast("PRAGMA synchronous = NORMAL").stepThis().dispose();
             database.executeFast("PRAGMA journal_size_limit = 10485760").stepThis().dispose();
 
             if (createTable) {
@@ -447,6 +448,7 @@ public class MessagesStorage extends BaseController {
                 database.executeFast("PRAGMA secure_delete = ON").stepThis().dispose();
                 database.executeFast("PRAGMA temp_store = MEMORY").stepThis().dispose();
                 database.executeFast("PRAGMA journal_mode = WAL").stepThis().dispose();
+                database.executeFast("PRAGMA synchronous = NORMAL").stepThis().dispose();
                 database.executeFast("PRAGMA journal_size_limit = 10485760").stepThis().dispose();
             } catch (SQLiteException e) {
                 FileLog.e(new Exception(e));
@@ -3117,6 +3119,14 @@ public class MessagesStorage extends BaseController {
                 if (!chatsToLoad.isEmpty()) {
                     getChatsInternal(TextUtils.join(",", chatsToLoad), chats);
                 }
+                // FDB: resolve bot-forum flags here on storageQueue — isForum() may query SQLite via getUser().
+                final HashSet<Long> botForumDialogs = new HashSet<>();
+                for (int a = 0; a < dialogs.size(); a++) {
+                    long did = dialogs.keyAt(a);
+                    if (isForum(did, FORUM_TYPE_BOT)) {
+                        botForumDialogs.add(did);
+                    }
+                }
                 AndroidUtilities.runOnUIThread(() -> {
                     getMessagesController().putUsers(users, true);
                     getMessagesController().putChats(chats, true);
@@ -3124,7 +3134,7 @@ public class MessagesStorage extends BaseController {
                     for (int a = 0; a < dialogs.size(); a++) {
                         long did = dialogs.keyAt(a);
                         ReadDialog dialog = dialogs.valueAt(a);
-                        if (getMessagesController().isForum(did) || isForum(did, FORUM_TYPE_BOT) || getMessagesController().isMonoForumWithManageRights(did)) {
+                        if (getMessagesController().isForum(did) || botForumDialogs.contains(did) || getMessagesController().isMonoForumWithManageRights(did)) {
                             getMessagesController().markAllTopicsAsRead(did);
                         }
                         getMessagesController().markDialogAsRead(did, dialog.lastMid, dialog.lastMid, dialog.date, false, 0, dialog.unreadCount, true, 0);
@@ -12769,7 +12779,7 @@ public class MessagesStorage extends BaseController {
     }
 
     public void updateMessageVerifyFlags(ArrayList<TLRPC.Message> messages) {
-        Utilities.stageQueue.postRunnable(() -> {
+        storageQueue.postRunnable(() -> {
             boolean databaseInTransaction = false;
             SQLitePreparedStatement state = null;
             try {

@@ -383,7 +383,7 @@ public class CreateBotAlert {
                     MessagesController.getInstance(currentAccount).putUser(newBot, false);
                     final ArrayList<TLRPC.User> users = new ArrayList<>();
                     users.add(newBot);
-                    MessagesStorage.getInstance(currentAccount).putUsersAndChats(users, null, false, false);
+                    MessagesStorage.getInstance(currentAccount).putUsersAndChats(users, null, false, true);
                     if (onCreated != null) {
                         onCreated.run(newBot);
                     }

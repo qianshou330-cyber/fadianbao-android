@@ -343,6 +343,19 @@ public class AlertsCreator {
         if (error == null || error.code == 406 || error.text == null) {
             return null;
         }
+        {
+            final String fdbMapped = org.telegram.messenger.FdbConfig.mapFdbError(error.text);
+            if (fdbMapped != null) {
+                if (error.text.contains("USERNAME_CHANGE_LOCKED")) {
+                    org.telegram.messenger.FdbConfig.getInstance(currentAccount).markUsernameLocked();
+                }
+                if (fragment != null && fragment.getParentActivity() != null) {
+                    return showSimpleAlert(fragment, fdbMapped);
+                }
+                AndroidUtilities.runOnUIThread(() -> showSimpleToast(fragment, fdbMapped));
+                return null;
+            }
+        }
         if ("BALANCE_TOO_LOW".equalsIgnoreCase(error.text)) {
             final long price = StarsController.getAllowedPaidStars(request);
             final long dialogId = StarsController.getPeer(request);
@@ -657,6 +670,10 @@ public class AlertsCreator {
             }
         } else if (request instanceof TL_account.updateUsername || request instanceof TLRPC.TL_channels_updateUsername) {
             switch (error.text) {
+                case "USERNAME_CHANGE_LOCKED":
+                    org.telegram.messenger.FdbConfig.getInstance(currentAccount).markUsernameLocked();
+                    showSimpleAlert(fragment, org.telegram.messenger.FdbConfig.USERNAME_LOCKED_TEXT);
+                    break;
                 case "USERNAME_INVALID":
                     showSimpleAlert(fragment, LocaleController.getString(R.string.UsernameInvalid));
                     break;

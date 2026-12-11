@@ -190,9 +190,15 @@ public class PhoneFormat {
         }
         try {
             String str = strip(orig);
+            while (str.startsWith("++")) {
+                str = str.substring(1);
+            }
 
             if (str.startsWith("+")) {
                 String rest = str.substring(1);
+                if (rest.length() == 11 && rest.charAt(0) == '1' && rest.charAt(1) >= '3' && rest.charAt(1) <= '9') {
+                    rest = "86" + rest;
+                }
                 CallingCodeInfo info = findCallingCodeInfo(rest);
                 if (info != null) {
                     String phone = info.format(rest);

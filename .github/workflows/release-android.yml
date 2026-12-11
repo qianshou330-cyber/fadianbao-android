@@ -4,20 +4,20 @@ on:
   workflow_dispatch:
     inputs:
       version_name:
-        description: "Release version name (e.g. 4.0.4)"
+        description: "Release version name (e.g. 4.0.5)"
         required: false
-        default: "4.0.4"
+        default: "4.0.5"
       version_code:
-        description: "Numeric version code for Gradle & updater API (e.g. 4000004)"
+        description: "Numeric version code for Gradle & updater API (e.g. 4000005)"
         required: false
-        default: "4000004"
+        default: "4000005"
       publish_release:
         description: "Publish GitHub Release tag v<version_name>"
         required: false
         type: boolean
         default: true
       run_emulator_screenshots:
-        description: "Run KVM Android 14 emulator smoke test & capture 10 screenshots"
+        description: "Run KVM Android 14 emulator smoke test & capture 30+ screenshots"
         required: false
         type: boolean
         default: true
@@ -86,8 +86,8 @@ jobs:
           FDB_MTPROTO_PORT: ${{ secrets.FDB_MTPROTO_PORT }}
           FDB_PUBLIC_BASE_URL: ${{ secrets.FDB_PUBLIC_BASE_URL }}
           FDB_RSA_PUBKEY_PEM: ${{ secrets.FDB_RSA_PUBKEY_PEM }}
-          FDB_VERSION_NAME: ${{ inputs.version_name || '4.0.4' }}
-          FDB_VERSION_CODE: ${{ inputs.version_code || '4000004' }}
+          FDB_VERSION_NAME: ${{ inputs.version_name || '4.0.5' }}
+          FDB_VERSION_CODE: ${{ inputs.version_code || '4000005' }}
         run: |
           python3 scripts/gen_fdb_config.py
 
@@ -107,8 +107,8 @@ jobs:
           FDB_STORE_PASS: ${{ secrets.FDB_ANDROID_KEYSTORE_PASS }}
           FDB_KEY_ALIAS: ${{ secrets.FDB_ANDROID_KEY_ALIAS }}
           FDB_KEY_PASS: ${{ secrets.FDB_ANDROID_KEY_PASS }}
-          VER_NAME: ${{ inputs.version_name || '4.0.4' }}
-          VER_CODE: ${{ inputs.version_code || '4000004' }}
+          VER_NAME: ${{ inputs.version_name || '4.0.5' }}
+          VER_CODE: ${{ inputs.version_code || '4000005' }}
         run: |
           chmod +x ./gradlew
           ./gradlew :TMessagesProj_AppStandalone:assembleAfatStandalone \
@@ -123,8 +123,8 @@ jobs:
 
       - name: Verify APK (aapt2 badging + apksigner + SHA-256)
         env:
-          VER_NAME: ${{ inputs.version_name || '4.0.4' }}
-          VER_CODE: ${{ inputs.version_code || '4000004' }}
+          VER_NAME: ${{ inputs.version_name || '4.0.5' }}
+          VER_CODE: ${{ inputs.version_code || '4000005' }}
         run: |
           set -e
           APK_RAW=$(find TMessagesProj_AppStandalone/build/outputs/apk -name "*.apk" | head -n 1)
@@ -159,7 +159,7 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: fadianbao-android-${{ inputs.version_name || '4.0.4' }}
+          name: fadianbao-android-${{ inputs.version_name || '4.0.5' }}
           path: release_out/*
           retention-days: 30
 
@@ -167,16 +167,17 @@ jobs:
         if: ${{ inputs.publish_release != false }}
         env:
           GH_TOKEN: ${{ github.token }}
-          VER_NAME: ${{ inputs.version_name || '4.0.4' }}
+          VER_NAME: ${{ inputs.version_name || '4.0.5' }}
         run: |
           TAG="v${VER_NAME}"
           printf '%s\n' \
             "发电报 (FaDianBao) 原生开源 Android 客户端 ${TAG}：" \
-            "- 极简 +86 手机号两步动效登录（未注册自动注册、6 格验证码自动提交 + 账号密码丝滑切换）" \
-            "- 内置全套 282 枚官方动态贴纸（0ms 本地秒开），语音消息并发上传队列优化" \
-            "- 100% 消费级简体中文界面（零技术术语泄漏、24 小时制时间、纯净设置页）" \
-            "- 文件自动下载默认关闭（仅保留图片/视频），支持应用内安全校验更新" \
-            "- 全套黑色立体纸飞机图标与独立 fdb:// 协议隔离，无第三方遥测依赖" \
+            "- 用户名仅支持设置一次：首次设置前二次确认，设置后自动锁定为只读（如需变更请联系管理员）" \
+            "- 被禁言、对方开启禁止转发、账号冻结等情况均给出清晰的中文提示，不再显示笼统的错误" \
+            "- 对方开启禁止转发或管理员限制下载时，多选保存文件/音乐同样会被拦截" \
+            "- 关闭添加联系人功能后，仍可正常修改已有联系人的备注名和备注栏" \
+            "- 数据库读写全部回到后台线程并启用更快的写入模式，滑动聊天更流畅、不易卡顿" \
+            "- 多账号同时登录时，文件路径与功能开关不再串号" \
             > /tmp/release_notes.md
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" release_out/* --clobber
@@ -191,7 +192,7 @@ jobs:
     needs: build-android
     if: ${{ always() && !cancelled() && inputs.run_emulator_screenshots != false && (needs.build-android.result == 'success' || (inputs.skip_apk_build == true && needs.build-android.result == 'skipped')) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 55
     steps:
       - name: Checkout automation scripts
         uses: actions/checkout@v4
@@ -200,14 +201,14 @@ jobs:
         if: ${{ inputs.skip_apk_build != true }}
         uses: actions/download-artifact@v4
         with:
-          name: fadianbao-android-${{ inputs.version_name || '4.0.4' }}
+          name: fadianbao-android-${{ inputs.version_name || '4.0.5' }}
           path: release_out
 
       - name: Download published Release APK (when skip_apk_build=true)
         if: ${{ inputs.skip_apk_build == true }}
         env:
           GH_TOKEN: ${{ github.token }}
-          VER_NAME: ${{ inputs.version_name || '4.0.4' }}
+          VER_NAME: ${{ inputs.version_name || '4.0.5' }}
         run: |
           mkdir -p release_out
           gh release download "v${VER_NAME}" \
@@ -224,10 +225,10 @@ jobs:
             echo "WARNING: /dev/kvm not present on runner"
           fi
 
-      - name: Run Android 14 Emulator & Capture 10 Screenshots
+      - name: Run Android 14 Emulator & Capture 30+ Screenshots
         uses: reactivecircus/android-emulator-runner@v2
         env:
-          FDB_APK_PATH: release_out/FaDianBao-Android-${{ inputs.version_name || '4.0.4' }}.apk
+          FDB_APK_PATH: release_out/FaDianBao-Android-${{ inputs.version_name || '4.0.5' }}.apk
           FDB_SCREENSHOT_DIR: emulator_screenshots
           FDB_CI_TEST_USER: ${{ secrets.FDB_CI_TEST_USER }}
           FDB_CI_TEST_PASS: ${{ secrets.FDB_CI_TEST_PASS }}
@@ -237,6 +238,7 @@ jobs:
           api-level: 34
           arch: x86_64
           target: default
+          profile: pixel_6
           force-avd-creation: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
@@ -247,7 +249,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: android-v${{ inputs.version_name || '4.0.4' }}-screenshots
+          name: android-v${{ inputs.version_name || '4.0.5' }}-screenshots
           path: emulator_screenshots/*
           retention-days: 30
           if-no-files-found: warn

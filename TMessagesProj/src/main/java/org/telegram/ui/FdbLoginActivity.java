@@ -1682,6 +1682,9 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         if (upper.contains("PHONE_NUMBER_UNOCCUPIED") || upper.contains("USER_NOT_FOUND") || upper.contains("USERNAME_NOT_FOUND")) {
             return ctx == ERR_CTX_PASSWORD ? "账号不存在，请核对输入或使用手机号验证码登录" : "该手机号暂未开通，请联系管理员";
         }
+        if (upper.contains("USER_DEACTIVATED_BAN") || upper.contains("ACCOUNT_FROZEN")) {
+            return "账号已冻结，请联系客服解冻";
+        }
         if (upper.contains("PHONE_NUMBER_BANNED") || upper.contains("USER_DEACTIVATED") || upper.contains("USER_BANNED")) {
             return "该账号已被停用，请联系管理员";
         }

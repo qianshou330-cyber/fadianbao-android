@@ -12,6 +12,8 @@ import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.ApplicationLoader;
 
+import android.os.Looper;
+
 public class SQLiteDatabase {
 
 	private final long sqliteHandle;
@@ -35,7 +37,30 @@ public class SQLiteDatabase {
 	}
 
     public SQLitePreparedStatement executeFast(String sql) throws SQLiteException {
+        checkThread(sql);
         return new SQLitePreparedStatement(this, sql);
+    }
+
+    private static long lastMainThreadWarnTime;
+
+    /**
+     * FDB: debug-only guard against SQLite access from the UI thread (Nekogram cross-thread fix).
+     * Only logs (rate-limited) in debug builds — never crashes and is a no-op in release.
+     */
+    private static void checkThread(String sql) {
+        if (!BuildVars.DEBUG_VERSION) {
+            return;
+        }
+        try {
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                long now = System.currentTimeMillis();
+                if (now - lastMainThreadWarnTime > 2000) {
+                    lastMainThreadWarnTime = now;
+                    FileLog.e(new IllegalStateException("SQLite accessed on main thread: " + (sql == null ? "" : sql.substring(0, Math.min(sql.length(), 80)))));
+                }
+            }
+        } catch (Throwable ignore) {
+        }
     }
 
 	public Integer executeInt(String sql, Object... args) throws SQLiteException {
@@ -67,6 +92,7 @@ public class SQLiteDatabase {
 
 	public SQLiteCursor queryFinalized(String sql, Object... args) throws SQLiteException {
 		checkOpened();
+		checkThread(sql);
 		return new SQLitePreparedStatement(this, sql).query(args);
 	}
 

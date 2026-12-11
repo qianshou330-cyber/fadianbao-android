@@ -2154,15 +2154,41 @@ public class ChatObject {
         return canUserDoAction(chat, ACTION_BLOCK_USERS);
     }
 
+    /**
+     * FDB: resolve the account that owns this chat object instead of blindly using
+     * UserConfig.selectedAccount (multi-account bug: enterprise flags were read from the wrong account).
+     */
+    public static int fdbAccountOf(TLRPC.Chat chat) {
+        int selected = UserConfig.selectedAccount;
+        if (chat == null) {
+            return selected;
+        }
+        try {
+            if (MessagesController.getInstance(selected).getChat(chat.id) == chat) {
+                return selected;
+            }
+            for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+                if (a == selected || !UserConfig.getInstance(a).isClientActivated()) {
+                    continue;
+                }
+                if (MessagesController.getInstance(a).getChat(chat.id) == chat) {
+                    return a;
+                }
+            }
+        } catch (Throwable ignore) {
+        }
+        return selected;
+    }
+
     public static boolean canManageCalls(TLRPC.Chat chat) {
-        if (!FdbConfig.getInstance(UserConfig.selectedAccount).allowGroupCall()) {
+        if (!FdbConfig.getInstance(fdbAccountOf(chat)).allowGroupCall()) {
             return false;
         }
         return canUserDoAction(chat, ACTION_MANAGE_CALLS);
     }
 
     public static boolean canSendStickers(TLRPC.Chat chat) {
-        if (!FdbConfig.getInstance(UserConfig.selectedAccount).isAllowed("allow_stickers_and_gif")) {
+        if (!FdbConfig.getInstance(fdbAccountOf(chat)).isAllowed("allow_stickers_and_gif")) {
             return false;
         }
         if (isIgnoredChatRestrictionsForBoosters(chat)) {
@@ -2172,7 +2198,7 @@ public class ChatObject {
     }
 
     public static boolean canSendEmbed(TLRPC.Chat chat) {
-        if (!FdbConfig.getInstance(UserConfig.selectedAccount).isAllowed("allow_link_preview")) {
+        if (!FdbConfig.getInstance(fdbAccountOf(chat)).isAllowed("allow_link_preview")) {
             return false;
         }
         if (isIgnoredChatRestrictionsForBoosters(chat)) {
@@ -2182,7 +2208,7 @@ public class ChatObject {
     }
 
     public static boolean canSendPhoto(TLRPC.Chat chat) {
-        if (!FdbConfig.getInstance(UserConfig.selectedAccount).isAllowed("allow_send_image")) {
+        if (!FdbConfig.getInstance(fdbAccountOf(chat)).isAllowed("allow_send_image")) {
             return false;
         }
         if (isIgnoredChatRestrictionsForBoosters(chat)) {
@@ -2192,7 +2218,7 @@ public class ChatObject {
     }
 
     public static boolean canSendVideo(TLRPC.Chat chat) {
-        if (!FdbConfig.getInstance(UserConfig.selectedAccount).isAllowed("allow_send_video")) {
+        if (!FdbConfig.getInstance(fdbAccountOf(chat)).isAllowed("allow_send_video")) {
             return false;
         }
         if (isIgnoredChatRestrictionsForBoosters(chat)) {
@@ -2202,7 +2228,7 @@ public class ChatObject {
     }
 
     public static boolean canSendMusic(TLRPC.Chat chat) {
-        if (!FdbConfig.getInstance(UserConfig.selectedAccount).isAllowed("allow_send_file")) {
+        if (!FdbConfig.getInstance(fdbAccountOf(chat)).isAllowed("allow_send_file")) {
             return false;
         }
         if (isIgnoredChatRestrictionsForBoosters(chat)) {
@@ -2212,7 +2238,7 @@ public class ChatObject {
     }
 
     public static boolean canSendDocument(TLRPC.Chat chat) {
-        if (!FdbConfig.getInstance(UserConfig.selectedAccount).isAllowed("allow_send_file")) {
+        if (!FdbConfig.getInstance(fdbAccountOf(chat)).isAllowed("allow_send_file")) {
             return false;
         }
         if (isIgnoredChatRestrictionsForBoosters(chat)) {
@@ -2222,7 +2248,7 @@ public class ChatObject {
     }
 
     public static boolean canSendVoice(TLRPC.Chat chat) {
-        if (!FdbConfig.getInstance(UserConfig.selectedAccount).isAllowed("allow_send_voice")) {
+        if (!FdbConfig.getInstance(fdbAccountOf(chat)).isAllowed("allow_send_voice")) {
             return false;
         }
         if (isIgnoredChatRestrictionsForBoosters(chat)) {
@@ -2232,7 +2258,7 @@ public class ChatObject {
     }
 
     public static boolean canSendRoundVideo(TLRPC.Chat chat) {
-        if (!FdbConfig.getInstance(UserConfig.selectedAccount).isAllowed("allow_send_video")) {
+        if (!FdbConfig.getInstance(fdbAccountOf(chat)).isAllowed("allow_send_video")) {
             return false;
         }
         if (isIgnoredChatRestrictionsForBoosters(chat)) {
@@ -2242,7 +2268,7 @@ public class ChatObject {
     }
 
     public static boolean canSendPolls(TLRPC.Chat chat) {
-        if (!FdbConfig.getInstance(UserConfig.selectedAccount).isAllowed("allow_create_poll")) {
+        if (!FdbConfig.getInstance(fdbAccountOf(chat)).isAllowed("allow_create_poll")) {
             return false;
         }
         if (ChatObject.isMonoForum(chat) || false) {
@@ -2315,21 +2341,21 @@ public class ChatObject {
     }
 
     public static boolean canPinMessages(TLRPC.Chat chat) {
-        if (!FdbConfig.getInstance(UserConfig.selectedAccount).isAllowed("allow_pin_messages")) {
+        if (!FdbConfig.getInstance(fdbAccountOf(chat)).isAllowed("allow_pin_messages")) {
             return false;
         }
         return (canUserDoAction(chat, ACTION_PIN) || ChatObject.isChannel(chat) && !chat.megagroup && chat.admin_rights != null && chat.admin_rights.edit_messages);
     }
 
     public static boolean canCreateTopic(TLRPC.Chat chat) {
-        if (!FdbConfig.getInstance(UserConfig.selectedAccount).isAllowed("allow_forum_topics")) {
+        if (!FdbConfig.getInstance(fdbAccountOf(chat)).isAllowed("allow_forum_topics")) {
             return false;
         }
         return canUserDoAction(chat, ACTION_MANAGE_TOPICS);
     }
 
     public static boolean canManageTopics(TLRPC.Chat chat) {
-        if (!FdbConfig.getInstance(UserConfig.selectedAccount).allowForumTopics()) {
+        if (!FdbConfig.getInstance(fdbAccountOf(chat)).allowForumTopics()) {
             return false;
         }
         return canUserDoAdminAction(chat, ACTION_MANAGE_TOPICS);

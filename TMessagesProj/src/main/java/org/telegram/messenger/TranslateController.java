@@ -1888,6 +1888,17 @@ public class TranslateController extends BaseController {
     private final HashSet<StoryKey> detectingStories = new HashSet<>();
     private final HashSet<StoryKey> translatingStories = new HashSet<>();
 
+    // FDB: StoriesStorage.putStoryInternal() writes SQLite synchronously; never call it on the UI thread.
+    private void putStoryOnStorageQueue(TL_stories.StoryItem storyItem) {
+        if (storyItem == null) {
+            return;
+        }
+        final long dialogId = storyItem.dialogId;
+        getMessagesStorage().getStorageQueue().postRunnable(() ->
+            getMessagesController().getStoriesController().getStoriesStorage().putStoryInternal(dialogId, storyItem)
+        );
+    }
+
     // ensure dialogId in storyItem is valid
     public void detectStoryLanguage(TL_stories.StoryItem storyItem) {
         if (storyItem == null || storyItem.detectedLng != null || storyItem.caption == null || storyItem.caption.length() == 0 || !LanguageDetector.hasSupport()) {
@@ -1902,11 +1913,11 @@ public class TranslateController extends BaseController {
 
         LanguageDetector.detectLanguage(storyItem.caption, lng -> AndroidUtilities.runOnUIThread(() -> {
             storyItem.detectedLng = lng;
-            getMessagesController().getStoriesController().getStoriesStorage().putStoryInternal(storyItem.dialogId, storyItem);
+            putStoryOnStorageQueue(storyItem);
             detectingStories.remove(key);
         }), err -> AndroidUtilities.runOnUIThread(() -> {
             storyItem.detectedLng = UNKNOWN_LANGUAGE;
-            getMessagesController().getStoriesController().getStoriesStorage().putStoryInternal(storyItem.dialogId, storyItem);
+            putStoryOnStorageQueue(storyItem);
             detectingStories.remove(key);
         }));
     }
@@ -1956,7 +1967,7 @@ public class TranslateController extends BaseController {
                     AndroidUtilities.runOnUIThread(() -> {
                         storyItem.translatedLng = toLang;
                         storyItem.translatedText = null;
-                        getMessagesController().getStoriesController().getStoriesStorage().putStoryInternal(storyItem.dialogId, storyItem);
+                        putStoryOnStorageQueue(storyItem);
                         translatingStories.remove(key);
                         if (done != null) {
                             done.run();
@@ -1968,7 +1979,7 @@ public class TranslateController extends BaseController {
                 AndroidUtilities.runOnUIThread(() -> {
                     storyItem.translatedLng = toLang;
                     storyItem.translatedText = TranslateAlert2.preprocess(text, textWithEntities);
-                    getMessagesController().getStoriesController().getStoriesStorage().putStoryInternal(storyItem.dialogId, storyItem);
+                    putStoryOnStorageQueue(storyItem);
                     translatingStories.remove(key);
                     if (done != null) {
                         done.run();
@@ -1978,7 +1989,7 @@ public class TranslateController extends BaseController {
                 AndroidUtilities.runOnUIThread(() -> {
                     storyItem.translatedLng = toLang;
                     storyItem.translatedText = null;
-                    getMessagesController().getStoriesController().getStoriesStorage().putStoryInternal(storyItem.dialogId, storyItem);
+                    putStoryOnStorageQueue(storyItem);
                     translatingStories.remove(key);
                     if (done != null) {
                         done.run();
