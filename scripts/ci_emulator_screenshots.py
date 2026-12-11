@@ -695,24 +695,16 @@ def main() -> int:
         key_back(wait=0.8)
         back_to_chat_list()
 
-        # 1v1 chat via deeplink + send a clean ASCII message so chat has fresh visible bubbles
+        # 1v1 chat via deeplink (leave compose box empty so the right button stays the Mic button!)
         deeplink(f"fdb://resolve?domain={peer_user}", wait=3.5)
-        tap(input_xy[0], input_xy[1], wait=0.8)
-        run_adb(["shell", "input", "text", "Hello%sFaDianBao%sv4.0.5"])
-        time.sleep(0.6)
-        key_back(wait=0.6)
-        tap(mic_xy[0], mic_xy[1], wait=2.0)
-        shot("private_chat", f"与 @{peer_user} 的单聊（文本 / 贴纸 / 语音消息气泡）", dump=False, check_ampm=False)
+        shot("private_chat", f"与 @{peer_user} 的单聊（贴纸 / 防撤回 / 语音消息气泡）", dump=False, check_ampm=False)
 
-        # Emoji panel + Sticker panel (swipe left twice: Emoji -> GIFs -> Stickers)
+        # Emoji panel + Sticker panel (tap the '贴纸' pill inside bottom floating tab bar)
         tap(emoji_xy[0], emoji_xy[1], wait=2.0)
         shot("emoji_panel", "点击表情按钮 → 表情面板", dump=False)
-        panel_y = int(h * 0.78)
-        run_adb(["shell", "input", "swipe", str(int(w * 0.85)), str(panel_y), str(int(w * 0.15)), str(panel_y), "260"])
-        time.sleep(0.8)
-        run_adb(["shell", "input", "swipe", str(int(w * 0.85)), str(panel_y), str(int(w * 0.15)), str(panel_y), "260"])
-        time.sleep(1.8)
-        shot("sticker_panel", "切换到贴纸面板（本地内置 282 枚动态贴纸 0ms 秒开）", dump=False)
+        sticker_pill_xy = (int(w * 0.665), h - nav_bar_h - int(dp * 26))
+        tap(sticker_pill_xy[0], sticker_pill_xy[1], wait=2.0)
+        shot("sticker_panel", "点击贴纸标签 → 贴纸面板（本地内置 282 枚动态贴纸 0ms 秒开）", dump=False)
         key_back(wait=1.0)
         shot("chat_panel_closed_back", "按返回收起表情面板（仍停留在聊天页）", dump=False)
 
@@ -727,7 +719,7 @@ def main() -> int:
         time.sleep(2.5)
         shot("voice_sent", "松手后语音消息已发送", dump=False)
 
-        # Offline voice → kept after app restart
+        # Offline voice → kept after app restart (reopen via chat list row since resolveUsername needs network)
         set_airplane(True)
         proc = hold_async(mic_xy[0], mic_xy[1], 3000)
         try:
@@ -739,15 +731,16 @@ def main() -> int:
         run_adb(["shell", "am", "force-stop", PKG])
         time.sleep(1.5)
         run_adb(["shell", "am", "start", "-W", "-n", LAUNCH_ACTIVITY], timeout=30)
-        time.sleep(3.0)
-        deeplink(f"fdb://resolve?domain={peer_user}", wait=3.0)
+        time.sleep(3.5)
+        if not tap_text(["测试二号", peer_user], wait=3.0):
+            tap(int(w * 0.45), action_bar_y + int(dp * 115), wait=3.0)
         shot("voice_offline_persisted_after_restart", "重启应用后断网语音仍保留在聊天中", dump=False)
         set_airplane(False)
         wait_for_network(20)
         shot("voice_resent_after_reconnect", "恢复网络后自动补发语音", dump=False)
 
-        # Long-press context menu + multi-select
-        long_press(last_bubble_xy[0], last_bubble_xy[1], ms=900, wait=1.5)
+        # Long-press a text/anti-recall bubble (well above voice play button) → context menu + multi-select
+        long_press(int(w * 0.55), int(h * 0.70), ms=900, wait=1.5)
         shot("message_context_menu", "长按消息 → 操作菜单（复制 / 转发 / 选择 / 删除）", dump=False)
         root = dump_ui_xml()
         if tap_text(["选择"], wait=1.2, root=root):
@@ -756,18 +749,28 @@ def main() -> int:
         else:
             key_back(wait=1.0)
             shot("multi_select_mode", "关闭菜单后的聊天页", dump=False)
-        key_back(wait=1.0)
         back_to_chat_list()
         shot("back_to_chat_list", "从聊天页按返回 → 回到聊天列表")
+
+        # Group chat + Group info (open 发电报在线测试群 directly from member chat list)
+        root = dump_ui_xml()
+        opened_grp = tap_text(["发电报在线测试群", "测试群"], wait=3.0, root=root)
+        if opened_grp:
+            shot("group_chat", "群聊界面（3天定时 / 群投票 / 群消息）", dump=False)
+            tap(chat_header_xy[0], chat_header_xy[1], wait=2.5)
+            shot("group_info", "群组资料页（成员列表 / 群设置）")
+            back_to_chat_list()
+        else:
+            shot("group_info", "聊天列表中未找到群组（跳过群资料）")
 
         # Peer profiles (member view – phone hidden when peer privacy forbids; avoid duplicates)
         first_profile = remark_user if remark_user != test_user else peer_user
         second_profile = peer_user if first_profile != peer_user else (admin_user or peer_user)
         deeplink(f"fdb://resolve?domain={first_profile}&profile=1", wait=3.5)
-        shot("member_view_peer_profile", f"普通成员查看 @{first_profile} 资料（对方隐私隐藏手机号时不显示号码）")
+        shot("member_view_peer_profile", f"普通成员查看 @{first_profile} 资料页")
         key_back(wait=1.0)
         deeplink(f"fdb://resolve?domain={second_profile}&profile=1", wait=3.5)
-        shot("member_view_peer_profile_2", f"普通成员查看 @{second_profile} 资料页")
+        shot("member_view_peer_profile_2", f"普通成员查看 @{second_profile} 资料（对方隐私隐藏手机号时不显示号码）")
         key_back(wait=1.0)
 
         # Settings + sub-pages via deeplinks
@@ -793,11 +796,10 @@ def main() -> int:
         swipe_up(w, h, wait=0.9)
         swipe_up(w, h, wait=0.9)
         swipe_up(w, h, wait=0.9)
-        shot("about_version_footer", "设置底部：发电报 Android 版 v4.0.5")
-        if find_and_tap_row(w, h, ["检查发电报版本更新"], max_scrolls=3, wait=2.5):
+        footer_root = shot("about_version_footer", "设置底部：发电报 Android 版 v4.0.5")
+        if tap_text(["检查发电报版本更新"], wait=2.5, root=footer_root):
             shot("update_check", "点击检查更新后的结果提示")
             key_back(wait=0.8)
-        key_back(wait=1.0)
         back_to_chat_list()
 
     # ── C. Admin account ───────────────────────────────────────────────────
@@ -828,40 +830,21 @@ def main() -> int:
         tap(overflow_xy[0], overflow_xy[1], wait=1.4)
         shot("chat_header_menu", "聊天右上角更多菜单", dump=False)
         key_back(wait=0.8)
-        key_back(wait=1.0)
         back_to_chat_list()
 
         deeplink("fdb://settings", wait=2.5)
         shot("admin_settings_invite_code", "管理员设置页：专属 6 位邀请码")
         deeplink("fdb://settings/username", wait=2.5)
         shot("admin_username_editable", "管理员用户名页：可修改（不受一次性锁定限制）")
-        key_back(wait=1.0)
-        key_back(wait=1.0)
         back_to_chat_list()
-
-        # Group info: open the first group-looking dialog if any
-        root = dump_ui_xml()
-        group_row = None
-        for elem in (root.iter("node") if root is not None else []):
-            t = elem.attrib.get("text", "") + elem.attrib.get("content-desc", "")
-            if "群" in t and "搜索" not in t:
-                group_row = elem
-                break
-        if group_row is not None and tap_node(group_row, wait=3.0):
-            tap(chat_header_xy[0], chat_header_xy[1], wait=2.5)
-            shot("group_info", "群组资料页（成员列表 / 群设置）")
-            key_back(wait=1.0)
-            key_back(wait=1.0)
-        else:
-            shot("group_info", "聊天列表中未找到群组（跳过群资料）")
 
     (out_dir / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
 
     valid_count = sum(1 for item in manifest if item["valid_png"])
     total_leaks = sum(len(item.get("ui_leaks", [])) for item in manifest)
     print(f"[DONE] Captured {valid_count}/{len(manifest)} valid PNG screenshots in {out_dir} (ui_leaks={total_leaks})")
-    if valid_count < 25:
-        print(f"[ERROR] Too few valid screenshots captured ({valid_count} < 25)!", file=sys.stderr)
+    if valid_count < 30:
+        print(f"[ERROR] Too few valid screenshots captured ({valid_count} < 30)!", file=sys.stderr)
         return 1
     return 0
 

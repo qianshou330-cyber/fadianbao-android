@@ -969,8 +969,11 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
     private EditText makeMinimalInput(Context context, String hint, int inputType) {
         EditText et = new EditText(context);
         et.setHint(hint);
-        et.setInputType(inputType);
         et.setSingleLine(true);
+        et.setInputType(inputType);
+        if ((inputType & InputType.TYPE_TEXT_VARIATION_PASSWORD) == InputType.TYPE_TEXT_VARIATION_PASSWORD) {
+            et.setTransformationMethod(android.text.method.PasswordTransformationMethod.getInstance());
+        }
         et.setTextColor(colorText);
         et.setHintTextColor(colorMutedText);
         et.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15.5f);

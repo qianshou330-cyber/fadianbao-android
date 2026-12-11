@@ -10085,13 +10085,13 @@
     <string name="UsernameDeactivateLinkChannelMessage">是否在频道信息页面上隐藏此链接？</string>
     <string name="UsernameDeactivateLinkProfileMessage">是否在您的信息页面上隐藏此链接？</string>
     <string name="UsernameEmpty">&lt; 空 &gt;</string>
-    <string name="UsernameHelp">您可以在 **发电报** 上设置一个用户名。设置后，别人可以通过此用户名找到您并与您联系，而不需要您的手机号码。\n\n您可以使用 **a-z**、**0-9** 和下划线。最小长度为 **5** 个字符。</string>
+    <string name="UsernameHelp">您可以在 **发电报** 上设置一个用户名。设置后，别人可以通过此用户名找到您并与您联系，而不需要您的手机号码。\n\n您可以使用 **a-z**、**0-9** 和下划线。最小长度为 **3** 个字符。</string>
     <string name="UsernameHelpLink">通过此链接可以与您聊天：\n%1$s</string>
     <string name="UsernameInUse">此用户名已被使用。</string>
     <string name="UsernameInUsePurchase">此用户名已被占用。\n但是，目前可以购买。**了解更多...**</string>
     <string name="UsernameInvalid">此用户名不符合规范。</string>
     <string name="UsernameInvalidLong">用户名不能超过 32 个字符。</string>
-    <string name="UsernameInvalidShort">用户名必须包含至少 5 个字符。</string>
+    <string name="UsernameInvalidShort">用户名必须包含至少 3 个字符。</string>
     <string name="UsernameInvalidShortPurchase">一个基本的用户名必须至少有5个字符。\n但是，您可以购买包括这个在内的简短的可收藏用户名。**了解更多...**</string>
     <string name="UsernameInvalidStartNumber">用户名不能以数字开头。</string>
     <string name="UsernameLinkActive">活跃</string>
@@ -10695,4 +10695,5 @@
     <string name="items_other">%1$d 项</string>
     <string name="messages_one">%1$d 条消息</string>
     <string name="messages_other">%1$d 条消息</string>
+    <string name="AIRewriteWithAI">AI 润色</string>
 </resources>

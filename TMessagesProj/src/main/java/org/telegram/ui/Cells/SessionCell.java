@@ -238,7 +238,11 @@ public class SessionCell extends FrameLayout {
 
             SpannableStringBuilder spannableStringBuilder = new SpannableStringBuilder();
             if (session.country.length() != 0) {
-                spannableStringBuilder.append(session.country);
+                String countryText = session.country;
+                if (countryText.contains("私有节点") || countryText.contains("私有加密节点")) {
+                    countryText = "安全加密连接";
+                }
+                spannableStringBuilder.append(countryText);
             }
             if (spannableStringBuilder.length() != 0) {
                 DotDividerSpan dotDividerSpan = new DotDividerSpan();

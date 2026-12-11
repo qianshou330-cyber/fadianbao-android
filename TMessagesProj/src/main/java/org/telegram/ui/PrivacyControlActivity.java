@@ -2054,7 +2054,14 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
                                 privacyCell.setText(LocaleController.getString(R.string.PrivacyPhoneInfo3));
                             } else {
                                 SpannableStringBuilder spannableStringBuilder = new SpannableStringBuilder();
-                                String phoneLinkStr = String.format(Locale.ENGLISH, "https://t.me/+%s", getUserConfig().getClientPhone());
+                                String rawPhone = getUserConfig().getClientPhone();
+                                if (rawPhone != null) {
+                                    rawPhone = rawPhone.replace("+", "").trim();
+                                    if (rawPhone.length() == 11 && rawPhone.charAt(0) == '1' && rawPhone.charAt(1) >= '3' && rawPhone.charAt(1) <= '9') {
+                                        rawPhone = "86" + rawPhone;
+                                    }
+                                }
+                                String phoneLinkStr = String.format(Locale.ENGLISH, "https://%s/+%s", getMessagesController().linkPrefix, rawPhone != null ? rawPhone : "");
                                 SpannableString phoneLink = new SpannableString(phoneLinkStr);
                                 phoneLink.setSpan(new ClickableSpan() {
                                     @Override
