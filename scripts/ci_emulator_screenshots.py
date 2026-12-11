@@ -1,19 +1,22 @@
 #!/usr/bin/env python3
 """
 Automated KVM Android Emulator interactive screenshot & smoke verification harness
-for FaDianBao v4.0.5 (com.fadianbao.im).
+for FaDianBao v4.0.6 (com.fadianbao.im).
 
-Round 5: >= 30 screenshots covering every key button / click / back / interaction state:
-login phone, OTP, password login, chat list, search, 1v1 chat, sticker & emoji panels,
-voice recording (+ offline voice kept after restart), long-press context menu, multi-select,
-peer profile (phone hidden for members), username one-time lock, settings sub-pages
-(privacy / phone privacy / language / data / notifications / devices / themes),
+Round 6: >= 35 screenshots covering every key button / click / back / interaction state:
+animated Lottie login logo (Style 3: Soar Flyby), login phone, OTP, password login,
+chat list, chat list more menu (calls hidden + Mini App menu item visible), search,
+1v1 chat & header menu (voice/video calls hidden), official 777000 Service Notifications,
+sticker & emoji panels, voice recording (+ offline voice kept after restart),
+long-press context menu, multi-select, peer profile (phone hidden for members + calls hidden),
+username one-time lock, settings sub-pages (privacy / phone privacy / language / data /
+notifications + keep-alive battery optimization helper / devices / themes),
 about & update, back navigation, admin view with contact remark & note, edit contact,
 protected-content chat, admin invite code and group info.
 
 Navigation prefers `am start -d fdb://...` deeplinks (fdb:// is mapped to tg:// internally).
-uiautomator dumps are skipped on Lottie-heavy screens (OTP, sticker tray, chat bubbles)
-because live 60fps animations keep the accessibility idle-wait busy.
+uiautomator dumps are skipped or fast-timed-out on Lottie-heavy screens (login logo, OTP,
+sticker tray, chat bubbles) because live 60fps animations keep the accessibility idle-wait busy.
 `adb input text` is only ever used with ASCII.
 
 Reads ALL credentials strictly from environment variables (GitHub Secrets):
@@ -102,18 +105,18 @@ def get_display_metrics() -> tuple[int, int, float, int, int]:
     return w, h, dp, status_bar_h, nav_bar_h
 
 
-def dump_ui_xml() -> Optional[ET.Element]:
-    for attempt in range(2):
+def dump_ui_xml(*, timeout_sec: int = 9, attempts: int = 2) -> Optional[ET.Element]:
+    for attempt in range(attempts):
         cmd = ["shell", "uiautomator", "dump"]
         if attempt == 1:
             cmd.append("--compressed")
         cmd.append("/sdcard/window_dump.xml")
         try:
-            run_adb(cmd, timeout=9)
+            run_adb(cmd, timeout=timeout_sec)
             res = run_adb(["exec-out", "cat", "/sdcard/window_dump.xml"], timeout=10)
         except subprocess.TimeoutExpired:
             # Live 60fps .tgs Lottie animations keep Accessibility idle-wait busy; return None so caller uses fallback coords.
-            time.sleep(0.5)
+            time.sleep(0.3)
             continue
         xml_text = (res.stdout or "").strip()
         if xml_text.startswith("<?xml") or xml_text.startswith("<hierarchy"):
@@ -121,7 +124,7 @@ def dump_ui_xml() -> Optional[ET.Element]:
                 return ET.fromstring(xml_text)
             except ET.ParseError:
                 pass
-        time.sleep(0.8)
+        time.sleep(0.5)
     return None
 
 
@@ -314,6 +317,16 @@ def escape_adb_text(value: str) -> str:
     return "".join(out)
 
 
+def input_at_xy(x: int, y: int, value: str) -> None:
+    tap(x, y, wait=0.6)
+    run_adb(["shell", "input", "keyevent", "123"])  # MOVE_END
+    run_adb(["shell", "input", "keycombination", "113", "29"])  # Ctrl+A
+    run_adb(["shell", "input", "keyevent", "67"])  # DEL
+    escaped = escape_adb_text(value)
+    run_adb(["shell", "input", "text", escaped])
+    time.sleep(0.5)
+
+
 def input_into_node(node: Optional[ET.Element], value: str) -> bool:
     if not tap_node(node, wait=0.6):
         return False
@@ -328,7 +341,7 @@ def input_into_node(node: Optional[ET.Element], value: str) -> bool:
 
 def dismiss_system_popups() -> None:
     for _ in range(3):
-        root = dump_ui_xml()
+        root = dump_ui_xml(timeout_sec=4, attempts=1)
         if root is None:
             return
         for label in ("允许", "始终允许", "仅在使用该应用时允许", "Allow", "While using the app", "OK", "确定", "继续"):
@@ -392,57 +405,81 @@ def launch_app(clear_data: bool = False) -> None:
     dismiss_system_popups()
 
 
-def switch_to_password_login() -> bool:
-    root = dump_ui_xml()
-    # Already on password page?
-    if find_node(root, text_contains="返回手机号验证码登录") is not None:
-        return True
-    toggle = first_node(
-        find_node(root, text_exact="使用账号密码登录"),
-        find_node(root, text_contains="账号密码登录"),
-    )
-    if tap_node(toggle, wait=1.0):
-        return True
-    return False
+def login_coords(w: int, status_bar_h: int, dp: float) -> dict[str, tuple[int, int]]:
+    """Exact dp-computed fallback coordinates matching FdbLoginActivity.java layout."""
+    cx = w // 2
+    return {
+        "phone_input": (cx, status_bar_h + int(dp * 269)),
+        "phone_next": (cx, status_bar_h + int(dp * 406)),
+        "switch_to_pw": (cx, status_bar_h + int(dp * 470)),
+        "pw_user": (cx, status_bar_h + int(dp * 269)),
+        "pw_pass": (cx, status_bar_h + int(dp * 333)),
+        "pw_submit": (cx, status_bar_h + int(dp * 405)),
+    }
 
 
-def login_with_credentials(username: str, password: str, w: int, h: int) -> bool:
-    switch_to_password_login()
-    root = dump_ui_xml()
+def switch_to_password_login(w: int = 1080, status_bar_h: int = 100, dp: float = 2.625) -> bool:
+    root = dump_ui_xml(timeout_sec=4, attempts=1)
+    if root is not None:
+        # Already on password page?
+        if find_node(root, text_contains="返回手机号验证码登录") is not None:
+            return True
+        toggle = first_node(
+            find_node(root, text_exact="使用账号密码登录"),
+            find_node(root, text_contains="账号密码登录"),
+        )
+        if tap_node(toggle, wait=1.2):
+            return True
+    # Fallback when 60fps Lottie login logo blocks uiautomator idle-wait
+    coords = login_coords(w, status_bar_h, dp)
+    tap(coords["switch_to_pw"][0], coords["switch_to_pw"][1], wait=1.2)
+    return True
+
+
+def login_with_credentials(
+    username: str,
+    password: str,
+    w: int,
+    h: int,
+    status_bar_h: int = 100,
+    dp: float = 2.625,
+) -> bool:
+    switch_to_password_login(w, status_bar_h, dp)
+    coords = login_coords(w, status_bar_h, dp)
+    root = dump_ui_xml(timeout_sec=4, attempts=1)
 
     user_field = first_node(
         find_node(root, text_contains="账号", class_name="android.widget.EditText"),
         find_node(root, text_contains="用户名", class_name="android.widget.EditText"),
         find_node(root, class_name="android.widget.EditText", index=0),
     )
-    pass_field = first_node(
-        find_node(root, text_contains="密码", class_name="android.widget.EditText"),
-        find_node(root, class_name="android.widget.EditText", index=1),
-    )
-    if user_field is None or pass_field is None:
-        print("[WARN] Could not locate password login input fields")
-        return False
+    if user_field is not None:
+        input_into_node(user_field, username)
+    else:
+        input_at_xy(coords["pw_user"][0], coords["pw_user"][1], username)
 
-    input_into_node(user_field, username)
-    root = dump_ui_xml()
+    root = dump_ui_xml(timeout_sec=4, attempts=1)
     pass_field = first_node(
         find_node(root, text_contains="密码", class_name="android.widget.EditText"),
         find_node(root, class_name="android.widget.EditText", index=1),
     )
-    input_into_node(pass_field, password)
+    if pass_field is not None:
+        input_into_node(pass_field, password)
+    else:
+        input_at_xy(coords["pw_pass"][0], coords["pw_pass"][1], password)
+
     # Hide soft keyboard so submit button is clearly tappable
     key_back(wait=0.8)
-    root = dump_ui_xml()
+    root = dump_ui_xml(timeout_sec=4, attempts=1)
     btn = first_node(
         find_node(root, text_exact="登录"),
         find_node(root, text_contains="立即登录"),
     )
     if not tap_node(btn, wait=5.0):
-        run_adb(["shell", "input", "keyevent", "66"])
-        time.sleep(5.0)
+        tap(coords["pw_submit"][0], coords["pw_submit"][1], wait=5.0)
     dismiss_system_popups()
     for _ in range(20):
-        root = dump_ui_xml()
+        root = dump_ui_xml(timeout_sec=5, attempts=1)
         texts = collect_texts(root)
         if texts and not any(
             t in ("登录", "正在登录...", "使用账号密码登录", "下一步", "正在发送验证码...")
@@ -452,7 +489,7 @@ def login_with_credentials(username: str, password: str, w: int, h: int) -> bool
             print("[INFO] Login succeeded and transitioned to main UI")
             return True
         time.sleep(1.5)
-    print("[WARN] Still on login screen after submit; texts=", collect_texts(dump_ui_xml())[:10])
+    print("[WARN] Still on login screen after submit; texts=", collect_texts(dump_ui_xml(timeout_sec=4, attempts=1))[:10])
     return False
 
 
@@ -624,24 +661,33 @@ def main() -> int:
     last_bubble_xy = (int(w * 0.65), chat_bar_y - int(dp * 72))
 
     # ── A. Login flow (logged out) ─────────────────────────────────────────
+    coords = login_coords(w, status_bar_h, dp)
     launch_app(clear_data=True)
-    shot("login_phone_cold_launch", "冷启动 +86 手机号登录页（零 IP / 零技术术语）")
+    # Login page now plays 60fps Lottie logo (Style 3: Soar Flyby); capture two frames 1.1s apart.
+    shot("login_phone_cold_launch", "冷启动 +86 手机号登录页（动态 Lottie 徽标首帧 / 零 IP / 零技术术语）", dump=False)
+    time.sleep(1.1)
+    shot("login_phone_logo_anim_motion", "登录页动态 Lottie 徽标（凌空掠影·纸翼巡航 1.1s 连续动画帧）", dump=False)
 
-    root = dump_ui_xml()
+    root = dump_ui_xml(timeout_sec=4, attempts=1)
     phone_input = first_node(
         find_node(root, text_contains="手机号", class_name="android.widget.EditText"),
         find_node(root, class_name="android.widget.EditText", index=0),
     )
     if phone_input is not None:
         input_into_node(phone_input, "13800138000")
-        key_back(wait=0.6)
-    shot("login_phone_typed", "输入 11 位手机号后（下一步按钮可点）")
+    else:
+        input_at_xy(coords["phone_input"][0], coords["phone_input"][1], "13800138000")
+    key_back(wait=0.6)
+    shot("login_phone_typed", "输入 11 位手机号后（下一步按钮可点）", dump=False)
 
-    root = dump_ui_xml()
+    root = dump_ui_xml(timeout_sec=4, attempts=1)
     tapped_next = tap_node(
         first_node(find_node(root, text_exact="下一步"), find_node(root, text_contains="下一步")),
         wait=4.0,
     )
+    if not tapped_next:
+        tap(coords["phone_next"][0], coords["phone_next"][1], wait=4.0)
+        tapped_next = True
     # Skip uiautomator dump here: OTP page has a 60fps Lottie animation that stalls idle-wait.
     shot("login_otp_step2", "第 2 步 6 格验证码页（倒计时 + 动画）" if tapped_next else "未找到下一步按钮", dump=False)
 
@@ -650,47 +696,56 @@ def main() -> int:
         # tapping top-left back arrow (or a second back) returns to the +86 phone step.
         key_back(wait=0.8)
         tap(int(w * 0.09), action_bar_y, wait=1.5)
-        for _ in range(2):
-            if find_node(dump_ui_xml(), text_contains="账号密码登录") is not None:
-                break
-            key_back(wait=1.2)
-    shot("login_otp_back_to_phone", "验证码页按返回 → 回到手机号页（保留已填号码）")
+    shot("login_otp_back_to_phone", "验证码页按返回 → 回到手机号页（保留已填号码）", dump=False)
 
-    toggled_pw = switch_to_password_login()
-    shot("login_password_mode", "切换到账号密码登录" if toggled_pw else "未找到账号密码登录入口")
+    toggled_pw = switch_to_password_login(w, status_bar_h, dp)
+    shot("login_password_mode", "切换到账号密码登录（动态 Lottie 徽标）" if toggled_pw else "未找到账号密码登录入口", dump=False)
 
     if toggled_pw:
-        root = dump_ui_xml()
+        root = dump_ui_xml(timeout_sec=4, attempts=1)
         uf = find_node(root, class_name="android.widget.EditText", index=0)
         if uf is not None:
             input_into_node(uf, "demo_user")
-        root = dump_ui_xml()
+        else:
+            input_at_xy(coords["pw_user"][0], coords["pw_user"][1], "demo_user")
+        root = dump_ui_xml(timeout_sec=4, attempts=1)
         pf = first_node(
             find_node(root, text_contains="密码", class_name="android.widget.EditText"),
             find_node(root, class_name="android.widget.EditText", index=1),
         )
         if pf is not None:
             input_into_node(pf, "WrongPass000")
-            key_back(wait=0.6)
-        shot("login_password_typed", "账号密码页输入后状态（账号明文 + 密码圆点隐藏）")
-        if pf is not None:
-            tap_text(["登录", "立即登录"], wait=2.5)
-        shot("login_password_error", "账号密码登录错误提示（纯简体中文、无技术术语）")
+        else:
+            input_at_xy(coords["pw_pass"][0], coords["pw_pass"][1], "WrongPass000")
+        key_back(wait=0.6)
+        shot("login_password_typed", "账号密码页输入后状态（账号明文 + 密码圆点隐藏）", dump=False)
+        root = dump_ui_xml(timeout_sec=4, attempts=1)
+        if not tap_text(["登录", "立即登录"], wait=2.5, root=root):
+            tap(coords["pw_submit"][0], coords["pw_submit"][1], wait=2.5)
+        shot("login_password_error", "账号密码登录错误提示（纯简体中文、无技术术语）", dump=False)
 
     # ── B. Member account ──────────────────────────────────────────────────
     logged_in = False
     if test_user and test_pass:
         print("[STEP] Logging in member CI account...")
         launch_app(clear_data=True)
-        logged_in = login_with_credentials(test_user, test_pass, w, h)
+        logged_in = login_with_credentials(test_user, test_pass, w, h, status_bar_h, dp)
     elif admin_user and admin_pass:
         print("[STEP] No member account; logging in admin CI account...")
         launch_app(clear_data=True)
-        logged_in = login_with_credentials(admin_user, admin_pass, w, h)
-    time.sleep(2.5)
-    shot("chat_list", "主界面聊天列表（24 小时制）" if logged_in else "未登录（未配置测试账号）", check_ampm=True)
+        logged_in = login_with_credentials(admin_user, admin_pass, w, h, status_bar_h, dp)
+    time.sleep(3.0)
+    shot("chat_list", "主界面聊天列表（24 小时制 / 777000 发电报服务通知）" if logged_in else "未登录（未配置测试账号）", check_ampm=True)
 
     if logged_in:
+        # Round 6 check: Chat list top-right menu (Voice/Video Calls hidden + Mini App item visible)
+        tap(overflow_xy[0], overflow_xy[1], wait=1.8)
+        menu_root = shot("chat_list_more_menu_no_calls_miniapp", "聊天列表更多菜单（默认隐藏通话入口 + 展示小程序入口）")
+        menu_texts = collect_texts(menu_root)
+        calls_hidden = not any(t in ("通话", "Calls", "通话记录", "最近通话") for t in menu_texts)
+        print(f"[CHECK] chat_list_more_menu calls_hidden={calls_hidden} items={menu_texts[:12]}")
+        key_back(wait=0.9)
+
         # Search
         root = dump_ui_xml()
         if not tap_text(["搜索聊天", "搜索"], wait=1.5, root=root):
@@ -702,9 +757,18 @@ def main() -> int:
         key_back(wait=0.8)
         back_to_chat_list()
 
+        # Round 6 check: Official 777000 Service Notifications chat (发电报服务通知)
+        deeplink("fdb://openmessage?user_id=777000", wait=3.0)
+        shot("service_notifications_777000", "官方 777000 发电报服务通知（中文标题与通知消息）", dump=False)
+        back_to_chat_list()
+
         # 1v1 chat via deeplink (leave compose box empty so the right button stays the Mic button!)
         deeplink(f"fdb://resolve?domain={peer_user}", wait=3.5)
-        shot("private_chat", f"与 @{peer_user} 的单聊（贴纸 / 防撤回 / 语音消息气泡）", dump=False, check_ampm=False)
+        shot("private_chat", f"与 @{peer_user} 的单聊（无顶部通话图标 / 贴纸 / 防撤回 / 语音消息气泡）", dump=False, check_ampm=False)
+        # Round 6 check: 1v1 chat header menu (voice/video call entries hidden by default)
+        tap(overflow_xy[0], overflow_xy[1], wait=1.4)
+        shot("private_chat_more_menu_no_calls", "单聊右上角菜单（默认隐藏语音通话 / 视频通话）", dump=False)
+        key_back(wait=0.8)
 
         # Emoji panel + Sticker panel (tap the '贴纸' pill inside bottom floating tab bar)
         tap(emoji_xy[0], emoji_xy[1], wait=2.0)
@@ -776,17 +840,17 @@ def main() -> int:
         if opened_grp:
             shot("group_chat", "群聊界面（发电报在线测试群）", dump=False)
             tap(chat_header_xy[0], chat_header_xy[1], wait=2.5)
-            shot("group_info", "群组资料页（成员列表 / 群设置）")
+            shot("group_info", "群组资料页（成员列表 / 群设置 / 隐藏群组语音通话）")
             back_to_chat_list()
 
-        # Peer profiles (member view – phone hidden when peer privacy forbids; avoid duplicates)
+        # Peer profiles (member view – phone hidden when peer privacy forbids + calls hidden)
         first_profile = remark_user if remark_user != test_user else peer_user
         second_profile = peer_user if first_profile != peer_user else (admin_user or peer_user)
         deeplink(f"fdb://resolve?domain={first_profile}&profile=1", wait=3.5)
-        shot("member_view_peer_profile", f"普通成员查看 @{first_profile} 资料页")
+        shot("member_view_peer_profile", f"普通成员查看 @{first_profile} 资料页（无通话按钮）")
         key_back(wait=1.0)
         deeplink(f"fdb://resolve?domain={second_profile}&profile=1", wait=3.5)
-        shot("member_view_peer_profile_2", f"普通成员查看 @{second_profile} 资料（对方隐私隐藏手机号时不显示号码）")
+        shot("member_view_peer_profile_2", f"普通成员查看 @{second_profile} 资料（隐藏手机号与通话按钮）")
         key_back(wait=1.0)
 
         # Settings + sub-pages via deeplinks
@@ -806,16 +870,20 @@ def main() -> int:
         ):
             deeplink(url, wait=2.5)
             shot(slug, note)
+            if slug == "notifications":
+                swipe_up(w, h, wait=0.9)
+                swipe_up(w, h, wait=0.9)
+                shot("notifications_keepalive_battery", "通知设置底部（保活推送默认开启 + 允许后台保活电池优化入口）")
             key_back(wait=1.0)
 
         deeplink("fdb://settings", wait=2.0)
         swipe_up(w, h, wait=0.9)
         swipe_up(w, h, wait=0.9)
         swipe_up(w, h, wait=0.9)
-        footer_root = shot("about_version_footer", "设置底部：发电报 Android 版 v4.0.5")
+        footer_root = shot("about_version_footer", "设置底部：发电报 Android 版 v4.0.6")
         if not tap_text(["检查发电报版本更新"], wait=2.4, root=footer_root):
             tap(int(w * 0.50), int(h * 0.87), wait=2.4)
-        shot("update_check", "点击检查更新后的结果提示（当前版本已是最新 v4.0.5）", dump=False)
+        shot("update_check", "点击检查更新后的结果提示（当前版本已是最新 v4.0.6）", dump=False)
         back_to_chat_list()
 
     # ── C. Admin account ───────────────────────────────────────────────────
@@ -823,7 +891,7 @@ def main() -> int:
     if admin_user and admin_pass and admin_user != test_user:
         print("[STEP] Relogging with CI admin account...")
         launch_app(clear_data=True)
-        admin_logged_in = login_with_credentials(admin_user, admin_pass, w, h)
+        admin_logged_in = login_with_credentials(admin_user, admin_pass, w, h, status_bar_h, dp)
         time.sleep(2.5)
         shot("admin_chat_list", "管理员账号聊天列表" if admin_logged_in else "管理员登录失败", check_ampm=True)
 

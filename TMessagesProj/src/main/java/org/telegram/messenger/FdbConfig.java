@@ -58,11 +58,17 @@ public class FdbConfig {
     private static final String KEY_SERVER_HOST = "mtproto_host";
     private static final String KEY_SERVER_PORT = "mtproto_port";
     private static final String KEY_PUBLIC_BASE_URL = "public_base_url";
+    private static final String KEY_LOGIN_LOGO_TGS_URL = "login_logo_tgs_url";
+    private static final String KEY_LOGIN_LOGO_CACHED_URL = "login_logo_cached_url";
+    private static final String LOGIN_LOGO_CACHE_FILENAME = "fdb_login_logo.tgs";
+    private static final int LOGIN_LOGO_MAX_BYTES = 2 * 1024 * 1024;
 
     private static final FdbConfig[] INSTANCES = new FdbConfig[UserConfig.MAX_ACCOUNT_COUNT];
     private static final Set<Runnable> LISTENERS = new CopyOnWriteArraySet<>();
     private static final AtomicBoolean UPDATE_CHECK_IN_FLIGHT = new AtomicBoolean(false);
     private static final AtomicBoolean UPDATE_DOWNLOAD_IN_FLIGHT = new AtomicBoolean(false);
+    private static final AtomicBoolean PUBLIC_CONFIG_FETCH_IN_FLIGHT = new AtomicBoolean(false);
+    private static final AtomicBoolean LOGIN_LOGO_DOWNLOAD_IN_FLIGHT = new AtomicBoolean(false);
 
     // Cached values from external fdb_server.json (loaded off main thread to avoid ANR/StrictMode)
     private static volatile boolean externalJsonLoaded = false;
@@ -89,11 +95,11 @@ public class FdbConfig {
         m.put("allow_stories", true);
         m.put("allow_reactions", true);
         m.put("allow_message_translate", true);
-        // Calls & meetings (4)
-        m.put("allow_voice_call", true);
-        m.put("allow_video_call", true);
+        // Calls & meetings (4) — hidden globally by default, dynamically toggleable via appConfig
+        m.put("allow_voice_call", false);
+        m.put("allow_video_call", false);
         m.put("allow_screen_share", true);
-        m.put("allow_group_call", true);
+        m.put("allow_group_call", false);
         // Social & groups (13)
         m.put("allow_add_contact", true);
         m.put("allow_stranger_dm", false);
@@ -259,6 +265,8 @@ public class FdbConfig {
         final Map<String, String> toSaveStr = new HashMap<>();
         final Map<String, Integer> toSaveInt = new HashMap<>();
         boolean foundAny = false;
+        boolean hasLoginLogoTgsUrl = false;
+        String loginLogoTgsUrl = "";
         synchronized (this) {
             for (int i = 0, n = object.value.size(); i < n; i++) {
                 TLRPC.TL_jsonObjectValue kv = object.value.get(i);
@@ -288,6 +296,14 @@ public class FdbConfig {
                     registrationMode = ((TLRPC.TL_jsonString) kv.value).value;
                     toSaveStr.put("fdb_registration_mode", registrationMode);
                     foundAny = true;
+                } else if ("fdb_login_logo_tgs_url".equals(k)) {
+                    if (kv.value instanceof TLRPC.TL_jsonString) {
+                        loginLogoTgsUrl = ((TLRPC.TL_jsonString) kv.value).value;
+                        hasLoginLogoTgsUrl = true;
+                    } else if (kv.value instanceof TLRPC.TL_jsonNull) {
+                        loginLogoTgsUrl = "";
+                        hasLoginLogoTgsUrl = true;
+                    }
                 } else if ("fdb_username_locked".equals(k) && kv.value instanceof TLRPC.TL_jsonBool) {
                     usernameLocked = ((TLRPC.TL_jsonBool) kv.value).value;
                     toSaveBool.put("fdb_username_locked", usernameLocked);
@@ -313,6 +329,9 @@ public class FdbConfig {
                     }
                 }
             }
+        }
+        if (hasLoginLogoTgsUrl) {
+            updateLoginLogoTgsUrl(loginLogoTgsUrl);
         }
         if (foundAny) {
             Utilities.globalQueue.postRunnable(() -> {
@@ -778,6 +797,7 @@ public class FdbConfig {
         }
 
         if (endpointChanged) {
+            clearCachedLoginLogo();
             AndroidUtilities.runOnUIThread(() -> {
                 for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
                     try {
@@ -970,6 +990,270 @@ public class FdbConfig {
         ClipboardManager cm = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
         if (cm != null) {
             cm.setPrimaryClip(ClipData.newPlainText(label, text));
+        }
+    }
+
+    // ── Cloud Login Logo (.tgs / Lottie JSON) Hot-Swap & Cache ───────────────
+
+    /**
+     * Fetch /api/v1/config/public asynchronously to sync pre-login branding
+     * (including optional cloud fdb_login_logo_tgs_url) without blocking UI.
+     */
+    public static void fetchPublicConfigAsync() {
+        final String url = getPublicBaseUrl() + "/api/v1/config/public";
+        if (!isValidHttpUrl(url)) {
+            return;
+        }
+        if (!PUBLIC_CONFIG_FETCH_IN_FLIGHT.compareAndSet(false, true)) {
+            return;
+        }
+        Utilities.globalQueue.postRunnable(() -> {
+            HttpURLConnection conn = null;
+            try {
+                conn = (HttpURLConnection) new URL(url).openConnection();
+                conn.setConnectTimeout(6000);
+                conn.setReadTimeout(6000);
+                conn.setRequestMethod("GET");
+                if (conn.getResponseCode() != 200) {
+                    return;
+                }
+                StringBuilder sb = new StringBuilder();
+                try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = br.readLine()) != null) {
+                        sb.append(line);
+                        if (sb.length() > 131072) {
+                            break;
+                        }
+                    }
+                }
+                JSONObject json = new JSONObject(sb.toString());
+                JSONObject source = json;
+                if (!source.has("fdb_login_logo_tgs_url")) {
+                    JSONObject nestedData = json.optJSONObject("data");
+                    JSONObject nestedCfg = json.optJSONObject("config");
+                    if (nestedData != null && nestedData.has("fdb_login_logo_tgs_url")) {
+                        source = nestedData;
+                    } else if (nestedCfg != null && nestedCfg.has("fdb_login_logo_tgs_url")) {
+                        source = nestedCfg;
+                    }
+                }
+                if (source.has("fdb_login_logo_tgs_url")) {
+                    String logoUrl = source.isNull("fdb_login_logo_tgs_url")
+                            ? ""
+                            : source.optString("fdb_login_logo_tgs_url", "");
+                    updateLoginLogoTgsUrl(logoUrl);
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                PUBLIC_CONFIG_FETCH_IN_FLIGHT.set(false);
+                if (conn != null) {
+                    conn.disconnect();
+                }
+            }
+        });
+    }
+
+    /**
+     * Returns the locally cached cloud login logo file (context.getCacheDir()/fdb_login_logo.tgs)
+     * when a cloud URL is configured and the cached asset is present and non-empty; otherwise null.
+     */
+    public static File getCachedLoginLogoFile() {
+        Context ctx = ApplicationLoader.applicationContext;
+        if (ctx == null) {
+            return null;
+        }
+        SharedPreferences p = getServerPrefs();
+        if (p == null) {
+            return null;
+        }
+        String configuredUrl = p.getString(KEY_LOGIN_LOGO_TGS_URL, "");
+        if (TextUtils.isEmpty(configuredUrl)) {
+            return null;
+        }
+        File f = new File(ctx.getCacheDir(), LOGIN_LOGO_CACHE_FILENAME);
+        if (f.exists() && f.isFile() && f.length() > 0 && f.length() <= LOGIN_LOGO_MAX_BYTES) {
+            return f;
+        }
+        return null;
+    }
+
+    public static void clearCachedLoginLogo() {
+        SharedPreferences p = getServerPrefs();
+        if (p != null) {
+            p.edit()
+                    .remove(KEY_LOGIN_LOGO_TGS_URL)
+                    .remove(KEY_LOGIN_LOGO_CACHED_URL)
+                    .apply();
+        }
+        Utilities.globalQueue.postRunnable(() -> {
+            try {
+                Context ctx = ApplicationLoader.applicationContext;
+                if (ctx != null) {
+                    File f = new File(ctx.getCacheDir(), LOGIN_LOGO_CACHE_FILENAME);
+                    if (f.exists()) {
+                        f.delete();
+                    }
+                    File tmp = new File(ctx.getCacheDir(), LOGIN_LOGO_CACHE_FILENAME + ".tmp");
+                    if (tmp.exists()) {
+                        tmp.delete();
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        });
+    }
+
+    /**
+     * Persist and asynchronously download-and-cache an optional cloud login logo (.tgs / .json).
+     * Passing an empty string clears the cloud override so the built-in raw animation is used.
+     */
+    public static void updateLoginLogoTgsUrl(String rawUrl) {
+        String trimmed = rawUrl != null ? rawUrl.trim() : "";
+        if (TextUtils.isEmpty(trimmed)) {
+            clearCachedLoginLogo();
+            return;
+        }
+        final String resolvedUrl = resolveUpdateUrl(trimmed);
+        if (!isValidHttpUrl(resolvedUrl)) {
+            return;
+        }
+        SharedPreferences p = getServerPrefs();
+        Context ctx = ApplicationLoader.applicationContext;
+        if (p == null || ctx == null) {
+            return;
+        }
+        String alreadyCachedUrl = p.getString(KEY_LOGIN_LOGO_CACHED_URL, "");
+        File cacheFile = new File(ctx.getCacheDir(), LOGIN_LOGO_CACHE_FILENAME);
+        p.edit().putString(KEY_LOGIN_LOGO_TGS_URL, resolvedUrl).apply();
+        if (TextUtils.equals(resolvedUrl, alreadyCachedUrl)
+                && cacheFile.exists()
+                && cacheFile.isFile()
+                && cacheFile.length() > 0) {
+            return;
+        }
+        if (!LOGIN_LOGO_DOWNLOAD_IN_FLIGHT.compareAndSet(false, true)) {
+            return;
+        }
+        Utilities.globalQueue.postRunnable(() -> {
+            try {
+                if (downloadLoginLogoToCache(resolvedUrl, cacheFile)) {
+                    SharedPreferences prefs = getServerPrefs();
+                    if (prefs != null && TextUtils.equals(resolvedUrl, prefs.getString(KEY_LOGIN_LOGO_TGS_URL, ""))) {
+                        prefs.edit().putString(KEY_LOGIN_LOGO_CACHED_URL, resolvedUrl).apply();
+                    }
+                }
+            } catch (Throwable e) {
+                FileLog.e(e);
+            } finally {
+                LOGIN_LOGO_DOWNLOAD_IN_FLIGHT.set(false);
+            }
+        });
+    }
+
+    private static boolean downloadLoginLogoToCache(String urlStr, File targetFile) {
+        if (!isValidHttpUrl(urlStr) || targetFile == null) {
+            return false;
+        }
+        File tmpFile = new File(targetFile.getParentFile(), targetFile.getName() + ".tmp");
+        HttpURLConnection conn = null;
+        try {
+            String currentUrl = urlStr;
+            boolean connectedOk = false;
+            for (int redirect = 0; redirect < 5; redirect++) {
+                conn = (HttpURLConnection) new URL(currentUrl).openConnection();
+                conn.setInstanceFollowRedirects(false);
+                conn.setConnectTimeout(8000);
+                conn.setReadTimeout(12000);
+                conn.setRequestMethod("GET");
+                int code = conn.getResponseCode();
+                if (code == HttpURLConnection.HTTP_MOVED_PERM
+                        || code == HttpURLConnection.HTTP_MOVED_TEMP
+                        || code == HttpURLConnection.HTTP_SEE_OTHER
+                        || code == 307 || code == 308) {
+                    String location = conn.getHeaderField("Location");
+                    conn.disconnect();
+                    conn = null;
+                    if (TextUtils.isEmpty(location)) {
+                        return false;
+                    }
+                    String nextUrl = new URL(new URL(currentUrl), location).toString();
+                    if (!isValidHttpUrl(nextUrl)) {
+                        return false;
+                    }
+                    currentUrl = nextUrl;
+                    continue;
+                }
+                if (code != 200) {
+                    return false;
+                }
+                connectedOk = true;
+                break;
+            }
+            if (!connectedOk || conn == null) {
+                return false;
+            }
+            long contentLen = conn.getContentLengthLong();
+            if (contentLen > LOGIN_LOGO_MAX_BYTES) {
+                return false;
+            }
+            byte[] buf = new byte[8192];
+            int total = 0;
+            byte b0 = 0;
+            byte b1 = 0;
+            boolean haveHeader = false;
+            try (InputStream is = conn.getInputStream(); FileOutputStream fos = new FileOutputStream(tmpFile)) {
+                int read;
+                while ((read = is.read(buf)) != -1) {
+                    if (total + read > LOGIN_LOGO_MAX_BYTES) {
+                        tmpFile.delete();
+                        return false;
+                    }
+                    if (!haveHeader && read > 0) {
+                        if (total == 0) {
+                            b0 = buf[0];
+                            if (read >= 2) {
+                                b1 = buf[1];
+                                haveHeader = true;
+                            }
+                        } else if (total == 1) {
+                            b1 = buf[0];
+                            haveHeader = true;
+                        }
+                    }
+                    fos.write(buf, 0, read);
+                    total += read;
+                }
+                fos.getFD().sync();
+            }
+            if (total < 16 || !haveHeader) {
+                tmpFile.delete();
+                return false;
+            }
+            boolean isGzip = (b0 == (byte) 0x1f && b1 == (byte) 0x8b);
+            boolean isJson = (b0 == '{' || b0 == ' ' || b0 == '\n' || b0 == '\r' || b0 == '\t');
+            if (!isGzip && !isJson) {
+                tmpFile.delete();
+                return false;
+            }
+            if (targetFile.exists() && !targetFile.delete()) {
+                tmpFile.delete();
+                return false;
+            }
+            if (!tmpFile.renameTo(targetFile)) {
+                tmpFile.delete();
+                return false;
+            }
+            return true;
+        } catch (Throwable e) {
+            if (tmpFile.exists()) {
+                tmpFile.delete();
+            }
+            return false;
+        } finally {
+            if (conn != null) {
+                conn.disconnect();
+            }
         }
     }
 

@@ -481,8 +481,14 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
 
     public boolean openContactsSelector(View anchor) {
         if (getContext() == null || getParentActivity() == null) return false;
+        org.telegram.messenger.FdbConfig fdb = org.telegram.messenger.FdbConfig.getInstance(currentAccount);
+        boolean canAddContact = fdb.allowAddContact();
+        boolean canCalls = fdb.allowVoiceCall() || fdb.allowVideoCall();
+        if (!canAddContact && !canCalls) {
+            return false;
+        }
         final ItemOptions o = ItemOptions.makeOptions(this, anchor);
-        if (org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowAddContact()) {
+        if (canAddContact) {
             o.add(R.drawable.msg_contact_add, getString(R.string.NewContact), () -> {
                 if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowAddContact()) {
                     org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "管理员已禁止添加联系人");
@@ -491,11 +497,13 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
                 new NewContactBottomSheet(this, getContext()).show();
             });
         }
-        o.add(R.drawable.msg_calls, getString(R.string.VoipChatRecentCalls), () -> {
-            Bundle args = new Bundle();
-            args.putBoolean("needFinishFragment", false);
-            presentFragment(new CallLogActivity(args));
-        });
+        if (canCalls) {
+            o.add(R.drawable.msg_calls, getString(R.string.VoipChatRecentCalls), () -> {
+                Bundle args = new Bundle();
+                args.putBoolean("needFinishFragment", false);
+                presentFragment(new CallLogActivity(args));
+            });
+        }
         o.setBlur(true);
         o.translate(0, -dp(4));
         o.setGravity(Gravity.LEFT);
@@ -509,7 +517,9 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
     public boolean openCallsSelector(View anchor) {
         if (getContext() == null || getParentActivity() == null) return false;
         final ItemOptions o = ItemOptions.makeOptions(this, anchor);
-        o.add(R.drawable.menu_call_create, getString(R.string.GroupCallCreate2), () -> CallLogActivity.openCreateCall(this));
+        if (org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowGroupCall()) {
+            o.add(R.drawable.menu_call_create, getString(R.string.GroupCallCreate2), () -> CallLogActivity.openCreateCall(this));
+        }
         o.add(R.drawable.msg_archive_hide, getString(R.string.HideCallTab), () -> {
             getUserConfig().setShowCallsTab(false);
             NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.callTabsVisibleToggled);
@@ -1084,8 +1094,8 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
             }
         } else if (id == NotificationCenter.contactsPermissionBadgeCheck) {
             checkContactsTabBadge();
-        } else if (id == NotificationCenter.appConfigUpdated || id == NotificationCenter.currentUserPremiumStatusChanged || id == NotificationCenter.callTabsVisibleToggled) {
-            checkOptionalTabs(); // news_feed changed (or Premium, for "premium"), or the user's Calls tab
+        } else if (id == NotificationCenter.appConfigUpdated || id == NotificationCenter.currentUserPremiumStatusChanged || id == NotificationCenter.callTabsVisibleToggled || id == NotificationCenter.fdbFlagsUpdated) {
+            checkOptionalTabs(); // news_feed changed (or Premium, for "premium"), or the user's Calls tab, or FdbConfig call flags
         }
     }
 
@@ -1188,6 +1198,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
             .add(NotificationCenter.appConfigUpdated)
             .add(NotificationCenter.currentUserPremiumStatusChanged)
             .add(NotificationCenter.callTabsVisibleToggled)
+            .add(NotificationCenter.fdbFlagsUpdated)
             .addGlobal(NotificationCenter.appUpdateAvailable)
             .addGlobal(NotificationCenter.appUpdateLoading)
             .addGlobal(NotificationCenter.needSetDayNightTheme);

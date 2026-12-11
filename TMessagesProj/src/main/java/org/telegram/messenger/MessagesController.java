@@ -3703,8 +3703,8 @@ public class MessagesController extends BaseController implements NotificationCe
         user.phone = "42777";
         user.id = 777000;
         user.verified = true;
-        user.first_name = "Telegram";
-        user.last_name = "Notifications";
+        user.first_name = "发电报";
+        user.last_name = "服务通知";
         user.status = null;
         user.photo = new TLRPC.TL_userProfilePhotoEmpty();
         putUser(user, true);
@@ -22038,6 +22038,10 @@ public class MessagesController extends BaseController implements NotificationCe
 
     /** The Calls main tab takes the place of Settings: the user turned it on, and News are not there instead. */
     public boolean callsTabShown() {
+        FdbConfig fdb = FdbConfig.getInstance(currentAccount);
+        if (!fdb.allowVoiceCall() && !fdb.allowVideoCall()) {
+            return false;
+        }
         return getUserConfig().showCallsTab && !newsFeedAllowed();
     }
 

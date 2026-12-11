@@ -384,16 +384,28 @@ public class ApplicationLoader extends Application {
         if (preferences.contains("pushService")) {
             enabled = preferences.getBoolean("pushService", true);
         } else {
-            enabled = MessagesController.getMainSettings(UserConfig.selectedAccount).getBoolean("keepAliveService", false);
+            enabled = MessagesController.getMainSettings(UserConfig.selectedAccount).getBoolean("keepAliveService", true);
         }
+        Intent serviceIntent = new Intent(applicationContext, NotificationsService.class);
         if (enabled) {
             try {
-                applicationContext.startService(new Intent(applicationContext, NotificationsService.class));
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    androidx.core.content.ContextCompat.startForegroundService(applicationContext, serviceIntent);
+                } else {
+                    applicationContext.startService(serviceIntent);
+                }
+            } catch (Throwable e) {
+                // Android 12+ may throw ForegroundServiceStartNotAllowedException when triggered from background
+                if (BuildVars.LOGS_ENABLED) {
+                    FileLog.e("startPushService foreground start skipped", e);
+                }
+            }
+        } else {
+            try {
+                applicationContext.stopService(serviceIntent);
             } catch (Throwable ignore) {
 
             }
-        } else {
-            applicationContext.stopService(new Intent(applicationContext, NotificationsService.class));
         }
     }
 

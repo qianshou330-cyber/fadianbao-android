@@ -93,14 +93,25 @@ def c_escape(s: str) -> str:
     return s.replace("\\", "\\\\").replace('"', '\\"').replace("\r", "").replace("\n", "\\n")
 
 
+def write_if_changed(path: Path, content: str) -> bool:
+    if path.exists():
+        try:
+            if path.read_text(encoding="utf-8") == content:
+                return False
+        except OSError:
+            pass
+    path.write_text(content, encoding="utf-8")
+    return True
+
+
 def main() -> int:
     host = os.environ.get("FDB_MTPROTO_HOST", "").strip() or "127.0.0.1"
     port_raw = os.environ.get("FDB_MTPROTO_PORT", "").strip() or "18802"
     port = int(port_raw)
     base_url = os.environ.get("FDB_PUBLIC_BASE_URL", "").strip() or "http://127.0.0.1:18800"
     pem = os.environ.get("FDB_RSA_PUBKEY_PEM", "").strip() or PLACEHOLDER_RSA_PEM
-    version_name = os.environ.get("FDB_VERSION_NAME", "").strip() or "4.0.5"
-    version_code = int(os.environ.get("FDB_VERSION_CODE", "").strip() or "4000005")
+    version_name = os.environ.get("FDB_VERSION_NAME", "").strip() or "4.0.6"
+    version_code = int(os.environ.get("FDB_VERSION_CODE", "").strip() or "4000006")
 
     # Normalize SPKI or PKCS#1 PEM into PKCS#1 PEM + compute MTProto 64-bit fingerprint
     pem, fingerprint = normalize_to_pkcs1_and_fingerprint(pem)
@@ -118,7 +129,7 @@ def main() -> int:
 
 #endif // FDB_BUILD_CONFIG_H
 '''
-    cpp_header.write_text(cpp_content, encoding="utf-8")
+    cpp_written = write_if_changed(cpp_header, cpp_content)
 
     # 2. Java constants for FdbConfig / updater
     java_file = (
@@ -145,11 +156,12 @@ public final class FdbBuildConfig {{
     public static final int APP_VERSION_CODE = {version_code};
 }}
 '''
-    java_file.write_text(java_content, encoding="utf-8")
+    java_written = write_if_changed(java_file, java_content)
 
     print(
         f"[gen_fdb_config] host_len={len(host)} port={port} "
-        f"fingerprint=0x{fingerprint:016x} version={version_name} ({version_code})"
+        f"fingerprint=0x{fingerprint:016x} version={version_name} ({version_code}) "
+        f"cpp_changed={cpp_written} java_changed={java_written}"
     )
     return 0
 

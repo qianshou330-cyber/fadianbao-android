@@ -105,6 +105,7 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
 
     private int notificationsServiceRow;
     private int notificationsServiceConnectionRow;
+    private int batteryOptimizationRow;
 
     private int notificationsSectionRow;
     @Keep
@@ -217,6 +218,11 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
         otherSectionRow = rowCount++;
         notificationsServiceRow = rowCount++;
         notificationsServiceConnectionRow = rowCount++;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            batteryOptimizationRow = rowCount++;
+        } else {
+            batteryOptimizationRow = -1;
+        }
         androidAutoAlertRow = -1;
         repeatRow = rowCount++;
         resetSection2Row = rowCount++;
@@ -737,6 +743,10 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
                 SharedPreferences.Editor editor = preferences.edit();
                 editor.putBoolean("pushConnection", !enabled);
                 editor.commit();
+                SharedPreferences globalPrefs = MessagesController.getGlobalNotificationsSettings();
+                if (globalPrefs != preferences) {
+                    globalPrefs.edit().putBoolean("pushConnection", !enabled).apply();
+                }
                 if (!enabled) {
                     ConnectionsManager.getInstance(currentAccount).setPushConnectionEnabled(true);
                 } else {
@@ -766,7 +776,33 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
                 SharedPreferences.Editor editor = preferences.edit();
                 editor.putBoolean("pushService", !enabled);
                 editor.commit();
+                SharedPreferences globalPrefs = MessagesController.getGlobalNotificationsSettings();
+                if (globalPrefs != preferences) {
+                    globalPrefs.edit().putBoolean("pushService", !enabled).apply();
+                }
                 ApplicationLoader.startPushService();
+            } else if (position == batteryOptimizationRow) {
+                Activity act = getParentActivity();
+                if (act != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    android.os.PowerManager pm = (android.os.PowerManager) act.getSystemService(Context.POWER_SERVICE);
+                    boolean ignoring = pm != null && pm.isIgnoringBatteryOptimizations(act.getPackageName());
+                    if (ignoring) {
+                        Toast.makeText(act, "已允许后台保活，锁屏可稳定接收消息", Toast.LENGTH_SHORT).show();
+                    } else {
+                        try {
+                            Intent intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+                            intent.setData(Uri.parse("package:" + act.getPackageName()));
+                            act.startActivity(intent);
+                        } catch (Throwable e) {
+                            try {
+                                act.startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+                            } catch (Throwable e2) {
+                                FileLog.e(e2);
+                            }
+                        }
+                    }
+                }
+                return;
             } else if (position == callsVibrateRow) {
                 if (getParentActivity() == null) {
                     return;
@@ -1052,6 +1088,20 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
                     settingsCell.setMultilineDetail(true);
                     if (position == resetNotificationsRow) {
                         settingsCell.setTextAndValue(getString("ResetAllNotifications", R.string.ResetAllNotifications), getString("UndoAllCustom", R.string.UndoAllCustom), false);
+                    } else if (position == batteryOptimizationRow) {
+                        boolean ignoring = false;
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && mContext != null) {
+                            try {
+                                android.os.PowerManager pm = (android.os.PowerManager) mContext.getSystemService(Context.POWER_SERVICE);
+                                ignoring = pm != null && pm.isIgnoringBatteryOptimizations(mContext.getPackageName());
+                            } catch (Throwable ignore) {
+                            }
+                        }
+                        settingsCell.setTextAndValue(
+                                "允许后台保活，锁屏稳定收消息",
+                                ignoring ? "已开启：已关闭系统电池优化，锁屏可稳定接收消息" : "点击关闭电池优化，防止锁屏后后台推送被系统休眠",
+                                true
+                        );
                     }
                     break;
                 }
@@ -1216,7 +1266,7 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
                     position == badgeNumberShowRow || position == inappPriorityRow || position == inchatSoundRow ||
                     position == androidAutoAlertRow || position == accountsAllRow) {
                 return 1;
-            } else if (position == resetNotificationsRow) {
+            } else if (position == resetNotificationsRow || position == batteryOptimizationRow) {
                 return 2;
             } else if (position == privateRow || position == groupRow || position == channelsRow || position == storiesRow || position == reactionsRow) {
                 return 3;

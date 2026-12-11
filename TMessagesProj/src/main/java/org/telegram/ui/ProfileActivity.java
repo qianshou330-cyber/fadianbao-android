@@ -2247,6 +2247,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         getNotificationCenter().addWeakObserver(this, NotificationCenter.starUserGiftsLoaded);
         getNotificationCenter().addWeakObserver(this, NotificationCenter.profileMusicUpdated);
         getNotificationCenter().addWeakObserver(this, NotificationCenter.updatedChatRanks);
+        getNotificationCenter().addWeakObserver(this, NotificationCenter.fdbFlagsUpdated);
         NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.emojiLoaded);
         updateRowsIds();
         if (listAdapter != null) {
@@ -2396,6 +2397,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         getNotificationCenter().removeObserver(this, NotificationCenter.starUserGiftsLoaded);
         getNotificationCenter().removeObserver(this, NotificationCenter.profileMusicUpdated);
         getNotificationCenter().removeObserver(this, NotificationCenter.updatedChatRanks);
+        getNotificationCenter().removeObserver(this, NotificationCenter.fdbFlagsUpdated);
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.emojiLoaded);
         if (avatarsViewPager != null) {
             avatarsViewPager.onDestroy();
@@ -7586,11 +7588,14 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             o.setLongPressSelectionEnabled(false);
             if (position == phoneRow) {
                 if (userInfo != null && userInfo.phone_calls_available) {
-                    o.add(R.drawable.msg_calls, getString(R.string.CallViaTelegram), () -> {
-                        if (getParentActivity() == null) return;
-                        VoIPHelper.startCall(user, false, userInfo != null && userInfo.video_calls_available, getParentActivity(), userInfo, getAccountInstance());
-                    });
-                    if (userInfo.video_calls_available) {
+                    org.telegram.messenger.FdbConfig fdbCall = org.telegram.messenger.FdbConfig.getInstance(currentAccount);
+                    if (fdbCall.allowVoiceCall()) {
+                        o.add(R.drawable.msg_calls, getString(R.string.CallViaTelegram), () -> {
+                            if (getParentActivity() == null) return;
+                            VoIPHelper.startCall(user, false, userInfo != null && userInfo.video_calls_available, getParentActivity(), userInfo, getAccountInstance());
+                        });
+                    }
+                    if (userInfo.video_calls_available && fdbCall.allowVideoCall()) {
                         o.add(R.drawable.msg_videocall, getString(R.string.VideoCallViaTelegram), () -> {
                             if (getParentActivity() == null) return;
                             VoIPHelper.startCall(user, true, userInfo != null && userInfo.video_calls_available, getParentActivity(), userInfo, getAccountInstance());
@@ -9369,7 +9374,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             chatInfo.online_count = (Integer) args[1];
             updateOnlineCount(true);
             updateProfileData(false);
-        } else if (id == NotificationCenter.contactsDidLoad || id == NotificationCenter.channelRightsUpdated) {
+        } else if (id == NotificationCenter.contactsDidLoad || id == NotificationCenter.channelRightsUpdated || id == NotificationCenter.fdbFlagsUpdated) {
             createActionBarMenu(true);
         } else if (id == NotificationCenter.encryptedChatCreated) {
             if (creatingChat) {
@@ -12402,8 +12407,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 }
 
                 if (userInfo != null && userInfo.phone_calls_available) {
-                    callItemVisible = true;
-                    videoCallItemVisible = userInfo.video_calls_available;
+                    org.telegram.messenger.FdbConfig fdbCall = org.telegram.messenger.FdbConfig.getInstance(currentAccount);
+                    callItemVisible = fdbCall.allowVoiceCall();
+                    videoCallItemVisible = userInfo.video_calls_available && fdbCall.allowVideoCall();
                 }
                 if (isBot || getContactsController().contactsDict.get(userId) == null) {
                     if (MessagesController.isSupportUser(user)) {
@@ -12508,7 +12514,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     if ((chatInfo.can_view_stats || chatInfo.can_view_revenue || chatInfo.can_view_stars_revenue || getMessagesController().getStoriesController().canPostStories(getDialogId())) && topicId == 0) {
                         otherItem.addSubItem(statistics, R.drawable.msg_stats, LocaleController.getString(R.string.Statistics));
                     }
-                    ChatObject.Call call = getMessagesController().getGroupCall(chatId, false);
+                    boolean allowGrpCall = org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowGroupCall();
+                    ChatObject.Call call = allowGrpCall ? getMessagesController().getGroupCall(chatId, false) : null;
                     callItemVisible = call != null;
                     voiceChatAction = call != null || voiceChatAction;
                 }
@@ -12579,7 +12586,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                         hasVoiceChatItem = true;
                         voiceChatAction = true;
                     }
-                    ChatObject.Call call = getMessagesController().getGroupCall(chatId, false);
+                    boolean allowGrpCall = org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowGroupCall();
+                    ChatObject.Call call = allowGrpCall ? getMessagesController().getGroupCall(chatId, false) : null;
                     callItemVisible = call != null;
                     voiceChatAction = call != null || voiceChatAction;
                 }

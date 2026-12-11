@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       version_name:
-        description: "Release version name (e.g. 4.0.5)"
+        description: "Release version name (e.g. 4.0.6)"
         required: false
-        default: "4.0.5"
+        default: "4.0.6"
       version_code:
-        description: "Numeric version code for Gradle & updater API (e.g. 4000005)"
+        description: "Numeric version code for Gradle & updater API (e.g. 4000006)"
         required: false
-        default: "4000005"
+        default: "4000006"
       publish_release:
         description: "Publish GitHub Release tag v<version_name>"
         required: false
@@ -41,9 +41,10 @@ jobs:
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/share/swift || true
           df -h
 
-      - name: Checkout repository with recursive submodules
+      - name: Checkout repository with recursive submodules (shallow)
         uses: actions/checkout@v4
         with:
+          fetch-depth: 1
           submodules: recursive
 
       - name: Setup Java 17 (Temurin)
@@ -52,10 +53,10 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Install native build tools (nasm, ninja)
+      - name: Install native build tools (nasm, ninja, ccache)
         run: |
           sudo apt-get update
-          sudo apt-get install -y nasm ninja-build
+          sudo apt-get install -y nasm ninja-build ccache
 
       - name: Install Android SDK 36, Build-Tools 36.0.0, NDK 27.2.12479018 & CMake 3.22.1
         run: |
@@ -70,26 +71,66 @@ jobs:
           echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
 
-      - name: Cache Gradle packages
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-android-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
-          restore-keys: |
-            gradle-android-
-
       - name: Generate private MTProto & RSA-2048 build config from Secrets
         env:
           FDB_MTPROTO_HOST: ${{ secrets.FDB_MTPROTO_HOST }}
           FDB_MTPROTO_PORT: ${{ secrets.FDB_MTPROTO_PORT }}
           FDB_PUBLIC_BASE_URL: ${{ secrets.FDB_PUBLIC_BASE_URL }}
           FDB_RSA_PUBKEY_PEM: ${{ secrets.FDB_RSA_PUBKEY_PEM }}
-          FDB_VERSION_NAME: ${{ inputs.version_name || '4.0.5' }}
-          FDB_VERSION_CODE: ${{ inputs.version_code || '4000005' }}
+          FDB_VERSION_NAME: ${{ inputs.version_name || '4.0.6' }}
+          FDB_VERSION_CODE: ${{ inputs.version_code || '4000006' }}
         run: |
           python3 scripts/gen_fdb_config.py
+          # Normalize JNI source timestamps so exact NDK .cxx cache hits skip recompilation cleanly
+          find TMessagesProj/jni -type f -exec touch -d '2025-01-01T00:00:00Z' {} +
+
+      - name: Cache Gradle dependencies & wrapper
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            !~/.gradle/caches/build-cache-1
+            ~/.gradle/wrapper
+          key: gradle-android-v2-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-android-v2-
+            gradle-android-
+
+      - name: Cache Gradle Build Cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.gradle/caches/build-cache-1
+          key: gradle-build-cache-v1-${{ github.run_id }}
+          restore-keys: |
+            gradle-build-cache-v1-
+
+      - name: Cache ccache for NDK C/C++ compilation
+        uses: actions/cache@v4
+        with:
+          path: ~/.ccache
+          key: ccache-ndk-v1-${{ hashFiles('TMessagesProj/jni/**', 'TMessagesProj/CMakeLists.txt') }}
+          restore-keys: |
+            ccache-ndk-v1-
+
+      - name: Configure ccache
+        run: |
+          mkdir -p "$HOME/.ccache"
+          ccache --set-config=cache_dir="$HOME/.ccache"
+          ccache --set-config=max_size=2G
+          ccache --set-config=compression=true
+          ccache --set-config=sloppiness=pch_defines,time_macros,include_file_mtime,include_file_ctime
+          ccache --set-config=hash_dir=false
+          echo "CCACHE_DIR=$HOME/.ccache" >> "$GITHUB_ENV"
+          ccache -z
+
+      - name: Cache NDK CMake build outputs
+        id: ndk-cxx-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            TMessagesProj/.cxx
+            TMessagesProj/build/intermediates/cxx
+          key: ndk-cxx-v1-3abi-${{ hashFiles('TMessagesProj/jni/**', 'TMessagesProj/CMakeLists.txt') }}
 
       - name: Decode release keystore
         env:
@@ -107,24 +148,26 @@ jobs:
           FDB_STORE_PASS: ${{ secrets.FDB_ANDROID_KEYSTORE_PASS }}
           FDB_KEY_ALIAS: ${{ secrets.FDB_ANDROID_KEY_ALIAS }}
           FDB_KEY_PASS: ${{ secrets.FDB_ANDROID_KEY_PASS }}
-          VER_NAME: ${{ inputs.version_name || '4.0.5' }}
-          VER_CODE: ${{ inputs.version_code || '4000005' }}
+          VER_NAME: ${{ inputs.version_name || '4.0.6' }}
+          VER_CODE: ${{ inputs.version_code || '4000006' }}
         run: |
           chmod +x ./gradlew
           ./gradlew :TMessagesProj_AppStandalone:assembleAfatStandalone \
-            --no-daemon --stacktrace --max-workers=2 \
+            --no-daemon --stacktrace --build-cache --parallel --max-workers=4 \
             -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=768m" \
+            -PUSE_CCACHE=true \
             -PAPP_VERSION_NAME="${VER_NAME}" \
             -PAPP_VERSION_CODE="${VER_CODE}" \
             -PRELEASE_KEYSTORE_FILE=/tmp/fdb-release.jks \
             -PRELEASE_STORE_PASSWORD="${FDB_STORE_PASS}" \
             -PRELEASE_KEY_ALIAS="${FDB_KEY_ALIAS}" \
             -PRELEASE_KEY_PASSWORD="${FDB_KEY_PASS}"
+          ccache -s || true
 
       - name: Verify APK (aapt2 badging + apksigner + SHA-256)
         env:
-          VER_NAME: ${{ inputs.version_name || '4.0.5' }}
-          VER_CODE: ${{ inputs.version_code || '4000005' }}
+          VER_NAME: ${{ inputs.version_name || '4.0.6' }}
+          VER_CODE: ${{ inputs.version_code || '4000006' }}
         run: |
           set -e
           APK_RAW=$(find TMessagesProj_AppStandalone/build/outputs/apk -name "*.apk" | head -n 1)
@@ -159,7 +202,7 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: fadianbao-android-${{ inputs.version_name || '4.0.5' }}
+          name: fadianbao-android-${{ inputs.version_name || '4.0.6' }}
           path: release_out/*
           retention-days: 30
 
@@ -167,17 +210,16 @@ jobs:
         if: ${{ inputs.publish_release != false }}
         env:
           GH_TOKEN: ${{ github.token }}
-          VER_NAME: ${{ inputs.version_name || '4.0.5' }}
+          VER_NAME: ${{ inputs.version_name || '4.0.6' }}
         run: |
           TAG="v${VER_NAME}"
           printf '%s\n' \
             "发电报 (FaDianBao) 原生开源 Android 客户端 ${TAG}：" \
-            "- 用户名仅支持设置一次：首次设置前二次确认，设置后自动锁定为只读（如需变更请联系管理员）" \
-            "- 被禁言、对方开启禁止转发、账号冻结等情况均给出清晰的中文提示，不再显示笼统的错误" \
-            "- 对方开启禁止转发或管理员限制下载时，多选保存文件/音乐同样会被拦截" \
-            "- 关闭添加联系人功能后，仍可正常修改已有联系人的备注名和备注栏" \
-            "- 数据库读写全部回到后台线程并启用更快的写入模式，滑动聊天更流畅、不易卡顿" \
-            "- 多账号同时登录时，文件路径与功能开关不再串号" \
+            "- 登录页全新升级动态 Lottie 品牌徽标（凌空掠影·纸翼巡航），支持云端热更新动态 Logo" \
+            "- 语音通话、视频通话、群组通话默认全局隐藏，管理员可在后台动态实时开关" \
+            "- 官方 777000 服务通知全中文展示（发电报服务通知），内置静音前台保活推送服务，锁屏也可稳定收消息" \
+            "- 通知设置新增「允许后台保活，锁屏稳定收消息」一键引导至系统电池优化白名单" \
+            "- 优化编译架构（移除过时 32 位 x86 ABI，保留 arm64-v8a / armeabi-v7a / x86_64）并全面加速云端构建" \
             > /tmp/release_notes.md
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" release_out/* --clobber
@@ -196,19 +238,21 @@ jobs:
     steps:
       - name: Checkout automation scripts
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
 
       - name: Download built APK artifact
         if: ${{ inputs.skip_apk_build != true }}
         uses: actions/download-artifact@v4
         with:
-          name: fadianbao-android-${{ inputs.version_name || '4.0.5' }}
+          name: fadianbao-android-${{ inputs.version_name || '4.0.6' }}
           path: release_out
 
       - name: Download published Release APK (when skip_apk_build=true)
         if: ${{ inputs.skip_apk_build == true }}
         env:
           GH_TOKEN: ${{ github.token }}
-          VER_NAME: ${{ inputs.version_name || '4.0.5' }}
+          VER_NAME: ${{ inputs.version_name || '4.0.6' }}
         run: |
           mkdir -p release_out
           gh release download "v${VER_NAME}" \
@@ -228,7 +272,7 @@ jobs:
       - name: Run Android 14 Emulator & Capture 30+ Screenshots
         uses: reactivecircus/android-emulator-runner@v2
         env:
-          FDB_APK_PATH: release_out/FaDianBao-Android-${{ inputs.version_name || '4.0.5' }}.apk
+          FDB_APK_PATH: release_out/FaDianBao-Android-${{ inputs.version_name || '4.0.6' }}.apk
           FDB_SCREENSHOT_DIR: emulator_screenshots
           FDB_CI_TEST_USER: ${{ secrets.FDB_CI_TEST_USER }}
           FDB_CI_TEST_PASS: ${{ secrets.FDB_CI_TEST_PASS }}
@@ -252,7 +296,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: android-v${{ inputs.version_name || '4.0.5' }}-screenshots
+          name: android-v${{ inputs.version_name || '4.0.6' }}-screenshots
           path: emulator_screenshots/*
           retention-days: 30
           if-no-files-found: warn

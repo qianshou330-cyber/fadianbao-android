@@ -13656,9 +13656,12 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         io.add(R.drawable.msg_contacts, getString(R.string.Contacts), () -> {
             presentFragment(new ContactsActivity(null));
         });
-        io.add(R.drawable.msg_calls, getString(R.string.Calls), () -> {
-            presentFragment(new CallLogActivity());
-        });
+        org.telegram.messenger.FdbConfig fdbCalls = org.telegram.messenger.FdbConfig.getInstance(currentAccount);
+        if (fdbCalls.allowVoiceCall() || fdbCalls.allowVideoCall()) {
+            io.add(R.drawable.msg_calls, getString(R.string.Calls), () -> {
+                presentFragment(new CallLogActivity());
+            });
+        }
         io.addGap();
         if (org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowCreateGroup()) {
             io.add(R.drawable.outline_groups_24, getString(R.string.NewGroup), () -> {

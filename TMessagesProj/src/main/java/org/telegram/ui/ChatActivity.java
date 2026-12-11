@@ -165,6 +165,7 @@ import org.telegram.messenger.DownloadController;
 import org.telegram.messenger.Emoji;
 import org.telegram.messenger.EmojiData;
 import org.telegram.messenger.FactCheckController;
+import org.telegram.messenger.FdbConfig;
 import org.telegram.messenger.FileLoader;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.FlagSecureReason;
@@ -4333,7 +4334,7 @@ public class ChatActivity extends BaseFragment implements
                 audioCallIconItem = menu.lazilyAddItem(call, R.drawable.call, themeDelegate);
                 audioCallIconItem.setContentDescription(LocaleController.getString(R.string.Call));
                 userFull = getMessagesController().getUserFull(currentUser.id);
-                if (userFull != null && userFull.phone_calls_available) {
+                if (userFull != null && userFull.phone_calls_available && FdbConfig.getInstance(currentAccount).allowVoiceCall()) {
                     showAudioCallAsIcon = !inPreviewMode;
                     audioCallIconItem.setVisibility(View.VISIBLE);
                 } else {
@@ -4473,9 +4474,14 @@ public class ChatActivity extends BaseFragment implements
             if (currentUser != null && chatMode != MODE_SAVED) {
                 headerItem.lazilyAddSubItem(call, R.drawable.msg_callback, LocaleController.getString(R.string.Call));
                 headerItem.lazilyAddSubItem(video_call, R.drawable.msg_videocall, LocaleController.getString(R.string.VideoCall));
+                FdbConfig fdbCall = FdbConfig.getInstance(currentAccount);
                 if (userFull != null && userFull.phone_calls_available) {
-                    headerItem.showSubItem(call);
-                    if (userFull.video_calls_available) {
+                    if (fdbCall.allowVoiceCall()) {
+                        headerItem.showSubItem(call);
+                    } else {
+                        headerItem.hideSubItem(call);
+                    }
+                    if (userFull.video_calls_available && fdbCall.allowVideoCall()) {
                         headerItem.showSubItem(video_call);
                     } else {
                         headerItem.hideSubItem(video_call);
@@ -19521,7 +19527,8 @@ public class ChatActivity extends BaseFragment implements
                 }
                 if (headerItem != null) {
                     TLRPC.UserFull userInfo = getCurrentUserInfo();
-                    if (showAudioCallAsIcon) {
+                    FdbConfig fdbCall = FdbConfig.getInstance(currentAccount);
+                    if (showAudioCallAsIcon || !fdbCall.allowVoiceCall()) {
                         headerItem.hideSubItem(call);
                     } else if (userInfo != null && userInfo.phone_calls_available) {
                         headerItem.showSubItem(call, true);
@@ -21806,6 +21813,37 @@ public class ChatActivity extends BaseFragment implements
         if (id == NotificationCenter.fdbFlagsUpdated) {
             if (chatActivityEnterView != null) {
                 chatActivityEnterView.checkChannelRights();
+            }
+            if (currentUser != null && chatMode != MODE_SAVED) {
+                TLRPC.UserFull uf = getCurrentUserInfo();
+                if (uf == null) {
+                    uf = getMessagesController().getUserFull(currentUser.id);
+                }
+                FdbConfig fdbCall = FdbConfig.getInstance(currentAccount);
+                boolean canVoice = uf != null && uf.phone_calls_available && fdbCall.allowVoiceCall();
+                boolean canVideo = uf != null && uf.phone_calls_available && uf.video_calls_available && fdbCall.allowVideoCall();
+                showAudioCallAsIcon = canVoice && !inPreviewMode;
+                if (audioCallIconItem != null) {
+                    if (showAudioCallAsIcon && !showSearchAsIcon) {
+                        audioCallIconItem.createView();
+                        audioCallIconItem.setVisibility(View.VISIBLE);
+                    } else {
+                        audioCallIconItem.setVisibility(View.GONE);
+                    }
+                }
+                if (headerItem != null) {
+                    if (canVoice && !showAudioCallAsIcon) {
+                        headerItem.showSubItem(call);
+                    } else {
+                        headerItem.hideSubItem(call);
+                    }
+                    if (canVideo) {
+                        headerItem.showSubItem(video_call);
+                    } else {
+                        headerItem.hideSubItem(video_call);
+                    }
+                }
+                checkActionBarMenu(fragmentOpened);
             }
             updateVisibleRows();
             return;
@@ -25311,8 +25349,11 @@ public class ChatActivity extends BaseFragment implements
                     }
                 }
                 if (headerItem != null) {
-                    showAudioCallAsIcon = userInfo.phone_calls_available && !inPreviewMode;
-                    if (userInfo.phone_calls_available) {
+                    FdbConfig fdbCall = FdbConfig.getInstance(currentAccount);
+                    boolean canVoice = userInfo.phone_calls_available && fdbCall.allowVoiceCall();
+                    boolean canVideo = userInfo.phone_calls_available && userInfo.video_calls_available && fdbCall.allowVideoCall();
+                    showAudioCallAsIcon = canVoice && !inPreviewMode;
+                    if (canVoice) {
                         if (showAudioCallAsIcon) {
                             if (audioCallIconItem != null) {
                                 View item = audioCallIconItem.createView();
@@ -25322,20 +25363,23 @@ public class ChatActivity extends BaseFragment implements
                                 }
                                 audioCallIconItem.setVisibility(View.VISIBLE);
                             }
+                            headerItem.hideSubItem(call);
                         } else {
                             headerItem.showSubItem(call, true);
-                        }
-                        if (userInfo.video_calls_available) {
-                            headerItem.showSubItem(video_call, true);
-                        } else {
-                            headerItem.hideSubItem(video_call);
+                            if (audioCallIconItem != null) {
+                                audioCallIconItem.setVisibility(View.GONE);
+                            }
                         }
                     } else {
                         headerItem.hideSubItem(call);
-                        headerItem.hideSubItem(video_call);
                         if (audioCallIconItem != null) {
                             audioCallIconItem.setVisibility(View.GONE);
                         }
+                    }
+                    if (canVideo) {
+                        headerItem.showSubItem(video_call, true);
+                    } else {
+                        headerItem.hideSubItem(video_call);
                     }
                 }
                 checkActionBarMenu(fragmentOpened);
@@ -31248,7 +31292,7 @@ public class ChatActivity extends BaseFragment implements
         super.setInPreviewMode(value);
         if (currentUser != null && audioCallIconItem != null) {
             TLRPC.UserFull userFull = getMessagesController().getUserFull(currentUser.id);
-            if (userFull != null && userFull.phone_calls_available) {
+            if (userFull != null && userFull.phone_calls_available && FdbConfig.getInstance(currentAccount).allowVoiceCall()) {
                 showAudioCallAsIcon = !inPreviewMode;
                 audioCallIconItem.setVisibility(View.VISIBLE);
             } else {

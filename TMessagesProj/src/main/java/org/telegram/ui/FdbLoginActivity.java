@@ -55,6 +55,7 @@ import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.RLottieDrawable;
 import org.telegram.ui.Components.RLottieImageView;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Locale;
@@ -129,6 +130,8 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
     private int colorPrimaryBtn;
 
     // Step 1: Phone entry
+    private RLottieImageView phoneLogoView;
+    private RLottieDrawable phoneLogoDrawable;
     private LinearLayout phoneInputBox;
     private EditText phoneField;
     private EditText inviteField;
@@ -147,6 +150,8 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
     private TextView resendOtpBtn;
 
     // Secondary: Account & Password login
+    private RLottieImageView passwordLogoView;
+    private RLottieDrawable passwordLogoDrawable;
     private EditText usernameField;
     private EditText passwordField;
     private TextView passwordErrorView;
@@ -177,6 +182,42 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
     }
 
     @Override
+    public void onResume() {
+        super.onResume();
+        updateActivePageAnimation(true);
+    }
+
+    @Override
+    public void onPause() {
+        super.onPause();
+        updateActivePageAnimation(false);
+    }
+
+    private void updateActivePageAnimation(boolean active) {
+        if (phoneLogoView != null) {
+            if (active && currentPage == PAGE_PHONE) {
+                phoneLogoView.playAnimation();
+            } else {
+                phoneLogoView.stopAnimation();
+            }
+        }
+        if (otpLottieView != null) {
+            if (active && currentPage == PAGE_OTP) {
+                otpLottieView.playAnimation();
+            } else {
+                otpLottieView.stopAnimation();
+            }
+        }
+        if (passwordLogoView != null) {
+            if (active && currentPage == PAGE_PASSWORD) {
+                passwordLogoView.playAnimation();
+            } else {
+                passwordLogoView.stopAnimation();
+            }
+        }
+    }
+
+    @Override
     public void onFragmentDestroy() {
         cancelAppConfigRequest();
         cancelAuthRequest();
@@ -187,13 +228,32 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
             pageTransitionAnimator.cancel();
             pageTransitionAnimator = null;
         }
+        if (phoneLogoView != null) {
+            phoneLogoView.stopAnimation();
+            phoneLogoView.clearAnimationDrawable();
+            phoneLogoView = null;
+        }
+        if (phoneLogoDrawable != null) {
+            phoneLogoDrawable.recycle(true);
+            phoneLogoDrawable = null;
+        }
         if (otpLottieView != null) {
             otpLottieView.stopAnimation();
             otpLottieView.clearAnimationDrawable();
+            otpLottieView = null;
         }
         if (otpLottieDrawable != null) {
             otpLottieDrawable.recycle(true);
             otpLottieDrawable = null;
+        }
+        if (passwordLogoView != null) {
+            passwordLogoView.stopAnimation();
+            passwordLogoView.clearAnimationDrawable();
+            passwordLogoView = null;
+        }
+        if (passwordLogoDrawable != null) {
+            passwordLogoDrawable.recycle(true);
+            passwordLogoDrawable = null;
         }
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.didReceiveSmsCode);
         FdbConfig.removeListener(fdbListener);
@@ -244,6 +304,7 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
     private void fetchPreLoginAppConfig() {
         cancelAppConfigRequest();
         FdbConfig.applySavedServerToNative();
+        FdbConfig.fetchPublicConfigAsync();
         TLRPC.TL_help_getAppConfig req = new TLRPC.TL_help_getAppConfig();
         req.hash = 0;
         final int[] reqIdHolder = new int[1];
@@ -478,6 +539,67 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         return tv;
     }
 
+    // ── Animated Login Logo Helper (Cloud .tgs Hot-Swap + Built-in Lottie + Static Fallback) ──
+
+    private RLottieDrawable createLoginLogoDrawable(int sizePx) {
+        File cachedCloudLogo = FdbConfig.getCachedLoginLogoFile();
+        if (cachedCloudLogo != null) {
+            try {
+                RLottieDrawable cloudDrawable = new RLottieDrawable(
+                        cachedCloudLogo,
+                        null,
+                        sizePx,
+                        sizePx,
+                        null,
+                        false,
+                        null,
+                        0,
+                        false
+                );
+                if (cloudDrawable.getFramesCount() > 0) {
+                    cloudDrawable.setAutoRepeat(1);
+                    cloudDrawable.setAllowDecodeSingleFrame(true);
+                    return cloudDrawable;
+                }
+                cloudDrawable.recycle(true);
+            } catch (Throwable e) {
+                FileLog.e(e);
+            }
+        }
+        try {
+            RLottieDrawable builtIn = new RLottieDrawable(
+                    R.raw.fdb_logo_anim,
+                    sizePx,
+                    sizePx,
+                    true,
+                    null
+            );
+            if (builtIn.getFramesCount() > 0) {
+                builtIn.setAutoRepeat(1);
+                builtIn.setAllowDecodeSingleFrame(true);
+                return builtIn;
+            }
+            builtIn.recycle(true);
+        } catch (Throwable e) {
+            FileLog.e(e);
+        }
+        return null;
+    }
+
+    private void bindLoginLogo(RLottieImageView view, RLottieDrawable drawable, boolean autoPlay) {
+        view.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        view.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        if (drawable != null) {
+            view.setAutoRepeat(true);
+            view.setAnimation(drawable);
+            if (autoPlay) {
+                view.playAnimation();
+            }
+        } else {
+            view.setImageResource(R.drawable.fdb_logo);
+        }
+    }
+
     // ── Page 0: Minimalist +86 Phone Entry ───────────────────────────────────
 
     private ScrollView buildPhonePage(Context context) {
@@ -506,12 +628,13 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
             root.addView(topBar, topLp);
         }
 
-        // Centered 3D black paper plane logo
-        ImageView logo = new ImageView(context);
-        logo.setImageResource(R.drawable.fdb_logo);
-        logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(AndroidUtilities.dp(84), AndroidUtilities.dp(84));
-        root.addView(logo, logoLp);
+        // Centered animated 3D black paper plane logo (Style 3: Soar Flyby + cloud hot-swap)
+        int phoneLogoSize = AndroidUtilities.dp(84);
+        phoneLogoView = new RLottieImageView(context);
+        phoneLogoDrawable = createLoginLogoDrawable(phoneLogoSize);
+        bindLoginLogo(phoneLogoView, phoneLogoDrawable, true);
+        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(phoneLogoSize, phoneLogoSize);
+        root.addView(phoneLogoView, logoLp);
 
         TextView title = new TextView(context);
         title.setText(newAccount ? "添加发电报账号" : "发电报");
@@ -686,6 +809,7 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         // Official animated Lottie header (sms_incoming_info.json)
         otpLottieView = new RLottieImageView(context);
         otpLottieView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        otpLottieView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         try {
             otpLottieDrawable = new RLottieDrawable(
                     R.raw.sms_incoming_info,
@@ -880,12 +1004,13 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         LinearLayout topBar = makeBackBar(context, null, v -> navigateToPage(PAGE_PHONE, false));
         root.addView(topBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        ImageView logo = new ImageView(context);
-        logo.setImageResource(R.drawable.fdb_logo);
-        logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(AndroidUtilities.dp(72), AndroidUtilities.dp(72));
+        int passLogoSize = AndroidUtilities.dp(72);
+        passwordLogoView = new RLottieImageView(context);
+        passwordLogoDrawable = createLoginLogoDrawable(passLogoSize);
+        bindLoginLogo(passwordLogoView, passwordLogoDrawable, false);
+        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(passLogoSize, passLogoSize);
         logoLp.topMargin = AndroidUtilities.dp(18);
-        root.addView(logo, logoLp);
+        root.addView(passwordLogoView, logoLp);
 
         TextView title = new TextView(context);
         title.setText("账号密码登录");
@@ -1016,14 +1141,22 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
             }
         }
 
-        if (fromPage == PAGE_OTP && otpLottieView != null) {
+        if (fromPage == PAGE_PHONE && phoneLogoView != null) {
+            phoneLogoView.stopAnimation();
+        } else if (fromPage == PAGE_OTP && otpLottieView != null) {
             otpLottieView.stopAnimation();
+        } else if (fromPage == PAGE_PASSWORD && passwordLogoView != null) {
+            passwordLogoView.stopAnimation();
         }
-        if (targetPage == PAGE_OTP && otpLottieView != null) {
+        if (targetPage == PAGE_PHONE && phoneLogoView != null) {
+            phoneLogoView.playAnimation();
+        } else if (targetPage == PAGE_OTP && otpLottieView != null) {
             if (otpLottieDrawable != null) {
                 otpLottieDrawable.setCurrentFrame(0);
             }
             otpLottieView.playAnimation();
+        } else if (targetPage == PAGE_PASSWORD && passwordLogoView != null) {
+            passwordLogoView.playAnimation();
         }
 
         int width = pagesContainer.getWidth();
@@ -1773,6 +1906,7 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         }
         MediaDataController.getInstance(currentAccount).loadStickersByEmojiOrName(
                 AndroidUtilities.STICKERS_PLACEHOLDER_PACK_NAME, false, true);
+        MediaDataController.getInstance(currentAccount).loadAttachMenuBots(false, true);
 
         if (getParentActivity() instanceof LaunchActivity) {
             LaunchActivity la = (LaunchActivity) getParentActivity();
