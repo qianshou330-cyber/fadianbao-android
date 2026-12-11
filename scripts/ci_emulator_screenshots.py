@@ -562,6 +562,13 @@ def back_to_chat_list(max_backs: int = 6) -> None:
         texts = collect_texts(root)
         if "搜索聊天" in texts or ("聊天" in texts and "联系人" in texts and "设置" in texts):
             return
+        in_app = root is not None and any(
+            (n.attrib.get("package") or "") == PKG for n in root.iter("node")
+        )
+        if not in_app:
+            run_adb(["shell", "am", "start", "-W", "-n", LAUNCH_ACTIVITY], timeout=25)
+            time.sleep(2.5)
+            continue
         key_back(wait=0.9)
 
 
@@ -739,18 +746,21 @@ def main() -> int:
         wait_for_network(20)
         shot("voice_resent_after_reconnect", "恢复网络后自动补发语音", dump=False)
 
-        # Single-tap an anti-recall text bubble → popup context menu (回复/复制/转发/选择/删除),
-        # then enter multi-select mode (已选择 1 项) via 选择 or long-press.
-        text_bubble_xy = (int(w * 0.50), int(h * 0.58))
-        tap(text_bubble_xy[0], text_bubble_xy[1], wait=1.5)
-        shot("message_context_menu", "点击消息气泡 → 操作菜单（回复 / 复制 / 转发 / 选择 / 删除）", dump=False)
+        # Single-tap the right-middle body of the bottom-most outgoing bubble (well right of the play
+        # circle and left of the transcribe pill) → popup context menu (回复/转发/选择/删除),
+        # then enter multi-select mode (已选择 1 项) via 选择 or long-press without ever exiting chat.
+        bubble_xy = (int(w * 0.72), chat_bar_y - int(dp * 52))
+        tap(bubble_xy[0], bubble_xy[1], wait=1.5)
+        shot("message_context_menu", "点击消息气泡 → 操作菜单（回复 / 转发 / 选择 / 删除）", dump=False)
         root = dump_ui_xml()
+        texts = collect_texts(root)
         if tap_text(["选择"], wait=1.2, root=root):
             shot("multi_select_mode", "多选模式（顶部显示已选数量与操作按钮）", dump=False)
             key_back(wait=1.0)
         else:
-            key_back(wait=0.8)
-            long_press(text_bubble_xy[0], text_bubble_xy[1], ms=900, wait=1.5)
+            if any(lbl in texts for lbl in ("回复", "转发", "删除", "复制", "置顶")):
+                key_back(wait=0.8)
+            long_press(bubble_xy[0], bubble_xy[1], ms=900, wait=1.5)
             shot("multi_select_mode", "多选模式（顶部显示已选数量与操作按钮）", dump=False)
             key_back(wait=1.0)
         back_to_chat_list()
@@ -803,9 +813,9 @@ def main() -> int:
         swipe_up(w, h, wait=0.9)
         swipe_up(w, h, wait=0.9)
         footer_root = shot("about_version_footer", "设置底部：发电报 Android 版 v4.0.5")
-        if tap_text(["检查发电报版本更新"], wait=1.6, root=footer_root):
-            shot("update_check", "点击检查更新后的结果提示（当前版本已是最新 v4.0.5）", dump=False)
-            key_back(wait=0.8)
+        if not tap_text(["检查发电报版本更新"], wait=2.4, root=footer_root):
+            tap(int(w * 0.50), int(h * 0.87), wait=2.4)
+        shot("update_check", "点击检查更新后的结果提示（当前版本已是最新 v4.0.5）", dump=False)
         back_to_chat_list()
 
     # ── C. Admin account ───────────────────────────────────────────────────
