@@ -352,7 +352,8 @@ public class AlertsCreator {
                 if (fragment != null && fragment.getParentActivity() != null) {
                     return showSimpleAlert(fragment, fdbMapped);
                 }
-                AndroidUtilities.runOnUIThread(() -> showSimpleToast(fragment, fdbMapped));
+                final BaseFragment toastFragment = fragment;
+                AndroidUtilities.runOnUIThread(() -> showSimpleToast(toastFragment, fdbMapped));
                 return null;
             }
         }
