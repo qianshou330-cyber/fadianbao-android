@@ -81,8 +81,12 @@ jobs:
           FDB_VERSION_CODE: ${{ inputs.version_code || '4000006' }}
         run: |
           python3 scripts/gen_fdb_config.py
+          # Compute deterministic JNI + submodule tree hash (avoids hashFiles() failing on submodule symlinks)
+          JNI_HASH=$({ git ls-tree -r HEAD TMessagesProj/jni; sha256sum TMessagesProj/jni/tgnet/fdb_build_config.h; } | sha256sum | cut -d' ' -f1)
+          echo "JNI_HASH=${JNI_HASH}" >> "$GITHUB_ENV"
+          echo "Computed JNI_HASH=${JNI_HASH}"
           # Normalize JNI source timestamps so exact NDK .cxx cache hits skip recompilation cleanly
-          find TMessagesProj/jni -type f -exec touch -d '2025-01-01T00:00:00Z' {} +
+          find TMessagesProj/jni -path '*/.git' -prune -o -type f -exec touch -d '2025-01-01T00:00:00Z' {} +
 
       - name: Cache Gradle dependencies & wrapper
         uses: actions/cache@v4
@@ -108,7 +112,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.ccache
-          key: ccache-ndk-v1-${{ hashFiles('TMessagesProj/jni/**', 'TMessagesProj/CMakeLists.txt') }}
+          key: ccache-ndk-v1-${{ env.JNI_HASH }}
           restore-keys: |
             ccache-ndk-v1-
 
@@ -130,7 +134,7 @@ jobs:
           path: |
             TMessagesProj/.cxx
             TMessagesProj/build/intermediates/cxx
-          key: ndk-cxx-v1-3abi-${{ hashFiles('TMessagesProj/jni/**', 'TMessagesProj/CMakeLists.txt') }}
+          key: ndk-cxx-v1-3abi-${{ env.JNI_HASH }}
 
       - name: Decode release keystore
         env:
