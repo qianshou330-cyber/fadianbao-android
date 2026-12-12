@@ -3549,19 +3549,106 @@ void ConnectionsManager::updateDcSettings(uint32_t dcNum, bool workaround, bool 
                 lastDcUpdateTime = (int32_t) (getCurrentTimeMonotonicMillis() / 1000) - DC_UPDATE_TIME + updateIn;
             }
 
-            // FDB: Ignore upstream dc_options and keep DC 1..5 locked to the active FDB endpoint.
-            std::string fdbHost = getFdbServerHost();
-            int fdbPort = getFdbServerPort();
-            for (uint32_t dcId = 1; dcId <= 5; dcId++) {
-                Datacenter *datacenter = getDatacenterWithId(dcId);
-                if (datacenter == nullptr) {
-                    datacenter = new Datacenter(instanceNum, dcId);
-                    datacenters[dcId] = datacenter;
+            struct DatacenterInfo {
+                std::vector<TcpAddress> addressesIpv4;
+                std::vector<TcpAddress> addressesIpv6;
+                std::vector<TcpAddress> addressesIpv4Download;
+                std::vector<TcpAddress> addressesIpv6Download;
+                bool isCdn = false;
+                bool forceTryIpV6 = false;
+
+                void addAddressAndPort(TL_dcOption *dcOption) {
+                    if (dcOption == nullptr || dcOption->ip_address.empty() || dcOption->port <= 0 || dcOption->port > 65535) {
+                        return;
+                    }
+                    std::vector<TcpAddress> *addresses;
+                    if (!isCdn) {
+                        isCdn = dcOption->cdn;
+                    }
+                    forceTryIpV6 = dcOption->force_try_ipv6;
+                    if (dcOption->media_only) {
+                        if (dcOption->ipv6) {
+                            addresses = &addressesIpv6Download;
+                        } else {
+                            addresses = &addressesIpv4Download;
+                        }
+                    } else {
+                        if (dcOption->ipv6) {
+                            addresses = &addressesIpv6;
+                        } else {
+                            addresses = &addressesIpv4;
+                        }
+                    }
+                    for (auto & addresse : *addresses) {
+                        if (addresse.address == dcOption->ip_address && addresse.port == dcOption->port) {
+                            return;
+                        }
+                    }
+                    std::string secret;
+                    if (dcOption->secret != nullptr) {
+                        secret = std::string((const char *) dcOption->secret->bytes, dcOption->secret->length);
+                    }
+                    if (LOGS_ENABLED) DEBUG_D("getConfig add %s:%d to dc%d, flags %d, has_secret = %d[%d], try_this_port_only = %d, force_try_ipv6 = %d", dcOption->ip_address.c_str(), dcOption->port, dcOption->id, dcOption->flags, dcOption->secret != nullptr ? 1 : 0, dcOption->secret != nullptr ? dcOption->secret->length : 0, dcOption->thisPortOnly ? 1 : 0, dcOption->force_try_ipv6 ? 1 : 0);
+                    if (dcOption->thisPortOnly) {
+                        addresses->insert(addresses->begin(), TcpAddress(dcOption->ip_address, dcOption->port, dcOption->flags, secret));
+                    } else {
+                        addresses->push_back(TcpAddress(dcOption->ip_address, dcOption->port, dcOption->flags, secret));
+                    }
                 }
-                applyFdbEndpointToDatacenter(datacenter, fdbHost, fdbPort);
-                if (dcId == movingToDatacenterId) {
-                    movingToDatacenterId = DEFAULT_DATACENTER_ID;
-                    moveToDatacenter(dcId);
+            };
+
+            std::map<uint32_t, std::unique_ptr<DatacenterInfo>> map;
+            size_t count = config->dc_options.size();
+            for (uint32_t a = 0; a < count; a++) {
+                TL_dcOption *dcOption = config->dc_options[a].get();
+                if (dcOption == nullptr || dcOption->id <= 0 || dcOption->ip_address.empty() || dcOption->port <= 0 || dcOption->port > 65535) {
+                    continue;
+                }
+                auto iter = map.find((uint32_t) dcOption->id);
+                DatacenterInfo *info;
+                if (iter == map.end()) {
+                    map[dcOption->id] = std::unique_ptr<DatacenterInfo>(info = new DatacenterInfo);
+                } else {
+                    info = iter->second.get();
+                }
+                info->addAddressAndPort(dcOption);
+            }
+
+            if (!map.empty()) {
+                // FDB Round 9: honor server/beacon-pushed dc_options so UpdateConfig switches edges seamlessly.
+                std::vector<TcpAddress> emptyTemp;
+                for (auto & iter : map) {
+                    Datacenter *datacenter = getDatacenterWithId(iter.first);
+                    DatacenterInfo *info = iter.second.get();
+                    if (datacenter == nullptr) {
+                        datacenter = new Datacenter(instanceNum, iter.first);
+                        datacenters[iter.first] = datacenter;
+                    }
+                    datacenter->replaceAddresses(info->addressesIpv4, info->isCdn ? 8 : 0);
+                    datacenter->replaceAddresses(info->addressesIpv6, info->isCdn ? 9 : 1);
+                    datacenter->replaceAddresses(info->addressesIpv4Download, info->isCdn ? 10 : 2);
+                    datacenter->replaceAddresses(info->addressesIpv6Download, info->isCdn ? 11 : 3);
+                    datacenter->replaceAddresses(emptyTemp, TcpAddressFlagTemp);
+                    if (iter.first == movingToDatacenterId) {
+                        movingToDatacenterId = DEFAULT_DATACENTER_ID;
+                        moveToDatacenter(iter.first);
+                    }
+                }
+            } else {
+                // Fallback to active/baked-in FDB endpoint only when server returned no valid dc_options.
+                std::string fdbHost = getFdbServerHost();
+                int fdbPort = getFdbServerPort();
+                for (uint32_t dcId = 1; dcId <= 5; dcId++) {
+                    Datacenter *datacenter = getDatacenterWithId(dcId);
+                    if (datacenter == nullptr) {
+                        datacenter = new Datacenter(instanceNum, dcId);
+                        datacenters[dcId] = datacenter;
+                    }
+                    applyFdbEndpointToDatacenter(datacenter, fdbHost, fdbPort);
+                    if (dcId == movingToDatacenterId) {
+                        movingToDatacenterId = DEFAULT_DATACENTER_ID;
+                        moveToDatacenter(dcId);
+                    }
                 }
             }
             saveConfig();

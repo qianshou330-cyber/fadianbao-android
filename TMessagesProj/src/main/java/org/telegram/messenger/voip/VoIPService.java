@@ -1253,10 +1253,9 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 		if (Build.VERSION.SDK_INT >= 19 && XiaomiUtilities.isMIUI() && !XiaomiUtilities.isCustomPermissionGranted(XiaomiUtilities.OP_SHOW_WHEN_LOCKED)) {
 			if (((KeyguardManager) getSystemService(KEYGUARD_SERVICE)).inKeyguardRestrictedInputMode()) {
 				if (BuildVars.LOGS_ENABLED) {
-					FileLog.e("MIUI: no permission to show when locked but the screen is locked. ¯\\_(ツ)_/¯");
+					FileLog.w("MIUI: OP_SHOW_WHEN_LOCKED not granted while locked; falling back to high-priority ringing CallStyle notification");
 				}
-				stopSelf();
-				return;
+				// FDB Round 9: do NOT silently drop/abort incoming call on MIUI; allow receivedCall & CallStyle ringing notification.
 			}
 		}
 		TL_phone.receivedCall req = new TL_phone.receivedCall();

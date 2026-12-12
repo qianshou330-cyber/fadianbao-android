@@ -141,7 +141,9 @@ public class VoIPPreNotificationService { // } extends Service implements AudioM
 
         final NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
 
-        final Intent intent = new Intent(context, LaunchActivity.class).setAction("voip");
+        final Intent intent = new Intent(context, LaunchActivity.class)
+            .setAction("voip")
+            .putExtra("currentAccount", account);
         final Notification.Builder builder = new Notification.Builder(context)
             .setContentTitle(LocaleController.getString(video ? R.string.VoipInVideoCallBranding : R.string.VoipInCallBranding))
             .setSmallIcon(R.drawable.call)
@@ -441,14 +443,10 @@ public class VoIPPreNotificationService { // } extends Service implements AudioM
         if (Build.VERSION.SDK_INT >= 19 && XiaomiUtilities.isMIUI() && !XiaomiUtilities.isCustomPermissionGranted(XiaomiUtilities.OP_SHOW_WHEN_LOCKED)) {
             if (((KeyguardManager) context.getSystemService(Context.KEYGUARD_SERVICE)).inKeyguardRestrictedInputMode()) {
                 if (BuildVars.LOGS_ENABLED) {
-                    FileLog.e("MIUI: no permission to show when locked but the screen is locked. ¯\\_(ツ)_/¯");
+                    FileLog.w("MIUI: OP_SHOW_WHEN_LOCKED not granted while locked; falling back to high-priority ringing CallStyle notification");
                 }
-                pendingVoIP = null;
-                pendingCall = null;
-                if (currentState != null) {
-                    currentState.destroy();
-                }
-                return;
+                // FDB Round 9: do NOT silently drop/abort incoming call on MIUI; proceed to acknowledge
+                // and display the high-priority ringing CallStyle notification.
             }
         }
         final TL_phone.receivedCall req = new TL_phone.receivedCall();

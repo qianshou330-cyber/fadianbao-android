@@ -136,99 +136,117 @@ public class UserConfig extends BaseController {
     }
 
     public void saveConfig(boolean withFile) {
-        NotificationCenter.getInstance(currentAccount).doOnIdle(() -> {
-            if (!configLoaded) {
-                return;
-            }
-            synchronized (sync) {
-                try {
-                    SharedPreferences.Editor editor = getPreferences().edit();
-                    if (currentAccount == 0) {
-                        editor.putInt("selectedAccount", selectedAccount);
-                    }
-                    editor.putBoolean("registeredForPush", registeredForPush);
-                    editor.putInt("lastSendMessageId", lastSendMessageId);
-                    editor.putInt("contactsSavedCount", contactsSavedCount);
-                    editor.putInt("lastBroadcastId", lastBroadcastId);
-                    editor.putInt("lastContactsSyncTime", lastContactsSyncTime);
-                    editor.putInt("lastHintsSyncTime", lastHintsSyncTime);
-                    editor.putBoolean("draftsLoaded", draftsLoaded);
-                    editor.putBoolean("unreadDialogsLoaded", unreadDialogsLoaded);
-                    editor.putInt("ratingLoadTime", ratingLoadTime);
-                    editor.putInt("botRatingLoadTime", botRatingLoadTime);
-                    editor.putInt("botGuestRatingLoadTime", botGuestRatingLoadTime);
-                    editor.putInt("webappRatingLoadTime", webappRatingLoadTime);
-                    editor.putBoolean("contactsReimported", contactsReimported);
-                    editor.putInt("loginTime", loginTime);
-                    editor.putBoolean("syncContacts", syncContacts);
-                    editor.putBoolean("showCallsTab", showCallsTab);
-                    editor.putBoolean("suggestContacts", suggestContacts);
-                    editor.putBoolean("hasSecureData", hasSecureData);
-                    editor.putBoolean("notificationsSettingsLoaded4", notificationsSettingsLoaded);
-                    editor.putBoolean("notificationsSignUpSettingsLoaded", notificationsSignUpSettingsLoaded);
-                    editor.putLong("autoDownloadConfigLoadTime", autoDownloadConfigLoadTime);
-                    editor.putBoolean("hasValidDialogLoadIds", hasValidDialogLoadIds);
-                    editor.putInt("sharingMyLocationUntil", sharingMyLocationUntil);
-                    editor.putInt("lastMyLocationShareTime", lastMyLocationShareTime);
-                    editor.putBoolean("filtersLoaded", filtersLoaded);
-                    editor.putString("premiumGiftsStickerPack", premiumGiftsStickerPack);
-                    editor.putLong("lastUpdatedPremiumGiftsStickerPack", lastUpdatedPremiumGiftsStickerPack);
+        NotificationCenter.getInstance(currentAccount).doOnIdle(() -> saveConfigInternal(withFile, false));
+    }
 
-                    editor.putString("genericAnimationsStickerPack", genericAnimationsStickerPack);
-                    editor.putLong("lastUpdatedGenericAnimations", lastUpdatedGenericAnimations);
+    /**
+     * FDB Round 9: synchronously flush currentUser and config to SharedPreferences via commit()
+     * (bypassing NotificationCenter.doOnIdle and async apply()) so an immediate app switch or
+     * phone reboot right after login never loses the authenticated session.
+     */
+    public void saveConfigImmediate(boolean withFile) {
+        synchronized (sync) {
+            configLoaded = true;
+        }
+        saveConfigInternal(withFile, true);
+    }
 
-                    editor.putInt("6migrateOffsetId", migrateOffsetId);
-                    if (migrateOffsetId != -1) {
-                        editor.putInt("6migrateOffsetDate", migrateOffsetDate);
-                        editor.putLong("6migrateOffsetUserId", migrateOffsetUserId);
-                        editor.putLong("6migrateOffsetChatId", migrateOffsetChatId);
-                        editor.putLong("6migrateOffsetChannelId", migrateOffsetChannelId);
-                        editor.putLong("6migrateOffsetAccess", migrateOffsetAccess);
-                    }
-
-                    if (unacceptedTermsOfService != null) {
-                        try {
-                            SerializedData data = new SerializedData(unacceptedTermsOfService.getObjectSize());
-                            unacceptedTermsOfService.serializeToStream(data);
-                            editor.putString("terms", Base64.encodeToString(data.toByteArray(), Base64.DEFAULT));
-                            data.cleanup();
-                        } catch (Exception ignore) {
-
-                        }
-                    } else {
-                        editor.remove("terms");
-                    }
-
-                    SharedConfig.saveConfig();
-
-                    if (tmpPassword != null) {
-                        SerializedData data = new SerializedData();
-                        tmpPassword.serializeToStream(data);
-                        String string = Base64.encodeToString(data.toByteArray(), Base64.DEFAULT);
-                        editor.putString("tmpPassword", string);
-                        data.cleanup();
-                    } else {
-                        editor.remove("tmpPassword");
-                    }
-
-                    if (currentUser != null) {
-                        if (withFile) {
-                            SerializedData data = new SerializedData();
-                            currentUser.serializeToStream(data);
-                            String string = Base64.encodeToString(data.toByteArray(), Base64.DEFAULT);
-                            editor.putString("user", string);
-                            data.cleanup();
-                        }
-                    } else {
-                        editor.remove("user");
-                    }
-
-                    editor.apply();
-                } catch (Exception e) {
-                    FileLog.e(e);
+    private void saveConfigInternal(boolean withFile, boolean immediate) {
+        if (!configLoaded) {
+            return;
+        }
+        synchronized (sync) {
+            try {
+                SharedPreferences.Editor editor = getPreferences().edit();
+                if (currentAccount == 0) {
+                    editor.putInt("selectedAccount", selectedAccount);
                 }
+                editor.putBoolean("registeredForPush", registeredForPush);
+                editor.putInt("lastSendMessageId", lastSendMessageId);
+                editor.putInt("contactsSavedCount", contactsSavedCount);
+                editor.putInt("lastBroadcastId", lastBroadcastId);
+                editor.putInt("lastContactsSyncTime", lastContactsSyncTime);
+                editor.putInt("lastHintsSyncTime", lastHintsSyncTime);
+                editor.putBoolean("draftsLoaded", draftsLoaded);
+                editor.putBoolean("unreadDialogsLoaded", unreadDialogsLoaded);
+                editor.putInt("ratingLoadTime", ratingLoadTime);
+                editor.putInt("botRatingLoadTime", botRatingLoadTime);
+                editor.putInt("botGuestRatingLoadTime", botGuestRatingLoadTime);
+                editor.putInt("webappRatingLoadTime", webappRatingLoadTime);
+                editor.putBoolean("contactsReimported", contactsReimported);
+                editor.putInt("loginTime", loginTime);
+                editor.putBoolean("syncContacts", syncContacts);
+                editor.putBoolean("showCallsTab", showCallsTab);
+                editor.putBoolean("suggestContacts", suggestContacts);
+                editor.putBoolean("hasSecureData", hasSecureData);
+                editor.putBoolean("notificationsSettingsLoaded4", notificationsSettingsLoaded);
+                editor.putBoolean("notificationsSignUpSettingsLoaded", notificationsSignUpSettingsLoaded);
+                editor.putLong("autoDownloadConfigLoadTime", autoDownloadConfigLoadTime);
+                editor.putBoolean("hasValidDialogLoadIds", hasValidDialogLoadIds);
+                editor.putInt("sharingMyLocationUntil", sharingMyLocationUntil);
+                editor.putInt("lastMyLocationShareTime", lastMyLocationShareTime);
+                editor.putBoolean("filtersLoaded", filtersLoaded);
+                editor.putString("premiumGiftsStickerPack", premiumGiftsStickerPack);
+                editor.putLong("lastUpdatedPremiumGiftsStickerPack", lastUpdatedPremiumGiftsStickerPack);
+
+                editor.putString("genericAnimationsStickerPack", genericAnimationsStickerPack);
+                editor.putLong("lastUpdatedGenericAnimations", lastUpdatedGenericAnimations);
+
+                editor.putInt("6migrateOffsetId", migrateOffsetId);
+                if (migrateOffsetId != -1) {
+                    editor.putInt("6migrateOffsetDate", migrateOffsetDate);
+                    editor.putLong("6migrateOffsetUserId", migrateOffsetUserId);
+                    editor.putLong("6migrateOffsetChatId", migrateOffsetChatId);
+                    editor.putLong("6migrateOffsetChannelId", migrateOffsetChannelId);
+                    editor.putLong("6migrateOffsetAccess", migrateOffsetAccess);
+                }
+
+                if (unacceptedTermsOfService != null) {
+                    try {
+                        SerializedData data = new SerializedData(unacceptedTermsOfService.getObjectSize());
+                        unacceptedTermsOfService.serializeToStream(data);
+                        editor.putString("terms", Base64.encodeToString(data.toByteArray(), Base64.DEFAULT));
+                        data.cleanup();
+                    } catch (Exception ignore) {
+
+                    }
+                } else {
+                    editor.remove("terms");
+                }
+
+                SharedConfig.saveConfig();
+
+                if (tmpPassword != null) {
+                    SerializedData data = new SerializedData();
+                    tmpPassword.serializeToStream(data);
+                    String string = Base64.encodeToString(data.toByteArray(), Base64.DEFAULT);
+                    editor.putString("tmpPassword", string);
+                    data.cleanup();
+                } else {
+                    editor.remove("tmpPassword");
+                }
+
+                if (currentUser != null) {
+                    if (withFile) {
+                        SerializedData data = new SerializedData();
+                        currentUser.serializeToStream(data);
+                        String string = Base64.encodeToString(data.toByteArray(), Base64.DEFAULT);
+                        editor.putString("user", string);
+                        data.cleanup();
+                    }
+                } else {
+                    editor.remove("user");
+                }
+
+                if (immediate) {
+                    editor.commit();
+                } else {
+                    editor.apply();
+                }
+            } catch (Exception e) {
+                FileLog.e(e);
             }
-        });
+        }
     }
 
     public static boolean isValidAccount(int num) {

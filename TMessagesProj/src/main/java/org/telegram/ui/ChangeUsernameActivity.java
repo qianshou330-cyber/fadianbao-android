@@ -204,6 +204,9 @@ public class ChangeUsernameActivity extends BaseFragment {
     @Override
     public boolean onFragmentCreate() {
         org.telegram.messenger.FdbConfig.addListener(fdbConfigListener);
+        if (botId == 0) {
+            MessagesController.getInstance(currentAccount).loadAppConfig();
+        }
         return super.onFragmentCreate();
     }
 
@@ -1299,6 +1302,9 @@ public class ChangeUsernameActivity extends BaseFragment {
     @Override
     public void onResume() {
         super.onResume();
+        if (botId == 0) {
+            MessagesController.getInstance(currentAccount).loadAppConfig();
+        }
         SharedPreferences preferences = MessagesController.getGlobalMainSettings();
         boolean animations = preferences.getBoolean("view_animations", true);
         if (!animations) {
@@ -1515,12 +1521,10 @@ public class ChangeUsernameActivity extends BaseFragment {
             finishFragment();
             return;
         }
-        if (isFdbUsernameLocked()) {
-            showFdbUsernameLockedAlert();
-            shakeIfOff();
-            return;
-        }
-        if (isFdbUsernameOneTimeOnly() && !username.isEmpty()) {
+        // FDB Round 9: refresh appConfig and let server authoritatively validate lock state
+        // (avoids permanently short-circuiting before RPC if an admin recently unlocked this user).
+        MessagesController.getInstance(currentAccount).loadAppConfig();
+        if (isFdbUsernameOneTimeOnly() && !isFdbUsernameLocked() && !username.isEmpty()) {
             final String confirmName = username;
             new AlertDialog.Builder(getParentActivity(), getResourceProvider())
                 .setTitle("确认设置用户名")
@@ -1557,9 +1561,10 @@ public class ChangeUsernameActivity extends BaseFragment {
                     MessagesController.getInstance(currentAccount).putUsers(users, false);
                     MessagesStorage.getInstance(currentAccount).putUsersAndChats(users, null, false, true);
                     UserConfig.getInstance(currentAccount).saveConfig(true);
-                    if (req.username != null && !req.username.isEmpty()) {
+                    if (req.username != null && !req.username.isEmpty() && isFdbUsernameOneTimeOnly()) {
                         org.telegram.messenger.FdbConfig.getInstance(currentAccount).markUsernameLocked();
                     }
+                    MessagesController.getInstance(currentAccount).loadAppConfig();
                     finishFragment();
                 });
             } else if ("USERNAME_NOT_MODIFIED".equals(error.text)) {
@@ -1578,7 +1583,10 @@ public class ChangeUsernameActivity extends BaseFragment {
                     } catch (Exception e) {
                         FileLog.e(e);
                     }
-                    org.telegram.messenger.FdbConfig.getInstance(currentAccount).markUsernameLocked();
+                    if (isFdbUsernameOneTimeOnly()) {
+                        org.telegram.messenger.FdbConfig.getInstance(currentAccount).markUsernameLocked();
+                    }
+                    MessagesController.getInstance(currentAccount).loadAppConfig();
                     showFdbUsernameLockedAlert();
                     shakeIfOff();
                 });

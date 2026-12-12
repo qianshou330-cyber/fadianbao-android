@@ -262,6 +262,7 @@ public class BottomSheetTabs extends FrameLayout {
 
             updateVisibility(false);
             invalidate();
+            LaunchActivity.notifyMiniAppFloatingBubbleChanged();
         }
     }
 
@@ -337,6 +338,7 @@ public class BottomSheetTabs extends FrameLayout {
         if (accessibilityHelper != null) {
             accessibilityHelper.invalidateRoot();
         }
+        LaunchActivity.notifyMiniAppFloatingBubbleChanged();
         return tabDrawable;
     }
 
@@ -398,6 +400,7 @@ public class BottomSheetTabs extends FrameLayout {
         updateMultipleTitle();
         updateVisibility(true);
         invalidate();
+        LaunchActivity.notifyMiniAppFloatingBubbleChanged();
         return tabs.isEmpty();
     }
 
@@ -499,6 +502,7 @@ public class BottomSheetTabs extends FrameLayout {
         if (accessibilityHelper != null) {
             accessibilityHelper.invalidateRoot();
         }
+        LaunchActivity.notifyMiniAppFloatingBubbleChanged();
         return tabs.isEmpty();
     }
 
@@ -1001,6 +1005,7 @@ public class BottomSheetTabs extends FrameLayout {
         public void destroy() {
             try {
                 if (webView != null) {
+                    AndroidUtilities.removeFromParent(webView);
                     webView.destroy();
                     webView = null;
                 }

@@ -328,6 +328,9 @@ public class VoIPFragment implements
         if (VoIPService.getSharedState().getUser() == null) {
             return;
         }
+        if (activity instanceof LaunchActivity) {
+            ((LaunchActivity) activity).setVoipShowWhenLocked(true);
+        }
         VoIPFragment fragment = new VoIPFragment(account);
         fragment.activity = activity;
         instance = fragment;
@@ -557,6 +560,9 @@ public class VoIPFragment implements
         if (addPeopleSheet != null) {
             addPeopleSheet.dismiss();
             addPeopleSheet = null;
+        }
+        if (activity instanceof LaunchActivity) {
+            ((LaunchActivity) activity).setVoipShowWhenLocked(false);
         }
     }
 

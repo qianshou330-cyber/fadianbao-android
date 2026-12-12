@@ -33,6 +33,7 @@ import org.telegram.messenger.BaseController;
 import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.CaptchaController;
 import org.telegram.messenger.EmuDetector;
+import org.telegram.messenger.FdbConfig;
 import org.telegram.messenger.FeedReports;
 import org.telegram.messenger.FileLoadOperation;
 import org.telegram.messenger.FileLoader;
@@ -873,6 +874,7 @@ public class ConnectionsManager extends BaseController {
             getInstance(currentAccount).connectionState = state;
             FeedReports.connectionChanged(currentAccount, state); // reads in flight at a drop (O7)
             AccountInstance.getInstance(currentAccount).getNotificationCenter().postNotificationName(NotificationCenter.didUpdateConnectionState);
+            FdbConfig.FdbRouteFailoverManager.onConnectionStateChanged(state, currentAccount);
         });
     }
 
@@ -907,7 +909,8 @@ public class ConnectionsManager extends BaseController {
     }
 
     public static void onRequestNewServerIpAndPort(final int second, final int currentAccount) {
-        // FaDianBao: private node only — external Google/Cloudflare DoH and Telegram DNS TXT discovery disabled
+        // FDB Round 9: trigger Ed25519 signed beacon + China DoH TXT failover without clearing auth_key
+        FdbConfig.FdbRouteFailoverManager.onRequestNewServerIpAndPort(currentAccount);
     }
 
     public static void onProxyError() {

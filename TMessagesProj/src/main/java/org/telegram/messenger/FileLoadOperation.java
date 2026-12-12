@@ -168,10 +168,10 @@ public class FileLoadOperation {
     private final static int stateCancelling = 5;
 
     private int downloadChunkSize = 1024 * 32;
-    private int downloadChunkSizeBig = 1024 * 128;
+    private int downloadChunkSizeBig = 1024 * 256;
     private int cdnChunkCheckSize = 1024 * 128;
     private int maxDownloadRequests = 4;
-    private int maxDownloadRequestsBig = 4;
+    private int maxDownloadRequestsBig = 6;
     private int bigFileSizeFrom = 10 * 1024 * 1024;
     private int maxCdnParts = (int) (FileLoader.DEFAULT_MAX_FILE_SIZE / downloadChunkSizeBig);
 
@@ -308,9 +308,9 @@ public class FileLoadOperation {
             maxDownloadRequests = 8;
             maxDownloadRequestsBig = 8;
         } else {
-            downloadChunkSizeBig = 1024 * 128;
-            maxDownloadRequests = 4;
-            maxDownloadRequestsBig = 4;
+            downloadChunkSizeBig = 1024 * 256;
+            maxDownloadRequests = 6;
+            maxDownloadRequestsBig = 6;
         }
         if (isStory) {
             // On slow connections the first part of a visible story arrives sooner when parts are small.

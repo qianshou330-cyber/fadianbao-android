@@ -340,8 +340,8 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
             tab.proxy = webViewContainer == null ? null : webViewContainer.getBotProxy();
             tab.viewWidth = webView.getWidth();
             tab.viewHeight = webView.getHeight();
-            webView.onPause();
-//            webView.pauseTimers();
+            // FDB Round 9: DO NOT call webView.onPause() so mini-games, WebSockets, audio and timers
+            // stay 100% live in LaunchActivity's offscreen keep-alive container while minimized.
         }
         if (tab.error = errorShown) {
             tab.errorDescription = errorCode;
@@ -391,7 +391,12 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
         setFullscreen(tab.fullscreen, false, tab.fullscreenBlur);
         currentAccount = tab.props != null ? tab.props.currentAccount : UserConfig.selectedAccount;
         if (tab.webView != null) {
-//            tab.webView.resumeTimers();
+            if (LaunchActivity.instance != null) {
+                LaunchActivity.instance.detachMiniAppKeepAlive(tab.webView);
+            }
+            tab.webView.setLayoutParams(LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+            tab.webView.setAlpha(1f);
+            tab.webView.setVisibility(View.VISIBLE);
             tab.webView.onResume();
             webViewContainer.replaceWebView(currentAccount, tab.webView, tab.proxy, tab.trustedOrigin, tab.sameOrigin);
             webViewContainer.setState(tab.ready || tab.webView.isPageLoaded(), tab.lastUrl);
@@ -916,11 +921,12 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
         fullscreenBlur = !MessagesController.getInstance(currentAccount).config.disableBotFullscreenBlur.get() && SharedConfig.getDevicePerformanceClass() >= SharedConfig.PERFORMANCE_CLASS_HIGH;
         fullscreenButtons.setParentRenderNode(fullscreenBlur ? swipeContainer.getRenderNode() : null);
         windowView.addView(fullscreenButtons, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.FILL));
-        fullscreenButtons.setOnCloseClickListener(() -> {
+        fullscreenButtons.setOnBackClickListener(() -> {
             if (!webViewContainer.onBackPressed()) {
                 onCheckDismissByUser();
             }
         });
+        fullscreenButtons.setOnCloseClickListener(this::onCheckDismissByUser);
         fullscreenButtons.setOnCollapseClickListener(() -> {
             forceExpnaded = true;
             dismiss(true, null);
@@ -1517,7 +1523,8 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
                     });
                 });
             }
-            if (props.fullscreen) {
+            if (onVerifiedAge == null && (props.fullscreen || !props.compact)) {
+                props.fullscreen = true;
                 setFullscreen(true, false);
             }
         }
@@ -1990,7 +1997,8 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
             sameOrigin = resultUrl.same_origin;
             fullsize = resultUrl.fullsize;
             if (!fromTab) {
-                setFullscreen(resultUrl.fullscreen, !fromTab);
+                boolean wantFullscreen = resultUrl.fullscreen || (onVerifiedAge == null && requestProps != null && (requestProps.fullscreen || !requestProps.compact));
+                setFullscreen(wantFullscreen, false);
             }
         } else if (requestProps.response instanceof TLRPC.TL_appWebViewResultUrl) { // deprecated
             TLRPC.TL_appWebViewResultUrl result = (TLRPC.TL_appWebViewResultUrl) requestProps.response;
@@ -2198,8 +2206,11 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
                 springAnimation.getSpring().setFinalPosition(0);
                 springAnimation.start();
             }
-            LaunchActivity.instance.getBottomSheetTabsOverlay().dismissSheet(this);
-        } else {
+            if (!LaunchActivity.instance.getBottomSheetTabsOverlay().dismissSheet(this)) {
+                intoTabs = false;
+            }
+        }
+        if (!intoTabs) {
             if (botButtons != null) {
                 botButtons.animate().translationY(botButtons.getTotalHeight()).alpha(0).setDuration(160).setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT).start();
             }
@@ -2223,8 +2234,17 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
 
     public void release() {
         if (superDismissed) return;
+        // FDB Round 9: move preserved WebView directly into LaunchActivity's attached offscreen 1x1
+        // keep-alive container BEFORE closing this Dialog window so Chromium never throttles timers/WS.
+        if (lastTab != null && lastTab.webView != null && LaunchActivity.instance != null) {
+            BottomSheetTabs tabs = LaunchActivity.instance.getBottomSheetTabs();
+            if (tabs != null && tabs.getTabs(lastTab.props != null ? lastTab.props.currentAccount : currentAccount).contains(lastTab)) {
+                LaunchActivity.instance.attachMiniAppKeepAlive(lastTab);
+            }
+        }
         try {
             super.dismiss();
+            superDismissed = true;
         } catch (Exception e) {
             FileLog.e(e);
         }

@@ -13,6 +13,7 @@ import static androidx.media3.common.util.Assertions.checkNotNull;
 import static androidx.media3.common.util.Util.castNonNull;
 
 import android.net.Uri;
+import android.os.SystemClock;
 
 import androidx.annotation.Nullable;
 
@@ -36,9 +37,12 @@ import java.util.ArrayList;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 @OptIn(markerClass = UnstableApi.class)
 public class FileStreamLoadOperation implements DataSource, FileLoadOperationStream {
+
+    private static final long STREAM_WAIT_TIMEOUT_MS = TimeUnit.SECONDS.toMillis(15);
 
     public static final ConcurrentHashMap<Long, FileStreamLoadOperation> allStreams = new ConcurrentHashMap<>();
 
@@ -48,9 +52,9 @@ public class FileStreamLoadOperation implements DataSource, FileLoadOperationStr
     private long bytesRemaining;
     private long bytesTransferred;
     private long requestedLength;
-    private boolean opened;
+    private volatile boolean opened;
     private long currentOffset;
-    private CountDownLatch countDownLatch;
+    private volatile CountDownLatch countDownLatch;
     private RandomAccessFile file;
     private TLRPC.Document document;
     private Object parentObject;
@@ -160,10 +164,20 @@ public class FileStreamLoadOperation implements DataSource, FileLoadOperationStr
                 if (bytesRemaining < readLength) {
                     readLength = (int) bytesRemaining;
                 }
+                long waitStartMs = SystemClock.elapsedRealtime();
                 while ((availableLength == 0 && opened) || file == null) {
+                    if (loadOperation == null) {
+                        throw new IOException("Stream load operation is null");
+                    }
                     availableLength = (int) loadOperation.getDownloadedLengthFromOffset(currentOffset, readLength)[0];
                     if (availableLength == 0) {
-                        countDownLatch = new CountDownLatch(1);
+                        long elapsedMs = SystemClock.elapsedRealtime() - waitStartMs;
+                        if (elapsedMs >= STREAM_WAIT_TIMEOUT_MS) {
+                            FileLog.e("FileStreamLoadOperation " + document.id + " stream read timed out after 15s at offset=" + currentOffset);
+                            throw new IOException("Stream read timed out after 15s");
+                        }
+                        CountDownLatch latch = new CountDownLatch(1);
+                        countDownLatch = latch;
                         FileLoadOperation loadOperation = FileLoader.getInstance(currentAccount).loadStreamFile(this, document, null, parentObject, currentOffset, false, getCurrentPriority());
                         if (this.loadOperation != loadOperation) {
 //                            FileLog.e("FileStreamLoadOperation " + document.id + " read: changed operation!");
@@ -171,9 +185,19 @@ public class FileStreamLoadOperation implements DataSource, FileLoadOperationStr
                             this.loadOperation = loadOperation;
                         }
 //                        FileLog.e("FileStreamLoadOperation " + document.id + " read sleeping.... Zzz");
-                        if (countDownLatch != null) {
-                            countDownLatch.await();
+                        long remainingMs = Math.max(1000L, STREAM_WAIT_TIMEOUT_MS - elapsedMs);
+                        boolean signaled = latch.await(remainingMs, TimeUnit.MILLISECONDS);
+                        if (countDownLatch == latch) {
                             countDownLatch = null;
+                        }
+                        if (!signaled && opened) {
+                            availableLength = this.loadOperation != null
+                                    ? (int) this.loadOperation.getDownloadedLengthFromOffset(currentOffset, readLength)[0]
+                                    : 0;
+                            if (availableLength == 0) {
+                                FileLog.e("FileStreamLoadOperation " + document.id + " stream latch await timed out after 15s at offset=" + currentOffset);
+                                throw new IOException("Stream read timed out after 15s");
+                            }
                         }
                     }
 //                    FileLog.e("FileStreamLoadOperation " + document.id + " read availableLength=" + availableLength);
@@ -217,6 +241,10 @@ public class FileStreamLoadOperation implements DataSource, FileLoadOperationStr
                     } else {
 //                        FileLog.e("FileStreamLoadOperation " + document.id + " read have exact same file");
                     }
+                    if (file == null && opened && SystemClock.elapsedRealtime() - waitStartMs >= STREAM_WAIT_TIMEOUT_MS) {
+                        FileLog.e("FileStreamLoadOperation " + document.id + " stream file unavailable after 15s at offset=" + currentOffset);
+                        throw new IOException("Stream file unavailable after 15s");
+                    }
                 }
                 if (!opened) {
 //                    FileLog.e("FileStreamLoadOperation " + document.id + " read return, not opened");
@@ -232,6 +260,8 @@ public class FileStreamLoadOperation implements DataSource, FileLoadOperationStr
             } catch (InterruptedException e) {
                 FileLog.e(e);
                 return C.RESULT_NOTHING_READ;
+            } catch (IOException e) {
+                throw e;
             } catch (Exception e) {
                 throw new IOException(e);
             }
@@ -264,10 +294,11 @@ public class FileStreamLoadOperation implements DataSource, FileLoadOperationStr
             opened = false;
             transferEnded();
         }
-        if (countDownLatch != null) {
+        CountDownLatch latch = countDownLatch;
+        countDownLatch = null;
+        if (latch != null) {
          //   FileLog.d("FileStreamLoadOperation count down");
-            countDownLatch.countDown();
-            countDownLatch = null;
+            latch.countDown();
         }
     }
 

@@ -18652,6 +18652,19 @@ public class MessagesController extends BaseController implements NotificationCe
                             voipDebug.done(p.id, p.need_debug);
                         }
                         if (call instanceof TL_phone.phoneCallRequested) {
+                            FdbConfig fdbCallCfg = FdbConfig.getInstance(currentAccount);
+                            if (!fdbCallCfg.allowVoiceCall() && !fdbCallCfg.allowIncomingAdminCall()) {
+                                if (BuildVars.LOGS_ENABLED) {
+                                    FileLog.d("Blocking incoming call " + call.id + " under disabled voice call policy");
+                                }
+                                final TL_phone.discardCall req = new TL_phone.discardCall();
+                                req.peer = new TLRPC.TL_inputPhoneCall();
+                                req.peer.access_hash = call.access_hash;
+                                req.peer.id = call.id;
+                                req.reason = new TLRPC.TL_phoneCallDiscardReasonBusy();
+                                getConnectionsManager().sendRequest(req, null);
+                                continue;
+                            }
                             if (call.date + callRingTimeout / 1000 < getConnectionsManager().getCurrentTime()) {
                                 if (BuildVars.LOGS_ENABLED) {
                                     FileLog.d("ignoring too old call");

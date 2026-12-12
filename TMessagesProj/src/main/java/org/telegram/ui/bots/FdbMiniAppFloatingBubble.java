@@ -1,0 +1,369 @@
+package org.telegram.ui.bots;
+
+import static org.telegram.messenger.AndroidUtilities.dp;
+
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
+import android.text.TextUtils;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewConfiguration;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import androidx.annotation.NonNull;
+
+import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.ImageLocation;
+import org.telegram.messenger.MessagesController;
+import org.telegram.messenger.UserObject;
+import org.telegram.tgnet.TLRPC;
+import org.telegram.ui.ActionBar.BottomSheetTabs;
+import org.telegram.ui.Components.AvatarDrawable;
+import org.telegram.ui.Components.BackupImageView;
+import org.telegram.ui.Components.CubicBezierInterpolator;
+import org.telegram.ui.Components.LayoutHelper;
+
+import java.util.ArrayList;
+
+/**
+ * FDB Round 9: WeChat/Douyin-style sleek draggable edge-snapping Floating Pill
+ * for live minimized Mini Apps. Keeps the minimized WebView alive in LaunchActivity's
+ * offscreen keep-alive host and restores fullscreen immediately on tap without reloading.
+ */
+public class FdbMiniAppFloatingBubble extends FrameLayout {
+
+    public interface Callback {
+        void onRestoreTab(BottomSheetTabs.WebTabData tab);
+        void onCloseTab(BottomSheetTabs.WebTabData tab);
+    }
+
+    private final BackupImageView avatarView;
+    private final AvatarDrawable avatarDrawable = new AvatarDrawable();
+    private final TextView titleView;
+    private final View closeButton;
+
+    private BottomSheetTabs.WebTabData activeTab;
+    private int miniAppCount = 0;
+    private Callback callback;
+
+    private final int touchSlop;
+    private float downRawX;
+    private float downRawY;
+    private float startTransX;
+    private float startTransY;
+    private boolean dragging;
+    private boolean downInClose;
+
+    private boolean positioned = false;
+    private boolean snappedRight = true;
+    private float yFraction = 0.68f;
+
+    public FdbMiniAppFloatingBubble(@NonNull Context context) {
+        super(context);
+        touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
+
+        setVisibility(GONE);
+        setClickable(true);
+        setFocusable(false);
+        setClipChildren(false);
+        setClipToPadding(false);
+
+        GradientDrawable pillBg = new GradientDrawable();
+        pillBg.setShape(GradientDrawable.RECTANGLE);
+        pillBg.setCornerRadius(dp(22));
+        pillBg.setColor(0xE8181C24);
+        pillBg.setStroke(Math.max(1, dp(0.75f)), 0x3DFFFFFF);
+        setBackground(pillBg);
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            setElevation(dp(8));
+        }
+
+        LinearLayout row = new LinearLayout(context);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(8), dp(6), dp(8), dp(6));
+        addView(row, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, 44, Gravity.CENTER_VERTICAL));
+
+        // Left: Mini App circular avatar + green live indicator dot
+        FrameLayout avatarWrap = new FrameLayout(context);
+        avatarView = new BackupImageView(context);
+        avatarView.setRoundRadius(dp(14));
+        avatarWrap.addView(avatarView, LayoutHelper.createFrame(28, 28, Gravity.CENTER));
+
+        View liveDot = new View(context);
+        GradientDrawable dotBg = new GradientDrawable();
+        dotBg.setShape(GradientDrawable.OVAL);
+        dotBg.setColor(0xFF22C55E);
+        dotBg.setStroke(dp(1.5f), 0xFF181C24);
+        liveDot.setBackground(dotBg);
+        avatarWrap.addView(liveDot, LayoutHelper.createFrame(9, 9, Gravity.BOTTOM | Gravity.RIGHT));
+        row.addView(avatarWrap, LayoutHelper.createLinear(28, 28, Gravity.CENTER_VERTICAL));
+
+        // Middle: short Mini App name
+        titleView = new TextView(context);
+        titleView.setTextColor(Color.WHITE);
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+        titleView.setTypeface(Typeface.DEFAULT_BOLD);
+        titleView.setSingleLine(true);
+        titleView.setMaxLines(1);
+        titleView.setEllipsize(TextUtils.TruncateAt.END);
+        titleView.setMaxWidth(dp(96));
+        row.addView(titleView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_VERTICAL, 7, 0, 7, 0));
+
+        // Right: tiny translucent × close button
+        closeButton = new View(context) {
+            private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private final Paint crossPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            {
+                bgPaint.setColor(0x28FFFFFF);
+                crossPaint.setColor(0xE6FFFFFF);
+                crossPaint.setStyle(Paint.Style.STROKE);
+                crossPaint.setStrokeCap(Paint.Cap.ROUND);
+                crossPaint.setStrokeWidth(dp(1.6f));
+            }
+
+            @Override
+            protected void onDraw(@NonNull Canvas canvas) {
+                float cx = getWidth() / 2f;
+                float cy = getHeight() / 2f;
+                float radius = Math.min(cx, cy);
+                canvas.drawCircle(cx, cy, radius, bgPaint);
+                float r = dp(3.6f);
+                canvas.drawLine(cx - r, cy - r, cx + r, cy + r, crossPaint);
+                canvas.drawLine(cx - r, cy + r, cx + r, cy - r, crossPaint);
+            }
+        };
+        row.addView(closeButton, LayoutHelper.createLinear(22, 22, Gravity.CENTER_VERTICAL));
+    }
+
+    public void setCallback(Callback callback) {
+        this.callback = callback;
+    }
+
+    public void updateTabs(ArrayList<BottomSheetTabs.WebTabData> allTabs) {
+        BottomSheetTabs.WebTabData found = null;
+        int count = 0;
+        if (allTabs != null) {
+            for (int i = 0; i < allTabs.size(); i++) {
+                BottomSheetTabs.WebTabData tab = allTabs.get(i);
+                if (isMiniAppTab(tab)) {
+                    if (found == null) {
+                        found = tab;
+                    }
+                    count++;
+                }
+            }
+        }
+        activeTab = found;
+        miniAppCount = count;
+
+        if (activeTab == null) {
+            if (getVisibility() != GONE) {
+                animate().cancel();
+                setVisibility(GONE);
+            }
+            return;
+        }
+
+        String shortTitle = resolveShortTitle(activeTab);
+        if (miniAppCount > 1) {
+            titleView.setText(shortTitle + " +" + (miniAppCount - 1));
+        } else {
+            titleView.setText(shortTitle);
+        }
+
+        TLRPC.User botUser = null;
+        if (activeTab.props != null) {
+            botUser = MessagesController.getInstance(activeTab.props.currentAccount).getUser(activeTab.props.botId);
+        }
+        if (botUser != null) {
+            avatarDrawable.setInfo(activeTab.props.currentAccount, botUser);
+            avatarView.setForUserOrChat(botUser, avatarDrawable);
+        } else {
+            avatarDrawable.setInfo(activeTab.getBotId(), shortTitle, null);
+            avatarView.setImage((ImageLocation) null, null, avatarDrawable, null);
+        }
+
+        boolean wasGone = getVisibility() != VISIBLE;
+        if (wasGone) {
+            setVisibility(VISIBLE);
+            setAlpha(0f);
+            setScaleX(0.85f);
+            setScaleY(0.85f);
+            post(() -> {
+                applySnappedPosition(false);
+                animate().alpha(1f).scaleX(1f).scaleY(1f)
+                        .setDuration(220)
+                        .setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT)
+                        .start();
+            });
+        } else {
+            post(() -> applySnappedPosition(false));
+        }
+    }
+
+    public static boolean isMiniAppTab(BottomSheetTabs.WebTabData tab) {
+        return tab != null && tab.props != null && tab.articleViewer == null && !tab.isWeb;
+    }
+
+    private static String resolveShortTitle(BottomSheetTabs.WebTabData tab) {
+        String title = tab.getTitle();
+        if (TextUtils.isEmpty(title) && tab.props != null && !TextUtils.isEmpty(tab.props.buttonText)) {
+            title = tab.props.buttonText;
+        }
+        if (TextUtils.isEmpty(title) && tab.props != null) {
+            TLRPC.User user = MessagesController.getInstance(tab.props.currentAccount).getUser(tab.props.botId);
+            if (user != null) {
+                title = UserObject.getUserName(user);
+            }
+        }
+        if (TextUtils.isEmpty(title)) {
+            title = "小程序";
+        }
+        return title.trim();
+    }
+
+    @Override
+    protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+        super.onLayout(changed, left, top, right, bottom);
+        if (getVisibility() == VISIBLE && !dragging) {
+            applySnappedPosition(false);
+        }
+    }
+
+    private void applySnappedPosition(boolean animated) {
+        if (!(getParent() instanceof ViewGroup)) {
+            return;
+        }
+        ViewGroup parent = (ViewGroup) getParent();
+        int pw = parent.getWidth();
+        int ph = parent.getHeight();
+        int w = getWidth() > 0 ? getWidth() : getMeasuredWidth();
+        int h = getHeight() > 0 ? getHeight() : getMeasuredHeight();
+        if (pw <= 0 || ph <= 0 || w <= 0 || h <= 0) {
+            return;
+        }
+        float marginX = dp(10);
+        float minY = AndroidUtilities.statusBarHeight + dp(58);
+        float maxY = Math.max(minY, ph - AndroidUtilities.navigationBarHeight - h - dp(72));
+        float targetX = snappedRight ? Math.max(marginX, pw - w - marginX) : marginX;
+        float targetY;
+        if (!positioned) {
+            targetY = minY + (maxY - minY) * yFraction;
+            positioned = true;
+        } else {
+            targetY = Math.max(minY, Math.min(maxY, getTranslationY()));
+        }
+        if (animated) {
+            animate()
+                    .translationX(targetX)
+                    .translationY(targetY)
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setDuration(240)
+                    .setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT)
+                    .start();
+        } else {
+            setTranslationX(targetX);
+            setTranslationY(targetY);
+        }
+    }
+
+    @Override
+    public boolean onInterceptTouchEvent(MotionEvent ev) {
+        return true;
+    }
+
+    @Override
+    public boolean onTouchEvent(MotionEvent event) {
+        if (activeTab == null || getVisibility() != VISIBLE) {
+            return false;
+        }
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN: {
+                animate().cancel();
+                downRawX = event.getRawX();
+                downRawY = event.getRawY();
+                startTransX = getTranslationX();
+                startTransY = getTranslationY();
+                dragging = false;
+                // Generous close hit area on rightmost 36dp of the pill
+                downInClose = event.getX() >= getWidth() - dp(36);
+                animate().scaleX(0.95f).scaleY(0.95f).setDuration(90).start();
+                return true;
+            }
+            case MotionEvent.ACTION_MOVE: {
+                float dx = event.getRawX() - downRawX;
+                float dy = event.getRawY() - downRawY;
+                if (!dragging && (dx * dx + dy * dy) > (touchSlop * touchSlop)) {
+                    dragging = true;
+                    downInClose = false;
+                }
+                if (dragging && getParent() instanceof ViewGroup) {
+                    ViewGroup parent = (ViewGroup) getParent();
+                    int pw = parent.getWidth();
+                    int ph = parent.getHeight();
+                    int w = getWidth();
+                    int h = getHeight();
+                    float minX = dp(4);
+                    float maxX = Math.max(minX, pw - w - dp(4));
+                    float minY = AndroidUtilities.statusBarHeight + dp(54);
+                    float maxY = Math.max(minY, ph - AndroidUtilities.navigationBarHeight - h - dp(68));
+                    float nx = Math.max(minX, Math.min(maxX, startTransX + dx));
+                    float ny = Math.max(minY, Math.min(maxY, startTransY + dy));
+                    setTranslationX(nx);
+                    setTranslationY(ny);
+                }
+                return true;
+            }
+            case MotionEvent.ACTION_UP: {
+                if (dragging) {
+                    dragging = false;
+                    if (getParent() instanceof ViewGroup) {
+                        ViewGroup parent = (ViewGroup) getParent();
+                        int pw = parent.getWidth();
+                        int ph = parent.getHeight();
+                        int w = getWidth();
+                        int h = getHeight();
+                        float centerX = getTranslationX() + w / 2f;
+                        snappedRight = centerX >= pw / 2f;
+                        float minY = AndroidUtilities.statusBarHeight + dp(58);
+                        float maxY = Math.max(minY, ph - AndroidUtilities.navigationBarHeight - h - dp(72));
+                        if (maxY > minY) {
+                            yFraction = Math.max(0f, Math.min(1f, (getTranslationY() - minY) / (maxY - minY)));
+                        }
+                    }
+                    applySnappedPosition(true);
+                } else {
+                    animate().scaleX(1f).scaleY(1f).setDuration(120).start();
+                    BottomSheetTabs.WebTabData tab = activeTab;
+                    if (callback != null && tab != null) {
+                        if (downInClose) {
+                            callback.onCloseTab(tab);
+                        } else {
+                            callback.onRestoreTab(tab);
+                        }
+                    }
+                }
+                return true;
+            }
+            case MotionEvent.ACTION_CANCEL: {
+                dragging = false;
+                applySnappedPosition(true);
+                return true;
+            }
+        }
+        return super.onTouchEvent(event);
+    }
+}

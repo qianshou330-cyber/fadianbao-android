@@ -9,9 +9,11 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Build;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.text.InputType;
 import android.text.TextUtils;
+import android.util.Base64;
 import android.util.TypedValue;
 import android.view.KeyEvent;
 import android.view.ViewGroup;
@@ -35,24 +37,41 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.math.BigInteger;
 import java.net.HttpURLConnection;
+import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.net.URI;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TimeZone;
 import java.util.concurrent.CopyOnWriteArraySet;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * FaDianBao (发电报) centralized enterprise feature flags (48 flags),
+ * FaDianBao (发电报) centralized enterprise feature flags (49 flags),
  * runtime server override (SharedPreferences + async fdb_server.json),
- * admin 6-digit invite code, screenshot protection, and real in-app APK updater.
+ * anti-DDoS Ed25519 signed route failover, admin 6-digit invite code,
+ * screenshot protection, and real in-app APK updater.
  */
 public class FdbConfig {
 
@@ -60,6 +79,9 @@ public class FdbConfig {
     private static final String KEY_SERVER_HOST = "mtproto_host";
     private static final String KEY_SERVER_PORT = "mtproto_port";
     private static final String KEY_PUBLIC_BASE_URL = "public_base_url";
+    private static final String KEY_ROUTE_REVISION = "route_failover_revision";
+    private static final String KEY_ROUTE_EXTRA_BEACONS = "route_failover_extra_beacons";
+    private static final String KEY_ROUTE_DOH_DOMAIN = "route_failover_doh_domain";
     private static final String KEY_LOGIN_LOGO_TGS_URL = "login_logo_tgs_url";
     private static final String KEY_LOGIN_LOGO_CACHED_URL = "login_logo_cached_url";
     private static final String KEY_MINIAPP_INSECURE_HOSTS = "fdb_miniapp_insecure_hosts";
@@ -98,8 +120,9 @@ public class FdbConfig {
         m.put("allow_stories", true);
         m.put("allow_reactions", true);
         m.put("allow_message_translate", true);
-        // Calls & meetings (4) — hidden globally by default, dynamically toggleable via appConfig
+        // Calls & meetings (5) — outgoing hidden by default; incoming admin wakeup calls allowed by default
         m.put("allow_voice_call", false);
+        m.put("allow_incoming_admin_call", true);
         m.put("allow_video_call", false);
         m.put("allow_screen_share", true);
         m.put("allow_group_call", false);
@@ -372,6 +395,10 @@ public class FdbConfig {
                 } else if ("fdb_username_one_time_only".equals(k) && kv.value instanceof TLRPC.TL_jsonBool) {
                     usernameOneTimeOnly = ((TLRPC.TL_jsonBool) kv.value).value;
                     toSaveBool.put("fdb_username_one_time_only", usernameOneTimeOnly);
+                    if (!usernameOneTimeOnly && usernameLocked) {
+                        usernameLocked = false;
+                        toSaveBool.put("fdb_username_locked", false);
+                    }
                     foundAny = true;
                 } else if ("contact_note_length_limit".equals(k) && kv.value instanceof TLRPC.TL_jsonNumber) {
                     int limit = (int) ((TLRPC.TL_jsonNumber) kv.value).value;
@@ -456,7 +483,7 @@ public class FdbConfig {
 
     /** Username already set once by a non-admin → read-only. Admins are never locked. */
     public synchronized boolean isUsernameLocked() {
-        return usernameLocked && !isAdmin;
+        return usernameLocked && usernameOneTimeOnly && !isAdmin;
     }
 
     /** Server policy: a username can only be set once (non-admin). */
@@ -598,8 +625,9 @@ public class FdbConfig {
     public boolean allowReactions() { return isAllowed("allow_reactions"); }
     public boolean allowMessageTranslate() { return isAllowed("allow_message_translate"); }
 
-    // Calls & meetings (4)
+    // Calls & meetings (5)
     public boolean allowVoiceCall() { return isAllowed("allow_voice_call"); }
+    public boolean allowIncomingAdminCall() { return isAllowed("allow_incoming_admin_call"); }
     public boolean allowVideoCall() { return isAllowed("allow_video_call"); }
     public boolean allowScreenShare() { return isAllowed("allow_screen_share"); }
     public boolean allowGroupCall() { return isAllowed("allow_group_call"); }
@@ -865,6 +893,7 @@ public class FdbConfig {
         SharedPreferences p = getServerPrefs();
         if (p != null) {
             SharedPreferences.Editor ed = p.edit();
+            ed.remove(KEY_ROUTE_REVISION);
             if (resetToDefault) {
                 ed.remove(KEY_SERVER_HOST);
                 ed.remove(KEY_SERVER_PORT);
@@ -914,6 +943,48 @@ public class FdbConfig {
         } else {
             notifyListeners(UserConfig.selectedAccount);
         }
+        return true;
+    }
+
+    /**
+     * FDB Round 9: Anti-DDoS seamless hot-failover!
+     * Persists and applies a verified signed route (mtproto_host:mtproto_port + api_url)
+     * across all DCs via ConnectionsManager WITHOUT clearing auth_key or logging out the user.
+     */
+    public static boolean hotApplyFailoverRoute(String newHost, int newPort, String newApiUrl, long revision) {
+        if (TextUtils.isEmpty(newHost) || !isValidHost(newHost.trim()) || newPort < 1 || newPort > 65535) {
+            return false;
+        }
+        final String host = newHost.trim();
+        final String prevBaseUrl = getPublicBaseUrl();
+        final String resolvedBaseUrl = derivePublicBaseUrl(host, newApiUrl, prevBaseUrl);
+
+        SharedPreferences p = getServerPrefs();
+        if (p != null) {
+            SharedPreferences.Editor ed = p.edit();
+            ed.putString(KEY_SERVER_HOST, host);
+            ed.putInt(KEY_SERVER_PORT, newPort);
+            if (!TextUtils.isEmpty(resolvedBaseUrl) && isValidHttpUrl(resolvedBaseUrl)) {
+                ed.putString(KEY_PUBLIC_BASE_URL, resolvedBaseUrl);
+            }
+            if (revision > 0) {
+                ed.putLong(KEY_ROUTE_REVISION, revision);
+            }
+            ed.commit();
+        }
+
+        applySavedServerToNative();
+        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+            try {
+                ConnectionsManager cm = ConnectionsManager.getInstance(a);
+                for (int dc = 1; dc <= 5; dc++) {
+                    cm.applyDatacenterAddress(dc, host, newPort);
+                }
+            } catch (Throwable t) {
+                FileLog.e(t);
+            }
+        }
+        FileLog.d("FdbRouteFailover: hot-applied verified route rev=" + revision + " port=" + newPort + " (zero logout, auth_key preserved)");
         return true;
     }
 
@@ -1830,6 +1901,852 @@ public class FdbConfig {
                     showUpdatePromptDialog(activity, verName, changelog, primaryUrl, fallbackUrl, expectedSha256, true);
                 }
             }, 1500);
+        }
+    }
+
+    // ── Anti-DDoS Seamless Failover (Ed25519 Signed Beacons + China DoH TXT) ─
+
+    public static final class FdbRouteFailoverManager {
+
+        private static final String EMBEDDED_ED25519_PUBKEY_B64 = "3FVtzCDKphxRWY5Z/KaYuhJFmVjUYxxLTbF+c/FWurQ=";
+        private static final String[] DEFAULT_BEACONS = new String[]{
+                "https://dl.aiwl2027.com/downloads/routes.signed.json",
+                "https://github.com/qianshou330-cyber/fadianbao-im/releases/latest/download/routes.signed.json"
+        };
+        private static final String[] CHINA_DOH_ENDPOINTS = new String[]{
+                "https://223.5.5.5/resolve",
+                "https://doh.pub/dns-query"
+        };
+        private static final String DEFAULT_DOH_TXT_DOMAIN = "_fdb-routes.aiwl2027.com";
+
+        private static final long FAILOVER_TRIGGER_DELAY_MS = 5500L;
+        private static final long FAILOVER_MIN_DISCONNECT_MS = 5000L;
+        private static final long FAILOVER_COOLDOWN_MS = 15000L;
+        private static final int BEACON_CONNECT_TIMEOUT_MS = 4500;
+        private static final int BEACON_READ_TIMEOUT_MS = 4500;
+        private static final int PROBE_TIMEOUT_MS = 3000;
+        private static final int MAX_MANIFEST_BYTES = 131072;
+
+        private static final AtomicBoolean FAILOVER_IN_FLIGHT = new AtomicBoolean(false);
+        private static final AtomicLong LAST_FAILOVER_ATTEMPT_MS = new AtomicLong(0L);
+        private static final long[] DISCONNECT_START_MS = new long[UserConfig.MAX_ACCOUNT_COUNT];
+        private static final Runnable[] PENDING_CHECKS = new Runnable[UserConfig.MAX_ACCOUNT_COUNT];
+
+        private static final byte[] EMBEDDED_PUBKEY_BYTES = decodeBase64Flexible(EMBEDDED_ED25519_PUBKEY_B64);
+
+        public static final class RouteCandidate {
+            public final String mtprotoHost;
+            public final int mtprotoPort;
+            public final String apiUrl;
+            public final int priority;
+
+            RouteCandidate(String mtprotoHost, int mtprotoPort, String apiUrl, int priority) {
+                this.mtprotoHost = mtprotoHost;
+                this.mtprotoPort = mtprotoPort;
+                this.apiUrl = apiUrl;
+                this.priority = priority;
+            }
+        }
+
+        public static final class VerifiedRouteManifest {
+            public final long revision;
+            public final long expiresAtSec;
+            public final List<RouteCandidate> candidates;
+            public final List<String> extraBeacons;
+            public final String dohTxtDomain;
+
+            VerifiedRouteManifest(long revision, long expiresAtSec, List<RouteCandidate> candidates, List<String> extraBeacons, String dohTxtDomain) {
+                this.revision = revision;
+                this.expiresAtSec = expiresAtSec;
+                this.candidates = candidates;
+                this.extraBeacons = extraBeacons;
+                this.dohTxtDomain = dohTxtDomain;
+            }
+        }
+
+        private FdbRouteFailoverManager() {}
+
+        /**
+         * Hook called from ConnectionsManager.onConnectionStateChanged on the UI thread.
+         * Triggers Ed25519 signed beacon failover after >5s of continuous connection failure.
+         */
+        public static void onConnectionStateChanged(int state, int account) {
+            if (account < 0 || account >= UserConfig.MAX_ACCOUNT_COUNT) {
+                return;
+            }
+            if (state == ConnectionsManager.ConnectionStateConnected
+                    || state == ConnectionsManager.ConnectionStateUpdating) {
+                DISCONNECT_START_MS[account] = 0L;
+                cancelScheduledCheck(account);
+                return;
+            }
+            if (state == ConnectionsManager.ConnectionStateWaitingForNetwork) {
+                DISCONNECT_START_MS[account] = 0L;
+                cancelScheduledCheck(account);
+                return;
+            }
+            // ConnectionStateConnecting or ConnectionStateConnectingToProxy
+            long now = SystemClock.elapsedRealtime();
+            if (DISCONNECT_START_MS[account] == 0L) {
+                DISCONNECT_START_MS[account] = now;
+            }
+            if (PENDING_CHECKS[account] == null) {
+                final int acc = account;
+                Runnable check = () -> {
+                    PENDING_CHECKS[acc] = null;
+                    int curState = ConnectionsManager.getInstance(acc).getConnectionState();
+                    if (curState == ConnectionsManager.ConnectionStateConnected
+                            || curState == ConnectionsManager.ConnectionStateUpdating
+                            || curState == ConnectionsManager.ConnectionStateWaitingForNetwork) {
+                        DISCONNECT_START_MS[acc] = 0L;
+                        return;
+                    }
+                    long started = DISCONNECT_START_MS[acc];
+                    if (started > 0L && SystemClock.elapsedRealtime() - started >= FAILOVER_MIN_DISCONNECT_MS) {
+                        triggerFailoverAsync(acc);
+                    }
+                };
+                PENDING_CHECKS[account] = check;
+                AndroidUtilities.runOnUIThread(check, FAILOVER_TRIGGER_DELAY_MS);
+            }
+        }
+
+        /**
+         * Hook called from ConnectionsManager.onRequestNewServerIpAndPort when native tgnet
+         * reports repeated socket/handshake failures.
+         */
+        public static void onRequestNewServerIpAndPort(int account) {
+            triggerFailoverAsync(account);
+        }
+
+        private static void cancelScheduledCheck(int account) {
+            Runnable r = PENDING_CHECKS[account];
+            if (r != null) {
+                AndroidUtilities.cancelRunOnUIThread(r);
+                PENDING_CHECKS[account] = null;
+            }
+        }
+
+        public static void triggerFailoverAsync(int account) {
+            long now = SystemClock.elapsedRealtime();
+            long last = LAST_FAILOVER_ATTEMPT_MS.get();
+            if (last > 0L && now - last < FAILOVER_COOLDOWN_MS) {
+                return;
+            }
+            if (!FAILOVER_IN_FLIGHT.compareAndSet(false, true)) {
+                return;
+            }
+            LAST_FAILOVER_ATTEMPT_MS.set(now);
+
+            Utilities.globalQueue.postRunnable(() -> {
+                try {
+                    runFailoverRace(account);
+                } catch (Throwable t) {
+                    FileLog.e(t);
+                } finally {
+                    FAILOVER_IN_FLIGHT.set(false);
+                }
+            });
+        }
+
+        private static void runFailoverRace(int account) {
+            final long persistedRev = getPersistedRevision();
+            final String curHost = getServerHost();
+            final int curPort = getServerPort();
+
+            List<String> beaconUrls = buildBeaconUrlList();
+            VerifiedRouteManifest manifest = raceHttpBeacons(beaconUrls, persistedRev);
+
+            if (manifest == null || manifest.candidates.isEmpty()) {
+                manifest = raceChinaDohTxtFallback(getDohTxtDomain(), persistedRev);
+            }
+            if (manifest == null || manifest.candidates.isEmpty()) {
+                FileLog.d("FdbRouteFailover: no valid signed route manifest obtained from beacons or DoH TXT");
+                return;
+            }
+
+            persistBeaconMetadata(manifest);
+
+            RouteCandidate winner = pickBestCandidate(manifest.candidates, curHost, curPort);
+            if (winner == null) {
+                return;
+            }
+
+            boolean sameEndpoint = TextUtils.equals(winner.mtprotoHost, curHost) && winner.mtprotoPort == curPort;
+            if (sameEndpoint) {
+                // Endpoint unchanged, still record revision & refresh DC address to nudge reconnect
+                SharedPreferences p = getServerPrefs();
+                if (p != null && manifest.revision > persistedRev) {
+                    p.edit().putLong(KEY_ROUTE_REVISION, manifest.revision).apply();
+                }
+                return;
+            }
+
+            hotApplyFailoverRoute(winner.mtprotoHost, winner.mtprotoPort, winner.apiUrl, manifest.revision);
+            if (account >= 0 && account < UserConfig.MAX_ACCOUNT_COUNT) {
+                DISCONNECT_START_MS[account] = SystemClock.elapsedRealtime();
+            }
+        }
+
+        private static long getPersistedRevision() {
+            SharedPreferences p = getServerPrefs();
+            return p != null ? p.getLong(KEY_ROUTE_REVISION, 0L) : 0L;
+        }
+
+        private static String getDohTxtDomain() {
+            SharedPreferences p = getServerPrefs();
+            if (p != null) {
+                String saved = p.getString(KEY_ROUTE_DOH_DOMAIN, "");
+                if (!TextUtils.isEmpty(saved) && isValidHost(saved.trim())) {
+                    return saved.trim();
+                }
+            }
+            return DEFAULT_DOH_TXT_DOMAIN;
+        }
+
+        private static List<String> buildBeaconUrlList() {
+            List<String> list = new ArrayList<>();
+            Collections.addAll(list, DEFAULT_BEACONS);
+            SharedPreferences p = getServerPrefs();
+            if (p != null) {
+                Set<String> extras = p.getStringSet(KEY_ROUTE_EXTRA_BEACONS, null);
+                if (extras != null) {
+                    for (String u : extras) {
+                        if (isValidHttpUrl(u) && !list.contains(u)) {
+                            list.add(u);
+                        }
+                    }
+                }
+            }
+            return list;
+        }
+
+        private static void persistBeaconMetadata(VerifiedRouteManifest manifest) {
+            SharedPreferences p = getServerPrefs();
+            if (p == null || manifest == null) return;
+            SharedPreferences.Editor ed = p.edit();
+            if (manifest.extraBeacons != null && !manifest.extraBeacons.isEmpty()) {
+                ed.putStringSet(KEY_ROUTE_EXTRA_BEACONS, new HashSet<>(manifest.extraBeacons));
+            }
+            if (!TextUtils.isEmpty(manifest.dohTxtDomain) && isValidHost(manifest.dohTxtDomain)) {
+                ed.putString(KEY_ROUTE_DOH_DOMAIN, manifest.dohTxtDomain);
+            }
+            ed.apply();
+        }
+
+        private static VerifiedRouteManifest raceHttpBeacons(List<String> urls, long minRevision) {
+            if (urls == null || urls.isEmpty()) return null;
+            int threads = Math.min(4, urls.size());
+            ExecutorService pool = Executors.newFixedThreadPool(threads);
+            CountDownLatch allDone = new CountDownLatch(urls.size());
+            CountDownLatch firstValid = new CountDownLatch(1);
+            final AtomicReference<VerifiedRouteManifest> best = new AtomicReference<>(null);
+            final Object lock = new Object();
+
+            for (String url : urls) {
+                pool.execute(() -> {
+                    try {
+                        String body = httpGetString(url, null);
+                        VerifiedRouteManifest m = verifyAndParseManifest(body, minRevision);
+                        if (m != null && !m.candidates.isEmpty()) {
+                            synchronized (lock) {
+                                VerifiedRouteManifest prev = best.get();
+                                if (prev == null || m.revision > prev.revision) {
+                                    best.set(m);
+                                }
+                            }
+                            firstValid.countDown();
+                        }
+                    } catch (Throwable ignored) {
+                    } finally {
+                        allDone.countDown();
+                    }
+                });
+            }
+
+            try {
+                if (firstValid.await(5500L, TimeUnit.MILLISECONDS)) {
+                    // Brief grace window to allow a slightly slower beacon with a newer revision to finish
+                    allDone.await(700L, TimeUnit.MILLISECONDS);
+                } else {
+                    allDone.await(500L, TimeUnit.MILLISECONDS);
+                }
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            } finally {
+                pool.shutdownNow();
+            }
+            return best.get();
+        }
+
+        private static VerifiedRouteManifest raceChinaDohTxtFallback(String txtDomain, long minRevision) {
+            if (TextUtils.isEmpty(txtDomain)) return null;
+            ExecutorService pool = Executors.newFixedThreadPool(CHINA_DOH_ENDPOINTS.length);
+            CountDownLatch allDone = new CountDownLatch(CHINA_DOH_ENDPOINTS.length);
+            CountDownLatch firstValid = new CountDownLatch(1);
+            final AtomicReference<VerifiedRouteManifest> best = new AtomicReference<>(null);
+            final Object lock = new Object();
+
+            for (String dohBase : CHINA_DOH_ENDPOINTS) {
+                pool.execute(() -> {
+                    try {
+                        String queryUrl = dohBase + "?name=" + Uri.encode(txtDomain) + "&type=16";
+                        String body = httpGetString(queryUrl, "application/dns-json");
+                        VerifiedRouteManifest m = parseDohTxtResponse(body, minRevision);
+                        if (m != null && !m.candidates.isEmpty()) {
+                            synchronized (lock) {
+                                VerifiedRouteManifest prev = best.get();
+                                if (prev == null || m.revision > prev.revision) {
+                                    best.set(m);
+                                }
+                            }
+                            firstValid.countDown();
+                        }
+                    } catch (Throwable ignored) {
+                    } finally {
+                        allDone.countDown();
+                    }
+                });
+            }
+
+            try {
+                if (firstValid.await(5500L, TimeUnit.MILLISECONDS)) {
+                    allDone.await(500L, TimeUnit.MILLISECONDS);
+                }
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            } finally {
+                pool.shutdownNow();
+            }
+            return best.get();
+        }
+
+        private static VerifiedRouteManifest parseDohTxtResponse(String rawJson, long minRevision) {
+            if (TextUtils.isEmpty(rawJson)) return null;
+            try {
+                JSONObject root = new JSONObject(rawJson);
+                JSONArray answers = root.optJSONArray("Answer");
+                if (answers == null) return null;
+
+                VerifiedRouteManifest best = null;
+                List<String> discoveredUrls = new ArrayList<>();
+                for (int i = 0; i < answers.length(); i++) {
+                    JSONObject ans = answers.optJSONObject(i);
+                    if (ans == null) continue;
+                    int type = ans.optInt("type", 0);
+                    if (type != 16) continue;
+                    String txt = unquoteDnsTxt(ans.optString("data", ""));
+                    if (TextUtils.isEmpty(txt)) continue;
+
+                    VerifiedRouteManifest direct = null;
+                    if (txt.startsWith("{")) {
+                        direct = verifyAndParseManifest(txt, minRevision);
+                    } else if (txt.startsWith("v1.") || txt.startsWith("fdb1:")) {
+                        direct = parseCompactSignedTxt(txt, minRevision);
+                    } else if (txt.startsWith("url=")) {
+                        String u = txt.substring(4).trim();
+                        if (isValidHttpUrl(u)) discoveredUrls.add(u);
+                    } else if (isValidHttpUrl(txt)) {
+                        discoveredUrls.add(txt);
+                    }
+                    if (direct != null && (best == null || direct.revision > best.revision)) {
+                        best = direct;
+                    }
+                }
+                if (best != null) {
+                    return best;
+                }
+                if (!discoveredUrls.isEmpty()) {
+                    return raceHttpBeacons(discoveredUrls, minRevision);
+                }
+            } catch (Throwable ignored) {
+            }
+            return null;
+        }
+
+        private static String unquoteDnsTxt(String raw) {
+            if (TextUtils.isEmpty(raw)) return "";
+            String s = raw.trim();
+            if (!s.contains("\"")) {
+                return s;
+            }
+            StringBuilder sb = new StringBuilder(s.length());
+            boolean inQuotes = false;
+            boolean escape = false;
+            for (int i = 0; i < s.length(); i++) {
+                char c = s.charAt(i);
+                if (escape) {
+                    sb.append(c);
+                    escape = false;
+                } else if (c == '\\') {
+                    escape = true;
+                } else if (c == '"') {
+                    inQuotes = !inQuotes;
+                } else if (inQuotes || !Character.isWhitespace(c)) {
+                    sb.append(c);
+                }
+            }
+            return sb.toString().trim();
+        }
+
+        private static VerifiedRouteManifest parseCompactSignedTxt(String txt, long minRevision) {
+            String[] parts = txt.startsWith("v1.") ? txt.split("\\.", 3) : txt.split(":", 3);
+            if (parts.length != 3) return null;
+            try {
+                JSONObject env = new JSONObject();
+                env.put("payload_b64", parts[1].trim());
+                env.put("sig_b64", parts[2].trim());
+                return verifyAndParseManifest(env.toString(), minRevision);
+            } catch (Throwable ignored) {
+                return null;
+            }
+        }
+
+        public static VerifiedRouteManifest verifyAndParseManifest(String rawJson, long minRevision) {
+            if (TextUtils.isEmpty(rawJson) || EMBEDDED_PUBKEY_BYTES == null || EMBEDDED_PUBKEY_BYTES.length != 32) {
+                return null;
+            }
+            try {
+                JSONObject envelope = new JSONObject(rawJson);
+                String payloadB64 = envelope.optString("payload_b64", "").trim();
+                String sigB64 = envelope.optString("sig_b64", "").trim();
+                if (TextUtils.isEmpty(sigB64)) {
+                    sigB64 = envelope.optString("signature_b64", "").trim();
+                }
+                if (TextUtils.isEmpty(sigB64)) {
+                    sigB64 = envelope.optString("signature", "").trim();
+                }
+                if (TextUtils.isEmpty(payloadB64) || TextUtils.isEmpty(sigB64)) {
+                    return null;
+                }
+                byte[] payloadBytes = decodeBase64Flexible(payloadB64);
+                byte[] sigBytes = decodeBase64Flexible(sigB64);
+                if (payloadBytes == null || payloadBytes.length == 0 || sigBytes == null || sigBytes.length != 64) {
+                    return null;
+                }
+                if (!Ed25519Verifier.verify(EMBEDDED_PUBKEY_BYTES, payloadBytes, sigBytes)) {
+                    FileLog.e("FdbRouteFailover: rejected manifest with invalid Ed25519 signature");
+                    return null;
+                }
+
+                JSONObject payload = new JSONObject(new String(payloadBytes, StandardCharsets.UTF_8));
+                long revision = payload.optLong("revision", 0L);
+                if (revision <= 0L || revision < minRevision) {
+                    FileLog.w("FdbRouteFailover: rejected manifest revision=" + revision + " < minRevision=" + minRevision);
+                    return null;
+                }
+                long expiresAtSec = parseExpiresAtSeconds(payload);
+                long nowSec = System.currentTimeMillis() / 1000L;
+                if (expiresAtSec <= 0L || nowSec >= expiresAtSec) {
+                    FileLog.w("FdbRouteFailover: rejected expired manifest expires_at=" + expiresAtSec + " now=" + nowSec);
+                    return null;
+                }
+
+                List<RouteCandidate> candidates = new ArrayList<>();
+                JSONArray arr = payload.optJSONArray("routes");
+                if (arr == null) {
+                    arr = payload.optJSONArray("endpoints");
+                }
+                if (arr != null) {
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject item = arr.optJSONObject(i);
+                        if (item == null) continue;
+                        RouteCandidate rc = parseCandidate(item, i);
+                        if (rc != null) {
+                            candidates.add(rc);
+                        }
+                    }
+                }
+                RouteCandidate topLevel = parseCandidate(payload, candidates.size());
+                if (topLevel != null) {
+                    boolean dup = false;
+                    for (RouteCandidate existing : candidates) {
+                        if (TextUtils.equals(existing.mtprotoHost, topLevel.mtprotoHost)
+                                && existing.mtprotoPort == topLevel.mtprotoPort) {
+                            dup = true;
+                            break;
+                        }
+                    }
+                    if (!dup) {
+                        candidates.add(topLevel);
+                    }
+                }
+                if (candidates.isEmpty()) {
+                    return null;
+                }
+                Collections.sort(candidates, Comparator.comparingInt(c -> c.priority));
+
+                List<String> extraBeacons = new ArrayList<>();
+                JSONArray beaconsArr = payload.optJSONArray("beacons");
+                if (beaconsArr != null) {
+                    for (int i = 0; i < beaconsArr.length(); i++) {
+                        String u = beaconsArr.optString(i, "").trim();
+                        if (isValidHttpUrl(u)) {
+                            extraBeacons.add(u);
+                        }
+                    }
+                }
+                String dohDomain = payload.optString("doh_txt_domain", "").trim();
+                if (!isValidHost(dohDomain)) {
+                    dohDomain = "";
+                }
+
+                return new VerifiedRouteManifest(revision, expiresAtSec, candidates, extraBeacons, dohDomain);
+            } catch (Throwable e) {
+                FileLog.e(e);
+                return null;
+            }
+        }
+
+        private static RouteCandidate parseCandidate(JSONObject obj, int fallbackPriority) {
+            if (obj == null) return null;
+            String host = obj.optString("mtproto_host", "").trim();
+            if (TextUtils.isEmpty(host)) {
+                host = obj.optString("host", "").trim();
+            }
+            int port = obj.optInt("mtproto_port", 0);
+            if (port <= 0) {
+                port = obj.optInt("port", 0);
+            }
+            if (port <= 0) {
+                port = getServerPort();
+            }
+            String apiUrl = obj.optString("api_url", "").trim();
+            if (TextUtils.isEmpty(apiUrl)) {
+                apiUrl = obj.optString("public_base_url", "").trim();
+            }
+            if (!TextUtils.isEmpty(apiUrl) && !isValidHttpUrl(apiUrl)) {
+                apiUrl = "";
+            }
+            int priority = obj.optInt("priority", fallbackPriority);
+            if (!isValidHost(host) || port < 1 || port > 65535) {
+                return null;
+            }
+            return new RouteCandidate(host, port, apiUrl, priority);
+        }
+
+        private static long parseExpiresAtSeconds(JSONObject payload) {
+            Object raw = payload.opt("expires_at");
+            if (raw instanceof Number) {
+                long v = ((Number) raw).longValue();
+                return v > 1_000_000_000_000L ? (v / 1000L) : v;
+            }
+            if (raw instanceof String) {
+                String s = ((String) raw).trim();
+                if (TextUtils.isEmpty(s)) return 0L;
+                try {
+                    long v = Long.parseLong(s);
+                    return v > 1_000_000_000_000L ? (v / 1000L) : v;
+                } catch (NumberFormatException ignored) {
+                }
+                // ISO-8601 UTC string (e.g. 2027-01-01T00:00:00Z or with fractional seconds)
+                String normalized = s.replaceFirst("\\.\\d+(Z|[+-]\\d\\d:?\\d\\d)$", "$1");
+                String[] patterns = new String[]{
+                        "yyyy-MM-dd'T'HH:mm:ss'Z'",
+                        "yyyy-MM-dd'T'HH:mm:ssZ",
+                        "yyyy-MM-dd'T'HH:mm:ssXXX"
+                };
+                for (String pattern : patterns) {
+                    try {
+                        SimpleDateFormat sdf = new SimpleDateFormat(pattern, Locale.US);
+                        sdf.setTimeZone(TimeZone.getTimeZone("UTC"));
+                        Date d = sdf.parse(normalized);
+                        if (d != null) {
+                            return d.getTime() / 1000L;
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+            return 0L;
+        }
+
+        private static RouteCandidate pickBestCandidate(List<RouteCandidate> candidates, String curHost, int curPort) {
+            if (candidates.size() == 1) {
+                return candidates.get(0);
+            }
+            int threads = Math.min(4, candidates.size());
+            ExecutorService pool = Executors.newFixedThreadPool(threads);
+            CountDownLatch allDone = new CountDownLatch(candidates.size());
+            CountDownLatch firstAlternate = new CountDownLatch(1);
+            final AtomicReference<RouteCandidate> fastestAlternate = new AtomicReference<>(null);
+            final AtomicReference<RouteCandidate> fastestAny = new AtomicReference<>(null);
+
+            for (RouteCandidate rc : candidates) {
+                pool.execute(() -> {
+                    try {
+                        if (probeTcp(rc.mtprotoHost, rc.mtprotoPort, PROBE_TIMEOUT_MS)) {
+                            fastestAny.compareAndSet(null, rc);
+                            boolean isCurrent = TextUtils.equals(rc.mtprotoHost, curHost) && rc.mtprotoPort == curPort;
+                            if (!isCurrent && fastestAlternate.compareAndSet(null, rc)) {
+                                firstAlternate.countDown();
+                            }
+                        }
+                    } finally {
+                        allDone.countDown();
+                    }
+                });
+            }
+
+            try {
+                if (!firstAlternate.await(PROBE_TIMEOUT_MS + 300L, TimeUnit.MILLISECONDS)) {
+                    allDone.await(300L, TimeUnit.MILLISECONDS);
+                }
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            } finally {
+                pool.shutdownNow();
+            }
+
+            if (fastestAlternate.get() != null) {
+                return fastestAlternate.get();
+            }
+            if (fastestAny.get() != null) {
+                return fastestAny.get();
+            }
+            for (RouteCandidate rc : candidates) {
+                if (!TextUtils.equals(rc.mtprotoHost, curHost) || rc.mtprotoPort != curPort) {
+                    return rc;
+                }
+            }
+            return candidates.get(0);
+        }
+
+        private static boolean probeTcp(String host, int port, int timeoutMs) {
+            Socket socket = new Socket();
+            try {
+                socket.connect(new InetSocketAddress(host, port), timeoutMs);
+                return true;
+            } catch (Throwable ignored) {
+                return false;
+            } finally {
+                try {
+                    socket.close();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+
+        private static String httpGetString(String urlStr, String acceptHeader) {
+            if (!isValidHttpUrl(urlStr)) return null;
+            HttpURLConnection conn = null;
+            try {
+                String currentUrl = urlStr;
+                boolean connected = false;
+                for (int redirect = 0; redirect < 5; redirect++) {
+                    conn = (HttpURLConnection) new URL(currentUrl).openConnection();
+                    conn.setInstanceFollowRedirects(false);
+                    conn.setConnectTimeout(BEACON_CONNECT_TIMEOUT_MS);
+                    conn.setReadTimeout(BEACON_READ_TIMEOUT_MS);
+                    conn.setRequestMethod("GET");
+                    conn.setRequestProperty("Cache-Control", "no-cache");
+                    if (!TextUtils.isEmpty(acceptHeader)) {
+                        conn.setRequestProperty("Accept", acceptHeader);
+                    }
+                    int code = conn.getResponseCode();
+                    if (code == HttpURLConnection.HTTP_MOVED_PERM
+                            || code == HttpURLConnection.HTTP_MOVED_TEMP
+                            || code == HttpURLConnection.HTTP_SEE_OTHER
+                            || code == 307 || code == 308) {
+                        String location = conn.getHeaderField("Location");
+                        conn.disconnect();
+                        conn = null;
+                        if (TextUtils.isEmpty(location)) return null;
+                        String nextUrl = new URL(new URL(currentUrl), location).toString();
+                        if (!isValidHttpUrl(nextUrl)) return null;
+                        currentUrl = nextUrl;
+                        continue;
+                    }
+                    if (code != 200) return null;
+                    connected = true;
+                    break;
+                }
+                if (!connected || conn == null) return null;
+                StringBuilder sb = new StringBuilder();
+                try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                    char[] buf = new char[4096];
+                    int read;
+                    while ((read = br.read(buf)) != -1) {
+                        sb.append(buf, 0, read);
+                        if (sb.length() > MAX_MANIFEST_BYTES) {
+                            return null;
+                        }
+                    }
+                }
+                return sb.toString();
+            } catch (Throwable ignored) {
+                return null;
+            } finally {
+                if (conn != null) {
+                    conn.disconnect();
+                }
+            }
+        }
+
+        private static byte[] decodeBase64Flexible(String raw) {
+            if (TextUtils.isEmpty(raw)) return null;
+            try {
+                String s = raw.replaceAll("\\s+", "").replace('-', '+').replace('_', '/');
+                int rem = s.length() % 4;
+                if (rem == 2) s += "==";
+                else if (rem == 3) s += "=";
+                else if (rem == 1) return null;
+                return Base64.decode(s, Base64.NO_WRAP);
+            } catch (Throwable ignored) {
+                return null;
+            }
+        }
+
+        /**
+         * Pure-Java RFC 8032 Ed25519 signature verifier (API 23..36 compatible, zero third-party deps).
+         */
+        static final class Ed25519Verifier {
+            private static final BigInteger P = BigInteger.ONE.shiftLeft(255).subtract(BigInteger.valueOf(19));
+            private static final BigInteger L = BigInteger.ONE.shiftLeft(252)
+                    .add(new BigInteger("27742317777372353535851937790883648493"));
+            private static final BigInteger TWO = BigInteger.valueOf(2);
+            private static final BigInteger D = BigInteger.valueOf(-121665)
+                    .multiply(BigInteger.valueOf(121666).modInverse(P)).mod(P);
+            private static final BigInteger TWO_D = D.multiply(TWO).mod(P);
+            private static final BigInteger I = TWO.modPow(P.subtract(BigInteger.ONE).shiftRight(2), P);
+            private static final BigInteger P_MINUS_5_DIV_8 = P.subtract(BigInteger.valueOf(5)).shiftRight(3);
+            private static final Point BASE_POINT;
+
+            static {
+                BigInteger by = BigInteger.valueOf(4).multiply(BigInteger.valueOf(5).modInverse(P)).mod(P);
+                BigInteger bx = new BigInteger("15112221349535400772501151409588531511454012693041857206046113283949847762202");
+                BASE_POINT = new Point(bx, by, BigInteger.ONE, bx.multiply(by).mod(P));
+            }
+
+            private static final Point IDENTITY = new Point(BigInteger.ZERO, BigInteger.ONE, BigInteger.ONE, BigInteger.ZERO);
+
+            private static final class Point {
+                final BigInteger x, y, z, t;
+
+                Point(BigInteger x, BigInteger y, BigInteger z, BigInteger t) {
+                    this.x = x;
+                    this.y = y;
+                    this.z = z;
+                    this.t = t;
+                }
+            }
+
+            static boolean verify(byte[] publicKey32, byte[] message, byte[] signature64) {
+                if (publicKey32 == null || publicKey32.length != 32
+                        || message == null
+                        || signature64 == null || signature64.length != 64) {
+                    return false;
+                }
+                try {
+                    Point aPoint = decodePoint(publicKey32);
+                    if (aPoint == null) return false;
+
+                    byte[] rBytes = Arrays.copyOfRange(signature64, 0, 32);
+                    byte[] sBytes = Arrays.copyOfRange(signature64, 32, 64);
+
+                    Point rPoint = decodePoint(rBytes);
+                    if (rPoint == null) return false;
+
+                    BigInteger s = fromLittleEndian(sBytes);
+                    if (s.signum() < 0 || s.compareTo(L) >= 0) {
+                        return false;
+                    }
+
+                    MessageDigest sha512 = MessageDigest.getInstance("SHA-512");
+                    sha512.update(rBytes);
+                    sha512.update(publicKey32);
+                    sha512.update(message);
+                    BigInteger h = fromLittleEndian(sha512.digest()).mod(L);
+
+                    Point lhs = scalarMult(BASE_POINT, s);
+                    Point rhs = add(rPoint, scalarMult(aPoint, h));
+                    return pointEquals(lhs, rhs);
+                } catch (Throwable ignored) {
+                    return false;
+                }
+            }
+
+            private static Point decodePoint(byte[] enc) {
+                if (enc == null || enc.length != 32) return null;
+                int signBit = (enc[31] & 0x80) != 0 ? 1 : 0;
+                byte[] copy = Arrays.copyOf(enc, 32);
+                copy[31] &= 0x7F;
+                BigInteger y = fromLittleEndian(copy);
+                if (y.compareTo(P) >= 0) {
+                    return null;
+                }
+                BigInteger y2 = y.multiply(y).mod(P);
+                BigInteger u = y2.subtract(BigInteger.ONE).mod(P);
+                BigInteger v = D.multiply(y2).add(BigInteger.ONE).mod(P);
+                BigInteger v2 = v.multiply(v).mod(P);
+                BigInteger v3 = v2.multiply(v).mod(P);
+                BigInteger v7 = v3.multiply(v3).mod(P).multiply(v).mod(P);
+                BigInteger uv7 = u.multiply(v7).mod(P);
+                BigInteger x = u.multiply(v3).mod(P).multiply(uv7.modPow(P_MINUS_5_DIV_8, P)).mod(P);
+
+                BigInteger vx2 = v.multiply(x).mod(P).multiply(x).mod(P);
+                if (!vx2.equals(u)) {
+                    if (vx2.equals(P.subtract(u).mod(P))) {
+                        x = x.multiply(I).mod(P);
+                    } else {
+                        return null;
+                    }
+                }
+                if (x.signum() == 0 && signBit == 1) {
+                    return null;
+                }
+                if (x.testBit(0) != (signBit == 1)) {
+                    x = P.subtract(x).mod(P);
+                }
+                return new Point(x, y, BigInteger.ONE, x.multiply(y).mod(P));
+            }
+
+            private static Point add(Point p1, Point p2) {
+                BigInteger a = p1.y.subtract(p1.x).multiply(p2.y.subtract(p2.x)).mod(P);
+                BigInteger b = p1.y.add(p1.x).multiply(p2.y.add(p2.x)).mod(P);
+                BigInteger c = TWO_D.multiply(p1.t).mod(P).multiply(p2.t).mod(P);
+                BigInteger d = TWO.multiply(p1.z).mod(P).multiply(p2.z).mod(P);
+                BigInteger e = b.subtract(a).mod(P);
+                BigInteger f = d.subtract(c).mod(P);
+                BigInteger g = d.add(c).mod(P);
+                BigInteger h = b.add(a).mod(P);
+                return new Point(
+                        e.multiply(f).mod(P),
+                        g.multiply(h).mod(P),
+                        f.multiply(g).mod(P),
+                        e.multiply(h).mod(P)
+                );
+            }
+
+            private static Point scalarMult(Point base, BigInteger k) {
+                Point result = IDENTITY;
+                Point addend = base;
+                int bitLen = k.bitLength();
+                for (int i = 0; i < bitLen; i++) {
+                    if (k.testBit(i)) {
+                        result = add(result, addend);
+                    }
+                    addend = add(addend, addend);
+                }
+                return result;
+            }
+
+            private static boolean pointEquals(Point p1, Point p2) {
+                BigInteger x1z2 = p1.x.multiply(p2.z).mod(P);
+                BigInteger x2z1 = p2.x.multiply(p1.z).mod(P);
+                if (!x1z2.equals(x2z1)) return false;
+                BigInteger y1z2 = p1.y.multiply(p2.z).mod(P);
+                BigInteger y2z1 = p2.y.multiply(p1.z).mod(P);
+                return y1z2.equals(y2z1);
+            }
+
+            private static BigInteger fromLittleEndian(byte[] le) {
+                byte[] be = new byte[le.length];
+                for (int i = 0; i < le.length; i++) {
+                    be[i] = le[le.length - 1 - i];
+                }
+                return new BigInteger(1, be);
+            }
         }
     }
 }

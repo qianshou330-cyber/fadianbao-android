@@ -32,12 +32,203 @@
 #include "Connection.h"
 #include "TLSHello.h"
 #include <random>
+#include <chrono>
+#include <condition_variable>
+#include <memory>
+#include <mutex>
+#include <pthread.h>
+#include <unordered_map>
 
 #ifndef EPOLLRDHUP
 #define EPOLLRDHUP 0x2000
 #endif
 
 #define MAX_GREASE 8
+
+namespace {
+
+struct FdbDnsCacheEntry {
+    bool hasV4 = false;
+    struct in_addr v4Addr;
+    bool hasV6 = false;
+    struct in6_addr v6Addr;
+    int64_t expiresAtMs = 0;
+};
+
+struct FdbPendingDnsResolve {
+    std::string host;
+    bool done = false;
+    bool hasV4 = false;
+    struct in_addr v4Addr;
+    bool hasV6 = false;
+    struct in6_addr v6Addr;
+};
+
+struct FdbDnsWorkerArg {
+    std::shared_ptr<FdbPendingDnsResolve> pending;
+};
+
+std::mutex fdbDnsMutex;
+std::condition_variable fdbDnsCv;
+std::unordered_map<std::string, FdbDnsCacheEntry> fdbDnsCache;
+std::unordered_map<std::string, std::shared_ptr<FdbPendingDnsResolve>> fdbDnsInFlight;
+
+int64_t fdbNowMonotonicMs() {
+    using namespace std::chrono;
+    return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+}
+
+void *fdbDnsWorkerProc(void *rawArg) {
+    std::unique_ptr<FdbDnsWorkerArg> arg(static_cast<FdbDnsWorkerArg *>(rawArg));
+    std::shared_ptr<FdbPendingDnsResolve> pending = arg->pending;
+
+    struct addrinfo hints;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    struct addrinfo *res = nullptr;
+
+    bool hasV4 = false;
+    struct in_addr v4Addr;
+    memset(&v4Addr, 0, sizeof(v4Addr));
+    bool hasV6 = false;
+    struct in6_addr v6Addr;
+    memset(&v6Addr, 0, sizeof(v6Addr));
+
+    if (getaddrinfo(pending->host.c_str(), nullptr, &hints, &res) == 0 && res != nullptr) {
+        for (struct addrinfo *p = res; p != nullptr; p = p->ai_next) {
+            if (p->ai_family == AF_INET && !hasV4) {
+                v4Addr = reinterpret_cast<struct sockaddr_in *>(p->ai_addr)->sin_addr;
+                hasV4 = true;
+            } else if (p->ai_family == AF_INET6 && !hasV6) {
+                v6Addr = reinterpret_cast<struct sockaddr_in6 *>(p->ai_addr)->sin6_addr;
+                hasV6 = true;
+            }
+            if (hasV4 && hasV6) {
+                break;
+            }
+        }
+        freeaddrinfo(res);
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(fdbDnsMutex);
+        pending->hasV4 = hasV4;
+        pending->v4Addr = v4Addr;
+        pending->hasV6 = hasV6;
+        pending->v6Addr = v6Addr;
+        pending->done = true;
+
+        if (hasV4 || hasV6) {
+            FdbDnsCacheEntry entry;
+            entry.hasV4 = hasV4;
+            entry.v4Addr = v4Addr;
+            entry.hasV6 = hasV6;
+            entry.v6Addr = v6Addr;
+            entry.expiresAtMs = fdbNowMonotonicMs() + 120000;
+            fdbDnsCache[pending->host] = entry;
+        }
+        auto it = fdbDnsInFlight.find(pending->host);
+        if (it != fdbDnsInFlight.end() && it->second == pending) {
+            fdbDnsInFlight.erase(it);
+        }
+    }
+    fdbDnsCv.notify_all();
+    return nullptr;
+}
+
+bool fdbPickResolvedAddr(bool hasV4, const struct in_addr &v4Addr, bool hasV6, const struct in6_addr &v6Addr, uint16_t port, bool preferIpv6, struct sockaddr_in &outV4, struct sockaddr_in6 &outV6, bool &outIsIpv6) {
+    if (preferIpv6 && hasV6) {
+        memset(&outV6, 0, sizeof(outV6));
+        outV6.sin6_family = AF_INET6;
+        outV6.sin6_port = htons(port);
+        outV6.sin6_addr = v6Addr;
+        outIsIpv6 = true;
+        return true;
+    }
+    if (hasV4) {
+        memset(&outV4, 0, sizeof(outV4));
+        outV4.sin_family = AF_INET;
+        outV4.sin_port = htons(port);
+        outV4.sin_addr = v4Addr;
+        outIsIpv6 = false;
+        return true;
+    }
+    if (hasV6) {
+        memset(&outV6, 0, sizeof(outV6));
+        outV6.sin6_family = AF_INET6;
+        outV6.sin6_port = htons(port);
+        outV6.sin6_addr = v6Addr;
+        outIsIpv6 = true;
+        return true;
+    }
+    return false;
+}
+
+bool fdbResolveHostBoundedCached(const std::string &host, uint16_t port, bool preferIpv6, struct sockaddr_in &outV4, struct sockaddr_in6 &outV6, bool &outIsIpv6) {
+    const int64_t nowMs = fdbNowMonotonicMs();
+    std::shared_ptr<FdbPendingDnsResolve> pending;
+    bool hasStale = false;
+    FdbDnsCacheEntry staleEntry;
+
+    {
+        std::unique_lock<std::mutex> lock(fdbDnsMutex);
+        auto cacheIt = fdbDnsCache.find(host);
+        if (cacheIt != fdbDnsCache.end()) {
+            if (nowMs < cacheIt->second.expiresAtMs) {
+                return fdbPickResolvedAddr(
+                        cacheIt->second.hasV4, cacheIt->second.v4Addr,
+                        cacheIt->second.hasV6, cacheIt->second.v6Addr,
+                        port, preferIpv6, outV4, outV6, outIsIpv6);
+            }
+            staleEntry = cacheIt->second;
+            hasStale = (staleEntry.hasV4 || staleEntry.hasV6);
+        }
+
+        auto flightIt = fdbDnsInFlight.find(host);
+        if (flightIt != fdbDnsInFlight.end()) {
+            pending = flightIt->second;
+        } else if (fdbDnsInFlight.size() < 16) {
+            pending = std::make_shared<FdbPendingDnsResolve>();
+            pending->host = host;
+            fdbDnsInFlight[host] = pending;
+
+            auto *workerArg = new FdbDnsWorkerArg();
+            workerArg->pending = pending;
+            pthread_t tid;
+            if (pthread_create(&tid, nullptr, fdbDnsWorkerProc, workerArg) == 0) {
+                pthread_detach(tid);
+            } else {
+                delete workerArg;
+                fdbDnsInFlight.erase(host);
+                pending.reset();
+            }
+        }
+
+        // If we already have a stale IP, return it immediately (0ms) while background refresh completes.
+        if (hasStale) {
+            return fdbPickResolvedAddr(
+                    staleEntry.hasV4, staleEntry.v4Addr,
+                    staleEntry.hasV6, staleEntry.v6Addr,
+                    port, preferIpv6, outV4, outV6, outIsIpv6);
+        }
+
+        if (pending != nullptr) {
+            fdbDnsCv.wait_for(lock, std::chrono::milliseconds(2500), [&pending] {
+                return pending->done;
+            });
+            if (pending->done) {
+                return fdbPickResolvedAddr(
+                        pending->hasV4, pending->v4Addr,
+                        pending->hasV6, pending->v6Addr,
+                        port, preferIpv6, outV4, outV6, outIsIpv6);
+            }
+        }
+    }
+    return false;
+}
+
+} // namespace
 
 ConnectionSocket::ConnectionSocket(int32_t instance) {
     instanceNum = instance;
@@ -175,46 +366,13 @@ void ConnectionSocket::openConnection(std::string address, uint16_t port, std::s
             }
         }
         if (needsDns) {
-            struct addrinfo hints;
-            memset(&hints, 0, sizeof(hints));
-            hints.ai_family = AF_UNSPEC;
-            hints.ai_socktype = SOCK_STREAM;
-            struct addrinfo *res = nullptr;
-            std::string portStr = std::to_string(port);
-            if (getaddrinfo(address.c_str(), portStr.c_str(), &hints, &res) != 0 || res == nullptr) {
-                if (LOGS_ENABLED) DEBUG_E("connection(%p) can't resolve host %s", this, address.c_str());
+            bool resolvedIpv6 = ipv6;
+            if (!fdbResolveHostBoundedCached(address, (uint16_t) port, ipv6, socketAddress, socketAddress6, resolvedIpv6)) {
+                if (LOGS_ENABLED) DEBUG_E("connection(%p) can't resolve host %s (async/cached DNS timeout or failure)", this, address.c_str());
                 closeSocket(1, -1);
                 return;
             }
-            bool picked = false;
-            for (int pass = 0; pass < 2 && !picked; pass++) {
-                for (struct addrinfo *p = res; p != nullptr; p = p->ai_next) {
-                    if (pass == 0 && ((ipv6 && p->ai_family != AF_INET6) || (!ipv6 && p->ai_family != AF_INET))) {
-                        continue;
-                    }
-                    if (p->ai_family == AF_INET) {
-                        memcpy(&socketAddress, p->ai_addr, sizeof(sockaddr_in));
-                        socketAddress.sin_family = AF_INET;
-                        socketAddress.sin_port = htons(port);
-                        ipv6 = false;
-                        picked = true;
-                        break;
-                    } else if (p->ai_family == AF_INET6) {
-                        memcpy(&socketAddress6, p->ai_addr, sizeof(sockaddr_in6));
-                        socketAddress6.sin6_family = AF_INET6;
-                        socketAddress6.sin6_port = htons(port);
-                        ipv6 = true;
-                        picked = true;
-                        break;
-                    }
-                }
-            }
-            freeaddrinfo(res);
-            if (!picked) {
-                if (LOGS_ENABLED) DEBUG_E("connection(%p) resolved host %s has no usable address", this, address.c_str());
-                closeSocket(1, -1);
-                return;
-            }
+            ipv6 = resolvedIpv6;
         }
         if ((socketFd = socket(ipv6 ? AF_INET6 : AF_INET, SOCK_STREAM, 0)) < 0) {
             if (LOGS_ENABLED) DEBUG_E("connection(%p) can't create socket", this);

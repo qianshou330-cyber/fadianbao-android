@@ -37,6 +37,8 @@ import org.telegram.ui.GradientClip;
 public class BotFullscreenButtons extends View {
 
     private final Paint backgroundPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint dividerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint iconPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint iconStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path backgroundPath = new Path();
@@ -47,27 +49,30 @@ public class BotFullscreenButtons extends View {
 
     private final RectF leftMenu = new RectF();
     private final ButtonBounce nullBounce = new ButtonBounce(null);
-    private final RectF closeRect = new RectF();
-    private final RectF closeRectArea = new RectF();
-    private final ButtonBounce closeBounce = new ButtonBounce(this);
+    private final RectF backRect = new RectF();
+    private final RectF backClickRect = new RectF();
+    private final ButtonBounce backBounce = new ButtonBounce(this);
+
     private final RectF rightMenu = new RectF();
-    private final RectF collapseRect = new RectF();
-    private final RectF collapseClickRect = new RectF();
-    private final ButtonBounce collapseBounce = new ButtonBounce(this);
     private final RectF menuRect = new RectF();
     private final RectF menuClickRect = new RectF();
     private final ButtonBounce menuBounce = new ButtonBounce(this);
+    private final RectF collapseRect = new RectF();
+    private final RectF collapseClickRect = new RectF();
+    private final ButtonBounce collapseBounce = new ButtonBounce(this);
+    private final RectF closeRect = new RectF();
+    private final RectF closeClickRect = new RectF();
+    private final ButtonBounce closeBounce = new ButtonBounce(this);
 
     private final long start;
     private boolean back;
-    private final AnimatedFloat animatedBack = new AnimatedFloat(this, 0, 320, CubicBezierInterpolator.EASE_OUT_QUINT);
+    private final AnimatedFloat animatedBack = new AnimatedFloat(this, 0, 260, CubicBezierInterpolator.EASE_OUT_QUINT);
     private boolean preview = true;
     private final AnimatedFloat animatedPreview = new AnimatedFloat(this, 0, 420, CubicBezierInterpolator.EASE_OUT_QUINT);
     private boolean downloading = false;
     private final AnimatedFloat animatedDownloading = new AnimatedFloat(this, 0, 420, CubicBezierInterpolator.EASE_OUT_QUINT);
 
-    private final Text backText, closeText;
-    private final GradientClip previewClip = new GradientClip();
+    private final Text backText;
     private Text previewText;
     private Drawable verifiedBackground;
     private Drawable verifiedForeground;
@@ -78,8 +83,17 @@ public class BotFullscreenButtons extends View {
         iconStrokePaint.setStyle(Paint.Style.STROKE);
         iconStrokePaint.setStrokeCap(Paint.Cap.ROUND);
         iconStrokePaint.setStrokeJoin(Paint.Join.ROUND);
+
+        borderPaint.setStyle(Paint.Style.STROKE);
+        borderPaint.setStrokeWidth(Math.max(1f, dpf2(0.75f)));
+        borderPaint.setColor(0x3DFFFFFF);
+
+        dividerPaint.setStyle(Paint.Style.STROKE);
+        dividerPaint.setStrokeWidth(Math.max(1f, dpf2(0.8f)));
+        dividerPaint.setStrokeCap(Paint.Cap.ROUND);
+        dividerPaint.setColor(0x47FFFFFF);
+
         backText = new Text(LocaleController.getString(R.string.BotFullscreenBack), 13, AndroidUtilities.bold());
-        closeText = new Text(LocaleController.getString(R.string.BotFullscreenClose), 13, AndroidUtilities.bold());
 
         downloadPaint.setPathEffect(new CornerPathEffect(dp(1)));
         downloadPath.rewind();
@@ -109,28 +123,47 @@ public class BotFullscreenButtons extends View {
 
         iconPaint.setColor(0xFFFFFFFF);
         iconStrokePaint.setColor(0xFFFFFFFF);
-        iconStrokePaint.setStrokeWidth(dp(2));
+        iconStrokePaint.setStrokeWidth(dp(1.9f));
+
+        final float capsuleHeight = dp(32);
+        final float capsuleRadius = capsuleHeight / 2f;
+        final float capsuleWidth = dp(108);
+        final float segWidth = capsuleWidth / 3f;
+        final float top = insets.top + dp(8);
+
+        // WeChat / Douyin top-right translucent capsule: [ ··· More | — Minimize | × Close ]
+        rightMenu.set(getWidth() - insets.right - dp(10) - capsuleWidth, top, getWidth() - insets.right - dp(10), top + capsuleHeight);
+
+        menuRect.set(rightMenu.left, rightMenu.top, rightMenu.left + segWidth, rightMenu.bottom);
+        menuClickRect.set(menuRect.left - dp(6), menuRect.top - dp(8), menuRect.right, menuRect.bottom + dp(8));
+
+        collapseRect.set(rightMenu.left + segWidth, rightMenu.top, rightMenu.left + segWidth * 2f, rightMenu.bottom);
+        collapseClickRect.set(collapseRect.left, collapseRect.top - dp(8), collapseRect.right, collapseRect.bottom + dp(8));
+
+        closeRect.set(rightMenu.left + segWidth * 2f, rightMenu.top, rightMenu.right, rightMenu.bottom);
+        closeClickRect.set(closeRect.left, closeRect.top - dp(8), closeRect.right + dp(6), closeRect.bottom + dp(8));
 
         backgroundPath.rewind();
+        backgroundPath.addRoundRect(rightMenu, capsuleRadius, capsuleRadius, Path.Direction.CW);
 
-        rightMenu.set(getWidth() - insets.right - dp(8 + 71.66f), insets.top + dp(8), getWidth() - insets.right - dp(8), insets.top + dp(8 + 30));
-        collapseRect.set(rightMenu.left, rightMenu.top, rightMenu.centerX(), rightMenu.bottom);
-        collapseClickRect.set(collapseRect.left - dp(8), collapseRect.top - dp(8), collapseRect.right, collapseRect.bottom + dp(8));
-        menuRect.set(rightMenu.centerX(), rightMenu.top, rightMenu.right, rightMenu.bottom);
-        menuClickRect.set(menuRect.left, menuRect.top - dp(8), menuRect.right + dp(8), menuRect.bottom + dp(8));
-        backgroundPath.addRoundRect(rightMenu, dp(15), dp(15), Path.Direction.CW);
+        // Top-left pill is hidden unless back navigation is active
+        final float backAlpha = this.animatedBack.set(this.back);
+        if (backAlpha > 0.01f) {
+            final float leftPillWidth = dp(30) + backText.getCurrentWidth() + dp(12);
+            leftMenu.set(insets.left + dp(10), top, insets.left + dp(10) + leftPillWidth, top + capsuleHeight);
+            backRect.set(leftMenu.left, leftMenu.top, leftMenu.left + dp(30), leftMenu.bottom);
+            backClickRect.set(leftMenu);
+            backClickRect.inset(-dp(8), -dp(8));
+            if (backAlpha >= 0.99f) {
+                backgroundPath.addRoundRect(leftMenu, capsuleRadius, capsuleRadius, Path.Direction.CW);
+            }
+        } else {
+            leftMenu.setEmpty();
+            backRect.setEmpty();
+            backClickRect.setEmpty();
+        }
 
-        final float back = this.animatedBack.set(this.back);
-        final float preview = this.animatedPreview.set(this.preview);
-        final float previewWidth = Math.min(rightMenu.left - dp(18) - (insets.left + dp(8 + 30)), previewText == null ? 0 : previewText.getCurrentWidth() + dp(verifiedBackground != null ? 30 : 12));
-        final float leftTextWidth = lerp(lerp(closeText.getCurrentWidth(), backText.getCurrentWidth(), back) + dp(12), previewWidth, preview);
-        leftMenu.set(insets.left + dp(8), insets.top + dp(8), insets.left + dp(8 + 30) + leftTextWidth, insets.top + dp(8 + 30));
-        closeRect.set(leftMenu.left, leftMenu.top, leftMenu.left + dp(30), leftMenu.bottom);
-        closeRectArea.set(closeRect);
-        closeRectArea.right = lerp(leftMenu.right, closeRect.left + dp(30), preview);
-        closeRectArea.inset(-dp(8), -dp(8));
-        backgroundPath.addRoundRect(leftMenu, dp(15), dp(15), Path.Direction.CW);
-
+        // Draw blurred glass or translucent dark capsule background
         if (parentRenderNode != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && canvas.isHardwareAccelerated() && (webView == null || webView.getLayerType() == LAYER_TYPE_HARDWARE)) {
             if (blurNode == null) {
                 blurNode = new RenderNode("bot_fullscreen_blur");
@@ -138,7 +171,7 @@ public class BotFullscreenButtons extends View {
             }
             RenderNode parentNode = (RenderNode) parentRenderNode;
             final int w = Math.max(1, parentNode.getWidth() - dp(16));
-            final int h = Math.max(1, (int) Math.min(insets.top + dp(8 + 8 + 30), parentNode.getHeight()));
+            final int h = Math.max(1, (int) Math.min(insets.top + dp(8 + 8 + 34), parentNode.getHeight()));
 
             blurNode.setPosition(0, 0, w, h);
             final Canvas blurCanvas = blurNode.beginRecording();
@@ -151,87 +184,64 @@ public class BotFullscreenButtons extends View {
             canvas.translate(dp(8), 0);
             canvas.drawRenderNode(blurNode);
             canvas.restore();
-            backgroundPaint.setColor(Theme.multAlpha(0xFF000000, .22f));
+            backgroundPaint.setColor(Theme.multAlpha(0xFF000000, .34f));
             canvas.drawPaint(backgroundPaint);
             canvas.restore();
         } else {
-            backgroundPaint.setColor(Theme.multAlpha(0xFF000000, .35f));
+            backgroundPaint.setColor(Theme.multAlpha(0xFF000000, .42f));
             canvas.drawPath(backgroundPath, backgroundPaint);
         }
 
-        canvas.save();
-        canvas.translate(closeRect.centerX(), closeRect.centerY());
-        float s = closeBounce.getScale(0.1f);
-        canvas.scale(s, s);
-        canvas.translate(back * -dp(6.5f), 0);
-        final float backR = lerp((float) dp(4.66f), (float) dp(5.5f), back);
-        canvas.drawLine(lerp(-backR, 0, back), lerp(-backR, 0, back), +backR, +backR, iconStrokePaint);
-        canvas.drawLine(lerp(-backR, 0, back), lerp(+backR, 0, back), +backR, -backR, iconStrokePaint);
-        if (back > 0) {
-            canvas.drawLine(0, 0, dp(11.6f) * back, 0, iconStrokePaint);
-        }
-        canvas.restore();
+        // Crisp translucent capsule rim & internal vertical dividers
+        borderPaint.setColor(0x3DFFFFFF);
+        canvas.drawRoundRect(rightMenu, capsuleRadius, capsuleRadius, borderPaint);
 
-        canvas.saveLayerAlpha(leftMenu.left + dp(30) - dp(10), leftMenu.top, leftMenu.right, leftMenu.bottom, 0xFF, Canvas.ALL_SAVE_FLAG);
-        if (preview > 0 && previewText != null) {
+        final float divTop = rightMenu.top + dp(8);
+        final float divBottom = rightMenu.bottom - dp(8);
+        canvas.drawLine(rightMenu.left + segWidth, divTop, rightMenu.left + segWidth, divBottom, dividerPaint);
+        canvas.drawLine(rightMenu.left + segWidth * 2f, divTop, rightMenu.left + segWidth * 2f, divBottom, dividerPaint);
+
+        // Conditional top-left Back pill (only when back navigation is active)
+        if (backAlpha > 0.01f && !leftMenu.isEmpty()) {
+            if (backAlpha < 0.99f) {
+                backgroundPaint.setColor(Theme.multAlpha(0xFF000000, .42f * backAlpha));
+                canvas.drawRoundRect(leftMenu, capsuleRadius, capsuleRadius, backgroundPaint);
+            }
+            borderPaint.setColor(Theme.multAlpha(0xFFFFFFFF, 0.24f * backAlpha));
+            canvas.drawRoundRect(leftMenu, capsuleRadius, capsuleRadius, borderPaint);
+
+            iconStrokePaint.setAlpha((int) (255 * backAlpha));
             canvas.save();
-            canvas.translate(leftMenu.left + dp(30) - previewWidth * (1.0f - preview), leftMenu.centerY());
-            previewText.ellipsize(leftMenu.right - dp(verifiedBackground != null ? 30 : 12) - (leftMenu.left + dp(30)) + 2).draw(canvas, 0, 0, 0xFFFFFFFF, preview);
-            canvas.translate(previewText.getWidth() + dp(5), 0);
-            final int verifiedIconSize = dp(16);
-            if (verifiedBackground != null) {
-                verifiedBackground.setBounds(0, -verifiedIconSize / 2, verifiedIconSize, verifiedIconSize / 2);
-                verifiedBackground.setAlpha((int) (0x4B * preview));
-                verifiedBackground.draw(canvas);
-            }
-            if (verifiedForeground != null) {
-                verifiedForeground.setBounds(0, -verifiedIconSize / 2, verifiedIconSize, verifiedIconSize / 2);
-                verifiedForeground.setAlpha((int) (0xFF * preview));
-                verifiedForeground.draw(canvas);
-            }
-            AndroidUtilities.rectTmp.set(leftMenu.left + dp(30) - dp(10), leftMenu.top, leftMenu.left + dp(30), leftMenu.bottom);
-            previewClip.draw(canvas, AndroidUtilities.rectTmp, GradientClip.RIGHT, 1.0f);
-            canvas.restore();
-        }
-        if (preview < 1) {
+            float s = backBounce.getScale(0.1f);
+            canvas.scale(s, s, leftMenu.centerX(), leftMenu.centerY());
             canvas.save();
-            s = closeBounce.getScale(0.1f);
-            canvas.scale(s, s, closeRect.centerX(), closeRect.centerY());
-            if ((1.0f - back) > 0) {
-                closeText.draw(canvas, closeRect.left + dp(30) - dp(12) * back + dp(32) * preview, closeRect.centerY(), 0xFFFFFFFF, (1.0f - back) * (1.0f - preview));
-            }
-            if (back > 0) {
-                backText.draw(canvas, closeRect.left + dp(30) + dp(12) * (1.0f - back) + dp(32) * preview, closeRect.centerY(), 0xFFFFFFFF, back * (1.0f - preview));
-            }
+            canvas.translate(backRect.centerX() - dp(3f), backRect.centerY());
+            final float arrowR = dp(4.8f);
+            canvas.drawLine(0, 0, arrowR, -arrowR, iconStrokePaint);
+            canvas.drawLine(0, 0, arrowR, arrowR, iconStrokePaint);
+            canvas.drawLine(0, 0, dp(10.5f), 0, iconStrokePaint);
             canvas.restore();
+            backText.draw(canvas, leftMenu.left + dp(29), leftMenu.centerY(), 0xFFFFFFFF, backAlpha);
+            canvas.restore();
+            iconStrokePaint.setAlpha(255);
         }
-        canvas.restore();
 
-        canvas.save();
-        canvas.translate(collapseRect.centerX() + dp(2), collapseRect.centerY());
-        s = collapseBounce.getScale(0.1f);
-        canvas.scale(s, s);
-        final float collapseW = dp(6), collapseH = dp(3f);
-        canvas.drawLine(-collapseW, -collapseH, 0, collapseH, iconStrokePaint);
-        canvas.drawLine(0, collapseH, collapseW, -collapseH, iconStrokePaint);
-        canvas.restore();
-
+        // Segment 1 (Left of right capsule): ··· More
         canvas.save();
         canvas.translate(menuRect.centerX() + dp(1), menuRect.centerY());
-        s = menuBounce.getScale(0.1f);
+        float s = menuBounce.getScale(0.12f);
         canvas.scale(s, s);
-        canvas.drawCircle(0, -dp(5), dp(1.66f), iconPaint);
-        canvas.drawCircle(0, 0, dp(1.66f), iconPaint);
-        canvas.drawCircle(0, +dp(5), dp(1.66f), iconPaint);
+        canvas.drawCircle(-dp(5.5f), 0, dp(1.55f), iconPaint);
+        canvas.drawCircle(0, 0, dp(2.05f), iconPaint);
+        canvas.drawCircle(+dp(5.5f), 0, dp(1.55f), iconPaint);
         final float downloadAlpha = this.animatedDownloading.set(downloading);
         if (downloadAlpha > 0) {
-            canvas.translate(-dpf2(8.166f), dpf2(3.5f));
+            canvas.translate(0, dpf2(7.5f));
             s = .5f + .5f * downloadAlpha;
             canvas.scale(s, s);
             downloadPaint.setColor(Theme.multAlpha(0xFFFFFFFF, 0.4f));
             canvas.drawPath(downloadPath, downloadPaint);
             final float t = ((System.currentTimeMillis() - start) % 450 / 450.0f);
-
             float from = t, to = .5f + t;
 
             canvas.save();
@@ -243,16 +253,33 @@ public class BotFullscreenButtons extends View {
             if (to > 1) {
                 from = 0;
                 to = to - 1;
-
                 canvas.save();
                 canvas.clipRect(-dp(5), lerp(-dpf2(3.5f), dpf2(3.5f), from), dp(5), lerp(-dpf2(3.5f), dpf2(3.5f), to));
                 downloadPaint.setColor(Theme.multAlpha(0xFFFFFFFF, 1.0f));
                 canvas.drawPath(downloadPath, downloadPaint);
                 canvas.restore();
             }
-
             invalidate();
         }
+        canvas.restore();
+
+        // Segment 2 (Center of right capsule): — Minimize to Floating Bubble
+        canvas.save();
+        canvas.translate(collapseRect.centerX(), collapseRect.centerY());
+        s = collapseBounce.getScale(0.12f);
+        canvas.scale(s, s);
+        final float dashHalf = dp(5.5f);
+        canvas.drawLine(-dashHalf, 0, dashHalf, 0, iconStrokePaint);
+        canvas.restore();
+
+        // Segment 3 (Right of right capsule): × Close
+        canvas.save();
+        canvas.translate(closeRect.centerX() - dp(1), closeRect.centerY());
+        s = closeBounce.getScale(0.12f);
+        canvas.scale(s, s);
+        final float crossR = dp(4.6f);
+        canvas.drawLine(-crossR, -crossR, crossR, crossR, iconStrokePaint);
+        canvas.drawLine(-crossR, crossR, crossR, -crossR, iconStrokePaint);
         canvas.restore();
     }
 
@@ -287,12 +314,16 @@ public class BotFullscreenButtons extends View {
         }
     }
 
+    public Runnable onBackClickListener;
     public Runnable onCloseClickListener;
     public Runnable onCollapseClickListener;
     public Runnable onMenuClickListener;
     public Object parentRenderNode;
     public WebView webView;
 
+    public void setOnBackClickListener(Runnable listener) {
+        onBackClickListener = listener;
+    }
     public void setOnCloseClickListener(Runnable listener) {
         onCloseClickListener = listener;
     }
@@ -312,12 +343,14 @@ public class BotFullscreenButtons extends View {
 
     int pressed;
     private int getButton(MotionEvent e) {
-        if (closeRectArea.contains(e.getX(), e.getY())) {
+        if (back && !backClickRect.isEmpty() && backClickRect.contains(e.getX(), e.getY())) {
             return 1;
         } else if (collapseClickRect.contains(e.getX(), e.getY())) {
             return 2;
         } else if (menuClickRect.contains(e.getX(), e.getY())) {
             return 3;
+        } else if (closeClickRect.contains(e.getX(), e.getY())) {
+            return 4;
         } else {
             return 0;
         }
@@ -325,9 +358,10 @@ public class BotFullscreenButtons extends View {
 
     private ButtonBounce getBounce(int button) {
         switch (button) {
-            case 1: return closeBounce;
+            case 1: return backBounce;
             case 2: return collapseBounce;
             case 3: return menuBounce;
+            case 4: return closeBounce;
             default: return nullBounce;
         }
     }
@@ -338,7 +372,7 @@ public class BotFullscreenButtons extends View {
     public void setBack(boolean enable, boolean animated) {
         this.back = enable;
         if (!animated) {
-            this.animatedBack.set(enable);
+            this.animatedBack.set(enable, true);
         }
         invalidate();
     }
@@ -351,16 +385,22 @@ public class BotFullscreenButtons extends View {
             getBounce(pressed).setPressed(true);
         } else if (event.getAction() == MotionEvent.ACTION_MOVE) {
             if (getButton(event) != pressed) {
-                pressed = 0;
                 getBounce(pressed).setPressed(false);
+                pressed = 0;
             }
         } else if (event.getAction() == MotionEvent.ACTION_UP) {
-            if (pressed == 1 && onCloseClickListener != null) {
-                onCloseClickListener.run();
+            if (pressed == 1) {
+                if (onBackClickListener != null) {
+                    onBackClickListener.run();
+                } else if (onCloseClickListener != null) {
+                    onCloseClickListener.run();
+                }
             } else if (pressed == 2 && onCollapseClickListener != null) {
                 onCollapseClickListener.run();
             } else if (pressed == 3 && onMenuClickListener != null) {
                 onMenuClickListener.run();
+            } else if (pressed == 4 && onCloseClickListener != null) {
+                onCloseClickListener.run();
             }
             getBounce(pressed).setPressed(false);
             pressed = 0;

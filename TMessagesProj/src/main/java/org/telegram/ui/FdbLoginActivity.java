@@ -101,6 +101,8 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
     private String pendingPhone = "";
     private String pendingInvite = "";
     private String pendingPhoneCodeHash = "";
+    private boolean otpSentViaApp = false;
+    private boolean canFallbackSms = false;
 
     private boolean phoneFormatting = false;
     private boolean otpUpdatingText = false;
@@ -148,6 +150,7 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
     private final OtpDigitEditText[] otpBoxes = new OtpDigitEditText[OTP_LENGTH];
     private TextView otpErrorView;
     private TextView resendOtpBtn;
+    private TextView fallbackSmsBtn;
 
     // Secondary: Account & Password login
     private RLottieImageView passwordLogoView;
@@ -846,7 +849,8 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         otpSubtitleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
         otpSubtitleView.setTextColor(colorSubText);
         otpSubtitleView.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        otpSubtitleView.setLineSpacing(AndroidUtilities.dp(3), 1.0f);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         subLp.topMargin = AndroidUtilities.dp(8);
         subLp.bottomMargin = AndroidUtilities.dp(32);
         root.addView(otpSubtitleView, subLp);
@@ -982,6 +986,19 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         LinearLayout.LayoutParams resendLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         resendLp.topMargin = AndroidUtilities.dp(24);
         root.addView(resendOtpBtn, resendLp);
+
+        fallbackSmsBtn = new TextView(context);
+        fallbackSmsBtn.setText("未收到？改用手机短信接收验证码");
+        fallbackSmsBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f);
+        fallbackSmsBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        fallbackSmsBtn.setTextColor(colorPrimaryBtn);
+        fallbackSmsBtn.setGravity(Gravity.CENTER);
+        fallbackSmsBtn.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(10), AndroidUtilities.dp(18), AndroidUtilities.dp(10));
+        fallbackSmsBtn.setVisibility(View.GONE);
+        fallbackSmsBtn.setOnClickListener(v -> onFallbackToSmsPressed());
+        LinearLayout.LayoutParams fbLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        fbLp.topMargin = AndroidUtilities.dp(4);
+        root.addView(fallbackSmsBtn, fbLp);
 
         return scroll;
     }
@@ -1235,6 +1252,8 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
     private void navigateBackFromOtp() {
         cancelAuthRequest();
         cancelOtpErrorClear();
+        otpSentViaApp = false;
+        canFallbackSms = false;
         setOtpSubmitting(false);
         showOtpError(null);
         AndroidUtilities.hideKeyboard(fragmentView);
@@ -1499,22 +1518,40 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
     }
 
     private void updateResendView() {
-        if (resendOtpBtn == null) return;
-        if (smsSending) {
-            resendOtpBtn.setEnabled(false);
-            resendOtpBtn.setTextColor(colorMutedText);
-            resendOtpBtn.setTypeface(Typeface.DEFAULT);
-            resendOtpBtn.setText("正在重新获取...");
-        } else if (smsCooldownSec > 0) {
-            resendOtpBtn.setEnabled(false);
-            resendOtpBtn.setTextColor(colorMutedText);
-            resendOtpBtn.setTypeface(Typeface.DEFAULT);
-            resendOtpBtn.setText(smsCooldownSec + "秒后重新获取");
-        } else {
-            resendOtpBtn.setEnabled(!otpSubmitting);
-            resendOtpBtn.setTextColor(otpSubmitting ? colorMutedText : colorPrimaryBtn);
-            resendOtpBtn.setTypeface(Typeface.DEFAULT_BOLD);
-            resendOtpBtn.setText("重新获取验证码");
+        if (resendOtpBtn != null) {
+            if (smsSending) {
+                resendOtpBtn.setEnabled(false);
+                resendOtpBtn.setTextColor(colorMutedText);
+                resendOtpBtn.setTypeface(Typeface.DEFAULT);
+                resendOtpBtn.setText("正在重新获取...");
+            } else if (smsCooldownSec > 0) {
+                resendOtpBtn.setEnabled(false);
+                resendOtpBtn.setTextColor(colorMutedText);
+                resendOtpBtn.setTypeface(Typeface.DEFAULT);
+                resendOtpBtn.setText(smsCooldownSec + "秒后重新获取");
+            } else {
+                resendOtpBtn.setEnabled(!otpSubmitting);
+                resendOtpBtn.setTextColor(otpSubmitting ? colorMutedText : colorPrimaryBtn);
+                resendOtpBtn.setTypeface(Typeface.DEFAULT_BOLD);
+                resendOtpBtn.setText("重新获取验证码");
+            }
+        }
+        if (fallbackSmsBtn != null) {
+            if (otpSentViaApp && canFallbackSms) {
+                fallbackSmsBtn.setVisibility(View.VISIBLE);
+                if (smsSending) {
+                    fallbackSmsBtn.setEnabled(false);
+                    fallbackSmsBtn.setTextColor(colorMutedText);
+                    fallbackSmsBtn.setText("正在发送短信验证码...");
+                } else {
+                    // Immediately clickable even while initial app-code countdown is running
+                    fallbackSmsBtn.setEnabled(!otpSubmitting);
+                    fallbackSmsBtn.setTextColor(otpSubmitting ? colorMutedText : colorPrimaryBtn);
+                    fallbackSmsBtn.setText("未收到？改用手机短信接收验证码");
+                }
+            } else {
+                fallbackSmsBtn.setVisibility(View.GONE);
+            }
         }
     }
 
@@ -1543,7 +1580,7 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         AndroidUtilities.runOnUIThread(smsCountdownRunnable, 1000L);
     }
 
-    // ── Step 1 Action: Send SMS Code (sms-auth:<phone>[|<invite>]) ───────────
+    // ── Step 1 Action: Send SMS / In-App 777000 Code (sms-auth:<phone>[|<invite>]) ──
 
     private void onPhoneNextPressed() {
         if (smsSending || otpSubmitting) return;
@@ -1565,6 +1602,114 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
             return;
         }
         sendSmsAuthCode(pendingPhone, pendingInvite, true);
+    }
+
+    /**
+     * FDB Round 9: immediately switch from 777000 in-app OTP to real SMS via auth.resendCode
+     * without waiting for the initial app-code timer.
+     */
+    private void onFallbackToSmsPressed() {
+        if (smsSending || otpSubmitting || !canFallbackSms) return;
+        if (!isValidChinaMobile(pendingPhone) || TextUtils.isEmpty(pendingPhoneCodeHash)) {
+            navigateBackFromOtp();
+            return;
+        }
+        requestResendViaSms();
+    }
+
+    private void applySentCodeResult(TLRPC.auth_SentCode sent, String phone, String invite, boolean isResend, boolean viaSmsFallback) {
+        pendingPhone = phone;
+        pendingInvite = invite;
+        pendingPhoneCodeHash = sent.phone_code_hash != null ? sent.phone_code_hash : "";
+        boolean isAppType = sent.type instanceof TLRPC.TL_auth_sentCodeTypeApp;
+        boolean isSmsType = sent.type instanceof TLRPC.TL_auth_sentCodeTypeSms;
+        otpSentViaApp = isAppType && !isSmsType;
+        canFallbackSms = otpSentViaApp && (sent.next_type instanceof TLRPC.TL_auth_codeTypeSms);
+
+        int cooldown = sent.timeout > 0 ? sent.timeout : DEFAULT_SMS_COOLDOWN_SEC;
+        startSmsCountdown(cooldown);
+        if (otpSubtitleView != null) {
+            if (otpSentViaApp) {
+                otpSubtitleView.setText("验证码已发送至您已登录设备的「发电报」服务通知，请打开原设备查看");
+            } else {
+                otpSubtitleView.setText("验证码已发送至 +86 " + formatMaskedPhoneSpaced(phone));
+            }
+        }
+        updateResendView();
+        if (viaSmsFallback) {
+            clearOtpBoxes(true);
+            if (otpSentViaApp) {
+                showOtpStatus("已重新发送验证码至原设备，请注意查收");
+            } else {
+                showOtpStatus("已改用手机短信发送验证码至 +86 " + formatMaskedPhoneSpaced(phone));
+            }
+        } else if (isResend) {
+            clearOtpBoxes(true);
+            showOtpStatus(otpSentViaApp ? "已重新发送验证码至原设备，请注意查收" : "已重新发送验证码，请注意查收");
+        } else {
+            clearOtpBoxes(false);
+            showOtpError(null);
+            navigateToPage(PAGE_OTP, true);
+        }
+    }
+
+    private void requestResendViaSms() {
+        showOtpError(null);
+        cancelSmsRequest();
+        smsSending = true;
+        updateResendView();
+        FdbConfig.applySavedServerToNative();
+
+        final int[] reqIdHolder = new int[1];
+        smsTimeoutRunnable = () -> {
+            if (!smsSending || smsRequestId == 0 || smsRequestId != reqIdHolder[0]) {
+                return;
+            }
+            cancelSmsRequest();
+            updateResendView();
+            showOtpError("网络连接超时，请检查网络后重试");
+        };
+        AndroidUtilities.runOnUIThread(smsTimeoutRunnable, SMS_TIMEOUT_MS);
+
+        TLRPC.TL_auth_resendCode req = new TLRPC.TL_auth_resendCode();
+        req.phone_number = pendingPhone;
+        req.phone_code_hash = pendingPhoneCodeHash;
+
+        reqIdHolder[0] = ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+            if (isFinished || smsRequestId == 0 || smsRequestId != reqIdHolder[0]) {
+                return;
+            }
+            if (smsTimeoutRunnable != null) {
+                AndroidUtilities.cancelRunOnUIThread(smsTimeoutRunnable);
+                smsTimeoutRunnable = null;
+            }
+            smsRequestId = 0;
+            smsSending = false;
+
+            if (error != null) {
+                int floodSec = parseFloodWaitSeconds(error.text);
+                if (floodSec > 0) {
+                    startSmsCountdown(Math.min(floodSec, 300));
+                } else {
+                    updateResendView();
+                }
+                showOtpError(mapAuthError(error.text, ERR_CTX_SMS));
+            } else if (response instanceof TLRPC.TL_auth_sentCodeSuccess) {
+                TLRPC.TL_auth_sentCodeSuccess success = (TLRPC.TL_auth_sentCodeSuccess) response;
+                if (success.authorization instanceof TLRPC.TL_auth_authorization) {
+                    completeAuth((TLRPC.TL_auth_authorization) success.authorization, false);
+                } else {
+                    updateResendView();
+                    showOtpError("登录响应异常，请稍后重试");
+                }
+            } else if (response instanceof TLRPC.auth_SentCode) {
+                applySentCodeResult((TLRPC.auth_SentCode) response, pendingPhone, pendingInvite, true, true);
+            } else {
+                updateResendView();
+                showOtpError("短信验证码发送失败，请稍后重试");
+            }
+        }), ConnectionsManager.RequestFlagWithoutLogin | ConnectionsManager.RequestFlagFailOnServerErrors);
+        smsRequestId = reqIdHolder[0];
     }
 
     private void sendSmsAuthCode(final String phone, final String invite, final boolean isResend) {
@@ -1636,23 +1781,7 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
                     showPhoneError("登录响应异常，请稍后重试");
                 }
             } else if (response instanceof TLRPC.auth_SentCode) {
-                TLRPC.auth_SentCode sent = (TLRPC.auth_SentCode) response;
-                pendingPhone = phone;
-                pendingInvite = invite;
-                pendingPhoneCodeHash = sent.phone_code_hash != null ? sent.phone_code_hash : "";
-                int cooldown = sent.timeout > 0 ? sent.timeout : DEFAULT_SMS_COOLDOWN_SEC;
-                startSmsCountdown(cooldown);
-                if (otpSubtitleView != null) {
-                    otpSubtitleView.setText("验证码已发送至 +86 " + formatMaskedPhoneSpaced(phone));
-                }
-                if (isResend) {
-                    clearOtpBoxes(true);
-                    showOtpStatus("已重新发送验证码，请注意查收");
-                } else {
-                    clearOtpBoxes(false);
-                    showOtpError(null);
-                    navigateToPage(PAGE_OTP, true);
-                }
+                applySentCodeResult((TLRPC.auth_SentCode) response, phone, invite, isResend, false);
             } else {
                 updateResendView();
                 if (isResend && currentPage == PAGE_OTP) {
@@ -1885,7 +2014,12 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         MessagesController.getInstance(currentAccount).cleanup();
         UserConfig.getInstance(currentAccount).syncContacts = false;
         UserConfig.getInstance(currentAccount).setCurrentUser(res.user);
-        UserConfig.getInstance(currentAccount).saveConfig(true);
+        // FDB Round 9: synchronous commit() so immediate app switch / reboot never drops login state
+        UserConfig.selectedAccount = currentAccount;
+        UserConfig.getInstance(currentAccount).saveConfigImmediate(true);
+        if (currentAccount != 0) {
+            UserConfig.getInstance(0).saveConfigImmediate(false);
+        }
         MessagesStorage.getInstance(currentAccount).cleanup(true);
         ArrayList<TLRPC.User> users = new ArrayList<>();
         users.add(res.user);
@@ -1919,6 +2053,7 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
                     mainTabsActivity.prepareDialogsActivity(args);
                     return mainTabsActivity;
                 });
+                UserConfig.getInstance(0).saveConfigImmediate(false);
                 finishFragment();
             } else {
                 Bundle args = new Bundle();

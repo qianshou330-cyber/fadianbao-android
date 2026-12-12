@@ -2839,20 +2839,35 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
             } else if (view instanceof AttachBotButton) {
                 AttachBotButton button = (AttachBotButton) view;
                 if (button.attachMenuBot != null) {
-                    if (button.attachMenuBot.inactive) {
+                    final TLRPC.TL_attachMenuBot selectedAttachBot = button.attachMenuBot;
+                    final Runnable openAttachMiniApp = () -> {
+                        LaunchActivity la = null;
+                        if (baseFragment != null && baseFragment.getParentActivity() instanceof LaunchActivity) {
+                            la = (LaunchActivity) baseFragment.getParentActivity();
+                        } else if (LaunchActivity.instance != null) {
+                            la = LaunchActivity.instance;
+                        }
+                        if (la != null) {
+                            dismiss();
+                            LaunchActivity.showAttachMenuBot(la, currentAccount, selectedAttachBot, null, true);
+                        } else {
+                            showBotLayout(selectedAttachBot.bot_id, true);
+                        }
+                    };
+                    if (selectedAttachBot.inactive) {
                         WebAppDisclaimerAlert.show(getContext(), (allowSendMessage) -> {
                             TLRPC.TL_messages_toggleBotInAttachMenu botRequest = new TLRPC.TL_messages_toggleBotInAttachMenu();
-                            botRequest.bot = MessagesController.getInstance(currentAccount).getInputUser(button.attachMenuBot.bot_id);
+                            botRequest.bot = MessagesController.getInstance(currentAccount).getInputUser(selectedAttachBot.bot_id);
                             botRequest.enabled = true;
                             botRequest.write_allowed = true;
                             ConnectionsManager.getInstance(currentAccount).sendRequest(botRequest, (response2, error2) -> AndroidUtilities.runOnUIThread(() -> {
-                                button.attachMenuBot.inactive = button.attachMenuBot.side_menu_disclaimer_needed = false;
-                                showBotLayout(button.attachMenuBot.bot_id, true);
+                                selectedAttachBot.inactive = selectedAttachBot.side_menu_disclaimer_needed = false;
+                                openAttachMiniApp.run();
                                 MediaDataController.getInstance(currentAccount).updateAttachMenuBotsInCache();
                             }), ConnectionsManager.RequestFlagInvokeAfter | ConnectionsManager.RequestFlagFailOnServerErrors);
                         }, null, null);
                     } else {
-                        showBotLayout(button.attachMenuBot.bot_id, true);
+                        openAttachMiniApp.run();
                     }
                 } else {
                     delegate.didSelectBot(button.currentUser);

@@ -317,6 +317,8 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     public FrameLayout frameLayout;
     private FireworksOverlay fireworksOverlay;
     private BottomSheetTabsOverlay bottomSheetTabsOverlay;
+    private FrameLayout miniAppKeepAliveContainer;
+    private org.telegram.ui.bots.FdbMiniAppFloatingBubble miniAppFloatingBubble;
     public DrawerLayoutContainer drawerLayoutContainer;
     private PasscodeViewDialog passcodeDialog;
     private List<PasscodeView> overlayPasscodeViews = new ArrayList<>();
@@ -467,6 +469,10 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         flagSecureReason.attach();
 
         super.onCreate(savedInstanceState);
+        Intent launchIntent = getIntent();
+        if (launchIntent != null && ("voip".equals(launchIntent.getAction()) || "voip_answer".equals(launchIntent.getAction()))) {
+            setVoipShowWhenLocked(true);
+        }
         if (Build.VERSION.SDK_INT >= 24) {
             AndroidUtilities.isInMultiwindow = isInMultiWindowMode();
         }
@@ -523,6 +529,40 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         frameLayout.addView(themeSwitchSunView, LayoutHelper.createFrame(48, 48));
         themeSwitchSunView.setVisibility(View.GONE);
         frameLayout.addView(bottomSheetTabsOverlay = new BottomSheetTabsOverlay(this));
+        // FDB Round 9: offscreen 1x1 VISIBLE keep-alive container keeps minimized MiniApp WebViews
+        // attached to a live Window so mini-games, WebSockets and timers keep running smoothly.
+        miniAppKeepAliveContainer = new FrameLayout(this);
+        miniAppKeepAliveContainer.setAlpha(0f);
+        miniAppKeepAliveContainer.setClickable(false);
+        miniAppKeepAliveContainer.setFocusable(false);
+        miniAppKeepAliveContainer.setTranslationX(-AndroidUtilities.dp(10));
+        miniAppKeepAliveContainer.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        frameLayout.addView(miniAppKeepAliveContainer, new FrameLayout.LayoutParams(1, 1, Gravity.TOP | Gravity.LEFT));
+
+        // FDB Round 9: sleek WeChat/Douyin-style draggable edge-snapping Floating Pill for minimized MiniApps
+        miniAppFloatingBubble = new org.telegram.ui.bots.FdbMiniAppFloatingBubble(this);
+        miniAppFloatingBubble.setCallback(new org.telegram.ui.bots.FdbMiniAppFloatingBubble.Callback() {
+            @Override
+            public void onRestoreTab(BottomSheetTabs.WebTabData tab) {
+                BottomSheetTabs tabs = getBottomSheetTabs();
+                if (tabs != null && tab != null) {
+                    if (bottomSheetTabsOverlay != null) {
+                        bottomSheetTabsOverlay.stopAnimations();
+                    }
+                    tabs.openTab(tab);
+                    updateMiniAppFloatingBubble();
+                }
+            }
+
+            @Override
+            public void onCloseTab(BottomSheetTabs.WebTabData tab) {
+                BottomSheetTabs tabs = getBottomSheetTabs();
+                if (tabs != null && tab != null) {
+                    tabs.removeTab(tab, success -> updateMiniAppFloatingBubble());
+                }
+            }
+        });
+        frameLayout.addView(miniAppFloatingBubble, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP | Gravity.LEFT));
         frameLayout.addView(fireworksOverlay = new FireworksOverlay(this) {
             {
                 setVisibility(GONE);
@@ -667,6 +707,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             }
         }
         checkLayout();
+        updateMiniAppFloatingBubble();
         checkSystemBarColors();
         handleIntent(getIntent(), false, savedInstanceState != null, false, null, true, true);
         try {
@@ -888,7 +929,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     public static void showAttachMenuBot(LaunchActivity launchActivity, int currentAccount, TLRPC.TL_attachMenuBot attachMenuBot, String startApp, boolean sidemenu) {
         BaseFragment lastFragment = getLastFragment();
         if (lastFragment == null) return;
-        WebViewRequestProps props = WebViewRequestProps.of(currentAccount, attachMenuBot.bot_id, attachMenuBot.bot_id, attachMenuBot.short_name, null, BotWebViewAttachedSheet.TYPE_SIMPLE_WEB_VIEW_BUTTON, 0, 0L, false, null, false, startApp, null, BotWebViewSheet.FLAG_FROM_SIDE_MENU, false, false);
+        WebViewRequestProps props = WebViewRequestProps.of(currentAccount, attachMenuBot.bot_id, attachMenuBot.bot_id, attachMenuBot.short_name, null, BotWebViewAttachedSheet.TYPE_SIMPLE_WEB_VIEW_BUTTON, 0, 0L, false, null, false, startApp, null, BotWebViewSheet.FLAG_FROM_SIDE_MENU, false, true);
         if (launchActivity.getBottomSheetTabs() != null && launchActivity.getBottomSheetTabs().tryReopenTab(props) != null) {
             return;
         }
@@ -901,10 +942,80 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
 
         BotWebViewSheet webViewSheet = new BotWebViewSheet(launchActivity, lastFragment.getResourceProvider());
         webViewSheet.setNeedsContext(false);
-        webViewSheet.setDefaultFullsize(sidemenu);
+        webViewSheet.setDefaultFullsize(true);
+        webViewSheet.setFullscreen(true, false);
         webViewSheet.setParentActivity(launchActivity);
         webViewSheet.requestWebView(lastFragment, props);
         webViewSheet.show();
+    }
+
+    public void attachMiniAppKeepAlive(BottomSheetTabs.WebTabData tab) {
+        if (tab == null || tab.webView == null || miniAppKeepAliveContainer == null) {
+            return;
+        }
+        if (tab.webView.getParent() != miniAppKeepAliveContainer) {
+            AndroidUtilities.removeFromParent(tab.webView);
+            miniAppKeepAliveContainer.addView(tab.webView, new FrameLayout.LayoutParams(1, 1));
+        }
+        tab.webView.setVisibility(View.VISIBLE);
+        try {
+            tab.webView.onResume();
+            tab.webView.resumeTimers();
+        } catch (Throwable ignored) {
+        }
+        updateMiniAppFloatingBubble();
+    }
+
+    public void detachMiniAppKeepAlive(View webView) {
+        if (webView == null || miniAppKeepAliveContainer == null) {
+            return;
+        }
+        if (webView.getParent() == miniAppKeepAliveContainer) {
+            miniAppKeepAliveContainer.removeView(webView);
+        }
+    }
+
+    public void updateMiniAppFloatingBubble() {
+        if (miniAppFloatingBubble == null) {
+            return;
+        }
+        BottomSheetTabs tabs = getBottomSheetTabs();
+        miniAppFloatingBubble.updateTabs(tabs != null ? tabs.getTabs() : null);
+    }
+
+    public static void notifyMiniAppFloatingBubbleChanged() {
+        LaunchActivity la = instance;
+        if (la != null) {
+            AndroidUtilities.runOnUIThread(la::updateMiniAppFloatingBubble);
+        }
+    }
+
+    public void setVoipShowWhenLocked(boolean show) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            try {
+                setShowWhenLocked(show);
+                setTurnScreenOn(show);
+            } catch (Throwable e) {
+                FileLog.e(e);
+            }
+        }
+        try {
+            if (show) {
+                getWindow().addFlags(
+                        WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+                                | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                                | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                );
+            } else {
+                getWindow().clearFlags(
+                        WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+                                | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                                | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                );
+            }
+        } catch (Throwable e) {
+            FileLog.e(e);
+        }
     }
 
     @Override
@@ -1596,6 +1707,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         switchToAccount(intentAccount[0], true);
         final boolean isVoipIntent = action != null && action.equals("voip");
         final boolean isVoipAnswerIntent = action != null && action.equals("voip_answer");
+        if (isVoipIntent || isVoipAnswerIntent) {
+            setVoipShowWhenLocked(true);
+        }
         if ((isVoipIntent || isVoipAnswerIntent) && !isNew && ApplicationLoader.mainInterfacePaused) {
             voipLaunchedInBackground = true;
         }
@@ -3446,6 +3560,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                 }
             }
         } else if (isVoipIntent) {
+            setVoipShowWhenLocked(true);
             VoIPFragment.show(this, intentAccount[0]);
         }
         if (!showGroupVoip && (intent == null || !Intent.ACTION_MAIN.equals(intent.getAction())) && GroupCallActivity.groupCallInstance != null) {
@@ -5762,7 +5877,8 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                     BaseFragment lastFragment = mainFragmentsStack == null || mainFragmentsStack.isEmpty() ? null : mainFragmentsStack.get(mainFragmentsStack.size() - 1);
                     Runnable loadBotSheet = () -> {
                         if (lastFragment == null || !isActive || isFinishing() || isDestroyed()) return;
-                        WebViewRequestProps props = WebViewRequestProps.of(intentAccount, user.id, user.id, null, null, BotWebViewAttachedSheet.TYPE_WEB_VIEW_BOT_APP, 0, 0L, false, botApp.app, allowWrite.get(), botAppStartParam, user, 0, botCompact, botFullscreen);
+                        boolean useFullscreen = botFullscreen || !botCompact;
+                        WebViewRequestProps props = WebViewRequestProps.of(intentAccount, user.id, user.id, null, null, BotWebViewAttachedSheet.TYPE_WEB_VIEW_BOT_APP, 0, 0L, false, botApp.app, allowWrite.get(), botAppStartParam, user, 0, botCompact, useFullscreen);
                         if (getBottomSheetTabs() != null && getBottomSheetTabs().tryReopenTab(props) != null) {
                             return;
                         }
@@ -5771,7 +5887,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                             BotWebViewSheet sheet = new BotWebViewSheet(LaunchActivity.this, lastFragment != null ? lastFragment.getResourceProvider() : null);
                             sheet.setWasOpenedByLinkIntent(openedTelegram);
                             sheet.setDefaultFullsize(!botCompact);
-                            if (botFullscreen) {
+                            if (useFullscreen) {
                                 sheet.setFullscreen(true, false);
                             }
                             sheet.setNeedsContext(false);
@@ -7161,6 +7277,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         if (fdbConfigListener != null) {
             org.telegram.messenger.FdbConfig.removeListener(fdbConfigListener);
             fdbConfigListener = null;
+        }
+        if (miniAppKeepAliveContainer != null) {
+            miniAppKeepAliveContainer.removeAllViews();
         }
         if (fdbFlagSecureReason != null) {
             fdbFlagSecureReason.detach();
