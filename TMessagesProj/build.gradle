@@ -129,9 +129,12 @@ android {
     ndkVersion "27.2.12479018"
 
 
-    externalNativeBuild {
-        cmake {
-            path 'jni/CMakeLists.txt'
+    def usePrebuiltJni = project.hasProperty("fdbUsePrebuiltJni") && project.property("fdbUsePrebuiltJni").toBoolean() && file("src/main/jniLibs/arm64-v8a/libtmessages.49.so").exists()
+    if (!usePrebuiltJni) {
+        externalNativeBuild {
+            cmake {
+                path 'jni/CMakeLists.txt'
+            }
         }
     }
 
@@ -159,14 +162,16 @@ android {
 
         multiDexEnabled true
 
-        externalNativeBuild {
-            cmake {
-                version '3.22.1'
-                arguments '-DANDROID_STL=c++_static', '-DANDROID_PLATFORM=android-23' //, '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON'
-                if (project.hasProperty("USE_CCACHE") && project.property("USE_CCACHE").toBoolean()) {
-                    arguments '-DCMAKE_C_COMPILER_LAUNCHER=ccache', '-DCMAKE_CXX_COMPILER_LAUNCHER=ccache'
+        if (!usePrebuiltJni) {
+            externalNativeBuild {
+                cmake {
+                    version '3.22.1'
+                    arguments '-DANDROID_STL=c++_static', '-DANDROID_PLATFORM=android-23' //, '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON'
+                    if (project.hasProperty("USE_CCACHE") && project.property("USE_CCACHE").toBoolean()) {
+                        arguments '-DCMAKE_C_COMPILER_LAUNCHER=ccache', '-DCMAKE_CXX_COMPILER_LAUNCHER=ccache'
+                    }
+                    targets 'tmessages.49', 'twidget'
                 }
-                targets 'tmessages.49', 'twidget'
             }
         }
     }
