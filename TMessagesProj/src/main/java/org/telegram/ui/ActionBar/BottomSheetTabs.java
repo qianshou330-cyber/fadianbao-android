@@ -89,9 +89,30 @@ public class BottomSheetTabs extends FrameLayout {
         updateVisibility(false);
     }
 
+    public boolean hasDockableTabs() {
+        final ArrayList<WebTabData> tabs = getTabs();
+        for (int i = 0; i < tabs.size(); ++i) {
+            if (!org.telegram.ui.bots.FdbMiniAppFloatingBubble.isMiniAppTab(tabs.get(i))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private int getDockableTabsCount() {
+        final ArrayList<WebTabData> tabs = getTabs();
+        int count = 0;
+        for (int i = 0; i < tabs.size(); ++i) {
+            if (!org.telegram.ui.bots.FdbMiniAppFloatingBubble.isMiniAppTab(tabs.get(i))) {
+                count++;
+            }
+        }
+        return count;
+    }
+
     @Override
     protected boolean dispatchHoverEvent(MotionEvent event) {
-        if (drawTabs && !getTabs().isEmpty() && accessibilityHelper != null && accessibilityHelper.dispatchHoverEvent(event)) {
+        if (drawTabs && hasDockableTabs() && accessibilityHelper != null && accessibilityHelper.dispatchHoverEvent(event)) {
             return true;
         }
         return super.dispatchHoverEvent(event);
@@ -267,11 +288,11 @@ public class BottomSheetTabs extends FrameLayout {
     }
 
     public boolean isExpanded() {
-        return !getTabs().isEmpty();
+        return hasDockableTabs();
     }
 
     public int getExpandedHeight() {
-        final int count = getTabs().size();
+        final int count = getDockableTabsCount();
         if (count == 0) {
             return 0;
         } else if (count == 1) {
@@ -376,7 +397,7 @@ public class BottomSheetTabs extends FrameLayout {
             }
         }
 
-        if (tabs.isEmpty()) {
+        if (!hasDockableTabs()) {
             setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
             setContentDescription(LocaleController.formatString(R.string.AccDescrTabs, ""));
         } else {
@@ -386,8 +407,12 @@ public class BottomSheetTabs extends FrameLayout {
     }
 
     public boolean removeAll() {
-        final ArrayList<WebTabData> tabs = getTabs();
-        final ArrayList<TabDrawable> tabDrawables = getTabDrawables();
+        return removeAll(this.currentAccount);
+    }
+
+    public boolean removeAll(int account) {
+        final ArrayList<WebTabData> tabs = getTabs(account);
+        final ArrayList<TabDrawable> tabDrawables = getTabDrawables(account);
 
         for (int i = 0; i < tabs.size(); ++i) {
             tabs.get(i).destroy();
@@ -397,9 +422,12 @@ public class BottomSheetTabs extends FrameLayout {
             TabDrawable drawable = tabDrawables.get(i);
             drawable.index = -1;
         }
-        updateMultipleTitle();
-        updateVisibility(true);
-        invalidate();
+        tabDrawables.clear();
+        if (account == this.currentAccount) {
+            updateMultipleTitle();
+            updateVisibility(false);
+            invalidate();
+        }
         LaunchActivity.notifyMiniAppFloatingBubbleChanged();
         return tabs.isEmpty();
     }
@@ -515,11 +543,22 @@ public class BottomSheetTabs extends FrameLayout {
     }
 
     public boolean touchEvent(int action, float x, float y) {
+        if (!hasDockableTabs()) {
+            hit = false;
+            closeRippleHit = false;
+            return false;
+        }
         final ArrayList<WebTabData> tabs = getTabs();
         final ArrayList<TabDrawable> tabDrawables = getTabDrawables();
 
         if (drawTabs) {
-            WebTabData lastTab = tabs.isEmpty() ? null : tabs.get(0);
+            WebTabData lastTab = null;
+            for (int i = 0; i < tabs.size(); ++i) {
+                if (!org.telegram.ui.bots.FdbMiniAppFloatingBubble.isMiniAppTab(tabs.get(i))) {
+                    lastTab = tabs.get(i);
+                    break;
+                }
+            }
             TabDrawable drawable = findTabDrawable(lastTab);
 
             if (drawable != null) {
@@ -576,10 +615,9 @@ public class BottomSheetTabs extends FrameLayout {
 
     @Override
     protected void dispatchDraw(Canvas canvas) {
-        final ArrayList<WebTabData> tabs = getTabs();
         final ArrayList<TabDrawable> tabDrawables = getTabDrawables();
 
-        if (bottomTabsProgress <= 0) {
+        if (bottomTabsProgress <= 0 || !hasDockableTabs()) {
             return;
         }
 
@@ -592,6 +630,9 @@ public class BottomSheetTabs extends FrameLayout {
         if (drawTabs) {
             for (int i = 0; i < tabDrawables.size(); ++i) {
                 final TabDrawable drawable = tabDrawables.get(i);
+                if (org.telegram.ui.bots.FdbMiniAppFloatingBubble.isMiniAppTab(drawable.tab)) {
+                    continue;
+                }
                 float position = drawable.getPosition();
                 float alpha = drawable.getAlpha();
 

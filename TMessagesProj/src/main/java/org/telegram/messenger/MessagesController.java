@@ -501,6 +501,26 @@ public class MessagesController extends BaseController implements NotificationCe
 
     public boolean enableJoined;
     public String linkPrefix;
+
+    public static String sanitizeLinkPrefix(String raw) {
+        String s = raw == null ? "" : raw.trim();
+        while (s.endsWith("/")) {
+            s = s.substring(0, s.length() - 1);
+        }
+        if (s.startsWith("https://")) {
+            s = s.substring(8);
+        } else if (s.startsWith("http://")) {
+            s = s.substring(7);
+        }
+        while (s.endsWith("/")) {
+            s = s.substring(0, s.length() - 1);
+        }
+        String lower = s.toLowerCase(java.util.Locale.US);
+        if (lower.isEmpty() || "fadianbao.local".equals(lower) || lower.endsWith(".local") || "t.me".equals(lower) || "telegram.me".equals(lower)) {
+            return "fdb.im";
+        }
+        return s;
+    }
     public int maxGroupCount;
     public int maxBroadcastCount = 100;
     public int maxMegagroupCount;
@@ -1635,7 +1655,7 @@ public class MessagesController extends BaseController implements NotificationCe
         maxFaveStickersCount = mainPreferences.getInt("maxFaveStickersCount", 5);
         maxEditTime = mainPreferences.getInt("maxEditTime", 3600);
         ratingDecay = mainPreferences.getInt("ratingDecay", 2419200);
-        linkPrefix = mainPreferences.getString("linkPrefix", "t.me");
+        linkPrefix = sanitizeLinkPrefix(mainPreferences.getString("linkPrefix", "fdb.im"));
         loadUnreadOnlyFilters();
         callReceiveTimeout = mainPreferences.getInt("callReceiveTimeout", 20000);
         callRingTimeout = mainPreferences.getInt("callRingTimeout", 90000);
@@ -3562,16 +3582,8 @@ public class MessagesController extends BaseController implements NotificationCe
             revokeTimePmLimit = config.revoke_pm_time_limit;
             canRevokePmInbox = config.revoke_pm_inbox;
             fpnvAllowed = config.fpnv_allowed;
-            linkPrefix = config.me_url_prefix;
+            linkPrefix = sanitizeLinkPrefix(config.me_url_prefix);
             boolean forceTryIpV6 = config.force_try_ipv6;
-            if (linkPrefix.endsWith("/")) {
-                linkPrefix = linkPrefix.substring(0, linkPrefix.length() - 1);
-            }
-            if (linkPrefix.startsWith("https://")) {
-                linkPrefix = linkPrefix.substring(8);
-            } else if (linkPrefix.startsWith("http://")) {
-                linkPrefix = linkPrefix.substring(7);
-            }
             callReceiveTimeout = config.call_receive_timeout_ms;
             callRingTimeout = config.call_ring_timeout_ms;
             callConnectTimeout = config.call_connect_timeout_ms;
@@ -14266,43 +14278,91 @@ public class MessagesController extends BaseController implements NotificationCe
         }
     }
 
+    private final java.util.concurrent.atomic.AtomicLong logoutGeneration = new java.util.concurrent.atomic.AtomicLong(0);
+    private volatile Runnable pendingLogoutFallback;
+    private volatile int pendingLogoutReqId;
+
+    public long bumpLogoutGenerationAndCancelPending() {
+        final long gen = logoutGeneration.incrementAndGet();
+        final Runnable prevFallback = pendingLogoutFallback;
+        pendingLogoutFallback = null;
+        if (prevFallback != null) {
+            Utilities.stageQueue.cancelRunnable(prevFallback);
+        }
+        final int prevReqId = pendingLogoutReqId;
+        pendingLogoutReqId = 0;
+        if (prevReqId != 0) {
+            ConnectionsManager.getInstance(currentAccount).cancelRequest(prevReqId, true);
+        }
+        return gen;
+    }
+
     public void performLogout(int type) {
+        final long gen = bumpLogoutGenerationAndCancelPending();
         if (type == 1) {
             GramWalletStorage.wipeForUser(ApplicationLoader.applicationContext, currentAccount, getUserConfig().getClientUserId());
             unregistedPush();
-            TLRPC.TL_auth_logOut req = new TLRPC.TL_auth_logOut();
             final ConnectionsManager connectionsManager = ConnectionsManager.getInstance(currentAccount);
-            final AtomicBoolean logoutFinished = new AtomicBoolean(false);
-            final int[] reqId = new int[1];
-            final Runnable[] fallbackRunnable = new Runnable[1];
-            fallbackRunnable[0] = () -> {
-                if (logoutFinished.compareAndSet(false, true)) {
-                    if (reqId[0] != 0) {
-                        connectionsManager.cancelRequest(reqId[0], true);
+            final boolean isOffline = !ApplicationLoader.isNetworkOnline()
+                    || connectionsManager.getConnectionState() == ConnectionsManager.ConnectionStateWaitingForNetwork;
+            if (isOffline) {
+                connectionsManager.cleanup(true);
+            } else {
+                TLRPC.TL_auth_logOut req = new TLRPC.TL_auth_logOut();
+                final AtomicBoolean logoutFinished = new AtomicBoolean(false);
+                final int[] reqId = new int[1];
+                final Runnable[] fallbackRunnable = new Runnable[1];
+                fallbackRunnable[0] = () -> {
+                    if (pendingLogoutFallback == fallbackRunnable[0]) {
+                        pendingLogoutFallback = null;
                     }
-                    Utilities.stageQueue.postRunnable(() -> {
-                        if (!UserConfig.getInstance(currentAccount).isClientActivated()) {
+                    if (logoutGeneration.get() != gen) {
+                        return;
+                    }
+                    if (logoutFinished.compareAndSet(false, true)) {
+                        final int idToCancel = reqId[0];
+                        if (pendingLogoutReqId == idToCancel) {
+                            pendingLogoutReqId = 0;
+                        }
+                        if (idToCancel != 0) {
+                            connectionsManager.cancelRequest(idToCancel, true);
+                        }
+                        if (logoutGeneration.get() == gen && !UserConfig.getInstance(currentAccount).isClientActivated()) {
                             connectionsManager.cleanup(true);
                         }
-                    });
-                }
-            };
-            reqId[0] = connectionsManager.sendRequest(req, (response, error) -> {
-                Utilities.stageQueue.cancelRunnable(fallbackRunnable[0]);
-                if (logoutFinished.compareAndSet(false, true)) {
-                    if (!UserConfig.getInstance(currentAccount).isClientActivated()) {
-                        connectionsManager.cleanup(false);
                     }
-                    AndroidUtilities.runOnUIThread(() -> {
-                        if (response instanceof TLRPC.TL_auth_loggedOut) {
-                            if (((TLRPC.TL_auth_loggedOut) response).future_auth_token != null) {
-                                AuthTokensHelper.addLogOutToken((TLRPC.TL_auth_loggedOut) response);
-                            }
+                };
+                pendingLogoutFallback = fallbackRunnable[0];
+                reqId[0] = connectionsManager.sendRequest(req, (response, error) -> {
+                    Utilities.stageQueue.cancelRunnable(fallbackRunnable[0]);
+                    if (pendingLogoutFallback == fallbackRunnable[0]) {
+                        pendingLogoutFallback = null;
+                    }
+                    if (pendingLogoutReqId == reqId[0]) {
+                        pendingLogoutReqId = 0;
+                    }
+                    if (logoutGeneration.get() != gen) {
+                        return;
+                    }
+                    if (logoutFinished.compareAndSet(false, true)) {
+                        if (logoutGeneration.get() == gen && !UserConfig.getInstance(currentAccount).isClientActivated()) {
+                            connectionsManager.cleanup(false);
                         }
-                    });
-                }
-            }, ConnectionsManager.RequestFlagFailOnServerErrors | ConnectionsManager.RequestFlagWithoutLogin);
-            Utilities.stageQueue.postRunnable(fallbackRunnable[0], 2500);
+                        AndroidUtilities.runOnUIThread(() -> {
+                            if (logoutGeneration.get() != gen) {
+                                return;
+                            }
+                            if (response instanceof TLRPC.TL_auth_loggedOut) {
+                                if (((TLRPC.TL_auth_loggedOut) response).future_auth_token != null) {
+                                    AuthTokensHelper.addLogOutToken((TLRPC.TL_auth_loggedOut) response);
+                                }
+                            }
+                        });
+                    }
+                }, ConnectionsManager.RequestFlagFailOnServerErrors | ConnectionsManager.RequestFlagWithoutLogin);
+                pendingLogoutReqId = reqId[0];
+                Utilities.stageQueue.postRunnable(fallbackRunnable[0], 2500);
+            }
         } else {
             getConnectionsManager().cleanup(type == 2);
         }
@@ -18675,9 +18735,11 @@ public class MessagesController extends BaseController implements NotificationCe
                         }
                         if (call instanceof TL_phone.phoneCallRequested) {
                             FdbConfig fdbCallCfg = FdbConfig.getInstance(currentAccount);
-                            if (!fdbCallCfg.allowVoiceCall() && !fdbCallCfg.allowIncomingAdminCall()) {
+                            boolean blockIncomingCall = (call.video && !fdbCallCfg.allowVideoCall())
+                                    || (!fdbCallCfg.allowVoiceCall() && !fdbCallCfg.allowIncomingAdminCall());
+                            if (blockIncomingCall) {
                                 if (BuildVars.LOGS_ENABLED) {
-                                    FileLog.d("Blocking incoming call " + call.id + " under disabled voice call policy");
+                                    FileLog.d("Blocking incoming call " + call.id + " (video=" + call.video + ") under call policy");
                                 }
                                 final TL_phone.discardCall req = new TL_phone.discardCall();
                                 req.peer = new TLRPC.TL_inputPhoneCall();

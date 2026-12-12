@@ -1034,7 +1034,7 @@ public final class QrScanOverlay extends FrameLayout {
     }
 
     static boolean isTelegramLink(@Nullable String text) {
-        return !TextUtils.isEmpty(text) && (text.startsWith("tg:") || Browser.isInternalUrl(text, null));
+        return !TextUtils.isEmpty(text) && (text.startsWith("tg:") || text.startsWith("fdb:") || Browser.isInternalUrl(text, null));
     }
 
     private void onFound(Scanned scanned) {

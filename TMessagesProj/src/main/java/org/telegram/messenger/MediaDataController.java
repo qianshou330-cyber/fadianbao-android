@@ -9693,25 +9693,29 @@ public class MediaDataController extends BaseController {
                 if (fullTheme.items.size() >= 4) {
                     previewItems.add(new ChatThemeBottomSheet.ChatThemeItem(fullTheme));
                 }
-
-                ChatThemeController.chatThemeQueue.postRunnable(new Runnable() {
-                    @Override
-                    public void run() {
-                        for (int i = 0; i < previewItems.size(); i++) {
-                            if (previewItems.get(i) != null && previewItems.get(i).chatTheme != null) {
-                                previewItems.get(i).chatTheme.loadPreviewColors(0);
-                            }
-                        }
-                        AndroidUtilities.runOnUIThread(() -> {
-                            defaultEmojiThemes.clear();
-                            defaultEmojiThemes.addAll(previewItems);
-                        });
-                    }
-                });
             } catch (Throwable e) {
                 FileLog.e(e);
             }
         }
+        if (previewItems.size() <= 1) {
+            previewItems.clear();
+            ArrayList<EmojiThemes> localFallbacks = EmojiThemes.createLocalFallbackPreviewThemes(currentAccount);
+            for (int i = 0; i < localFallbacks.size(); i++) {
+                previewItems.add(new ChatThemeBottomSheet.ChatThemeItem(localFallbacks.get(i)));
+            }
+        }
+        ChatThemeController.chatThemeQueue.postRunnable(() -> {
+            for (int i = 0; i < previewItems.size(); i++) {
+                if (previewItems.get(i) != null && previewItems.get(i).chatTheme != null) {
+                    previewItems.get(i).chatTheme.loadPreviewColors(currentAccount);
+                }
+            }
+            AndroidUtilities.runOnUIThread(() -> {
+                defaultEmojiThemes.clear();
+                defaultEmojiThemes.addAll(previewItems);
+                NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.emojiPreviewThemesChanged);
+            });
+        });
     }
 
     public void generateEmojiPreviewThemes(final ArrayList<TLRPC.TL_theme> emojiPreviewThemes, int currentAccount) {
@@ -9726,8 +9730,8 @@ public class MediaDataController extends BaseController {
         }
         editor.apply();
 
+        final ArrayList<ChatThemeBottomSheet.ChatThemeItem> previewItems = new ArrayList<>();
         if (!emojiPreviewThemes.isEmpty()) {
-            final ArrayList<ChatThemeBottomSheet.ChatThemeItem> previewItems = new ArrayList<>();
             previewItems.add(new ChatThemeBottomSheet.ChatThemeItem(EmojiThemes.createHomePreviewTheme(currentAccount)));
             for (int i = 0; i < emojiPreviewThemes.size(); i++) {
                 TLRPC.TL_theme theme = emojiPreviewThemes.get(i);
@@ -9737,23 +9741,24 @@ public class MediaDataController extends BaseController {
                     previewItems.add(item);
                 }
             }
-            ChatThemeController.chatThemeQueue.postRunnable(new Runnable() {
-                @Override
-                public void run() {
-                    for (int i = 0; i < previewItems.size(); i++) {
-                        previewItems.get(i).chatTheme.loadPreviewColors(currentAccount);
-                    }
-                    AndroidUtilities.runOnUIThread(() -> {
-                        defaultEmojiThemes.clear();
-                        defaultEmojiThemes.addAll(previewItems);
-                        NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.emojiPreviewThemesChanged);
-                    });
-                }
-            });
-        } else {
-            defaultEmojiThemes.clear();
-            NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.emojiPreviewThemesChanged);
         }
+        if (previewItems.size() <= 1) {
+            previewItems.clear();
+            ArrayList<EmojiThemes> localFallbacks = EmojiThemes.createLocalFallbackPreviewThemes(currentAccount);
+            for (int i = 0; i < localFallbacks.size(); i++) {
+                previewItems.add(new ChatThemeBottomSheet.ChatThemeItem(localFallbacks.get(i)));
+            }
+        }
+        ChatThemeController.chatThemeQueue.postRunnable(() -> {
+            for (int i = 0; i < previewItems.size(); i++) {
+                previewItems.get(i).chatTheme.loadPreviewColors(currentAccount);
+            }
+            AndroidUtilities.runOnUIThread(() -> {
+                defaultEmojiThemes.clear();
+                defaultEmojiThemes.addAll(previewItems);
+                NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.emojiPreviewThemesChanged);
+            });
+        });
     }
 
     //---------------- EMOJI END ----------------

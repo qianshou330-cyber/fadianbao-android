@@ -331,10 +331,13 @@ public class FileUploadOperation {
                 uploadChunkSize = (int) Math.max(slowNetwork ? minUploadChunkSlowNetworkSize : isBigFile ? minUploadChunkSizeBig : minUploadChunkSize, (totalFileSize + 1024L * maxUploadParts - 1) / (1024L * maxUploadParts));
                 if (1024 % uploadChunkSize != 0) {
                     int chunkSize = 64;
-                    while (uploadChunkSize > chunkSize) {
+                    while (uploadChunkSize > chunkSize && chunkSize < 512) {
                         chunkSize *= 2;
                     }
                     uploadChunkSize = chunkSize;
+                }
+                if (uploadChunkSize > 512) {
+                    uploadChunkSize = 512;
                 }
                 maxRequestsCount = Math.max(1, (slowNetwork ? maxUploadingSlowNetworkKBytes : maxUploadingKBytes) / uploadChunkSize);
                 // TDLib uploads premium files over 8 sessions.

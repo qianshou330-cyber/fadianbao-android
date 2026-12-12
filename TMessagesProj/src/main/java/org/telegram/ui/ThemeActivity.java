@@ -2819,6 +2819,7 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
                 }
                 case TYPE_DEFAULT_THEMES_PREVIEW: {
                     DefaultThemesPreviewCell cell = (DefaultThemesPreviewCell) holder.itemView;
+                    cell.reloadThemes();
                     cell.updateDayNightMode();
                     break;
                 }

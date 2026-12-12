@@ -750,8 +750,10 @@ public class Browser {
 
     public static boolean isTMe(String url) {
         try {
+            final String host = AndroidUtilities.getHostAuthority(url);
+            if (TextUtils.isEmpty(host)) return false;
             final String linkPrefix = MessagesController.getInstance(UserConfig.selectedAccount).linkPrefix;
-            return TextUtils.equals(AndroidUtilities.getHostAuthority(url), linkPrefix);
+            return TextUtils.equals(host, linkPrefix) || "t.me".equalsIgnoreCase(host) || "fdb.im".equalsIgnoreCase(host);
         } catch (Exception e) {
             FileLog.e(e);
         }
@@ -792,7 +794,7 @@ public class Browser {
 
             }
             return true;
-        } else if ("tg".equals(uri.getScheme())) {
+        } else if ("tg".equalsIgnoreCase(uri.getScheme()) || "fdb".equalsIgnoreCase(uri.getScheme())) {
             return true;
         } else if ("telegram.dog".equals(host)) {
             String path = uri.getPath();
@@ -809,7 +811,7 @@ public class Browser {
                 }
                 return true;
             }
-        } else if ("telegram.me".equals(host) || "t.me".equals(host)) {
+        } else if ("telegram.me".equals(host) || "t.me".equals(host) || "fdb.im".equals(host) || "fadianbao.im".equals(host)) {
             String path = uri.getPath();
             if (path != null && path.length() > 1) {
                 if (all) {
@@ -826,8 +828,28 @@ public class Browser {
             }
         } else if ("telegram.org".equals(host) && uri != null && uri.getPath() != null && uri.getPath().startsWith("/blog/")) {
             return true;
-        } else if (all) {
-            if (host.endsWith("telegram.org") || host.endsWith("telegra.ph") || host.endsWith("telesco.pe")) {
+        } else if (!TextUtils.isEmpty(host)) {
+            String path = uri != null ? uri.getPath() : null;
+            if (path != null && path.length() > 1) {
+                String linkPrefix = MessagesController.getInstance(UserConfig.selectedAccount).linkPrefix;
+                if (!TextUtils.isEmpty(linkPrefix) && host.equalsIgnoreCase(linkPrefix)) {
+                    return true;
+                }
+                String pathLower = path.toLowerCase();
+                if (pathLower.startsWith("/contact/") || pathLower.startsWith("/+")
+                        || pathLower.startsWith("/joinchat/") || pathLower.startsWith("/addlist/")
+                        || pathLower.startsWith("/folder/") || pathLower.startsWith("/addstickers/")
+                        || pathLower.startsWith("/addemoji/")) {
+                    String pubBase = org.telegram.messenger.FdbConfig.getPublicBaseUrl();
+                    String pubHost = !TextUtils.isEmpty(pubBase) ? Uri.parse(pubBase).getHost() : null;
+                    String srvHost = org.telegram.messenger.FdbConfig.getServerHost();
+                    if ((!TextUtils.isEmpty(pubHost) && host.equalsIgnoreCase(pubHost))
+                            || (!TextUtils.isEmpty(srvHost) && host.equalsIgnoreCase(srvHost))) {
+                        return true;
+                    }
+                }
+            }
+            if (all && (host.endsWith("telegram.org") || host.endsWith("telegra.ph") || host.endsWith("telesco.pe"))) {
                 return true;
             }
         }

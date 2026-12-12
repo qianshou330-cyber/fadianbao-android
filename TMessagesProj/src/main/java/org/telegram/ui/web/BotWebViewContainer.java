@@ -1054,12 +1054,55 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
         });
     }
 
+    private static final long FDB_MINIAPP_FAILOVER_TIMEOUT_MS = 3500L;
+    private String fdbEnterpriseFallbackUrl;
+    private boolean fdbEnterpriseFailoverUsed;
+    private Runnable fdbEnterpriseFailoverTimeoutRunnable;
+
+    public void cancelEnterpriseFailoverTimer() {
+        if (fdbEnterpriseFailoverTimeoutRunnable != null) {
+            AndroidUtilities.cancelRunOnUIThread(fdbEnterpriseFailoverTimeoutRunnable);
+            fdbEnterpriseFailoverTimeoutRunnable = null;
+        }
+    }
+
+    public boolean tryEnterpriseMiniAppFailover(String reason) {
+        if (!bot || fdbEnterpriseFailoverUsed || TextUtils.isEmpty(fdbEnterpriseFallbackUrl) || webView == null) {
+            return false;
+        }
+        final String targetUrl = fdbEnterpriseFallbackUrl;
+        fdbEnterpriseFailoverUsed = true;
+        cancelEnterpriseFailoverTimer();
+        FileLog.w("FdbMiniAppFailover: switching to fallback_url (" + reason + ") -> " + targetUrl);
+        isPageLoaded = false;
+        mUrl = targetUrl;
+        if (restrictBridgeToOrigin) {
+            trustedOrigin = getOriginHost(targetUrl);
+            setupBotWebMessageBridge();
+        }
+        AndroidUtilities.runOnUIThread(() -> {
+            if (webView != null) {
+                try {
+                    webView.stopLoading();
+                } catch (Throwable ignored) {
+                }
+                webView.loadUrl(targetUrl);
+            }
+        });
+        return true;
+    }
+
     public void loadUrl(int currentAccount, String url) {
         loadUrl(currentAccount, url, false);
     }
 
     public void loadUrl(int currentAccount, String url, boolean sameOrigin) {
         this.currentAccount = currentAccount;
+        cancelEnterpriseFailoverTimer();
+        fdbEnterpriseFailoverUsed = false;
+        fdbEnterpriseFallbackUrl = bot
+                ? FdbConfig.getInstance(currentAccount).getMiniAppEnterpriseFallbackUrl(botUser != null ? botUser.id : 0L, url)
+                : null;
         if (bot) {
             documentGeneration++;
             restrictBridgeToOrigin = sameOrigin;
@@ -1077,6 +1120,16 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
             if (webView != null) {
                 webView.onResume();
                 webView.loadUrl(url);
+                if (!TextUtils.isEmpty(fdbEnterpriseFallbackUrl) && !fdbEnterpriseFailoverUsed) {
+                    cancelEnterpriseFailoverTimer();
+                    fdbEnterpriseFailoverTimeoutRunnable = () -> {
+                        fdbEnterpriseFailoverTimeoutRunnable = null;
+                        if (!isPageLoaded && !fdbEnterpriseFailoverUsed && webView != null) {
+                            tryEnterpriseMiniAppFailover("load_timeout_3500ms");
+                        }
+                    };
+                    AndroidUtilities.runOnUIThread(fdbEnterpriseFailoverTimeoutRunnable, FDB_MINIAPP_FAILOVER_TIMEOUT_MS);
+                }
             }
             updateKeyboardFocusable();
         });
@@ -1107,6 +1160,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
         d("detached");
+        cancelEnterpriseFailoverTimer();
 
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.didSetNewTheme);
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.onActivityResultReceived);
@@ -1119,6 +1173,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
     public void preserveWebView() {
         d("preserveWebView");
         preserving = true;
+        cancelEnterpriseFailoverTimer();
         if (bot) {
             notifyEvent("visibility_changed", obj("is_visible", false));
             documentGeneration++;
@@ -1137,6 +1192,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
 
     public void destroyWebView() {
         d("destroyWebView preserving=" + preserving);
+        cancelEnterpriseFailoverTimer();
         if (webView != null) {
             if (webView.getParent() != null) {
                 removeView(webView);
@@ -4409,6 +4465,9 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                 @Override
                 public void onPageFinished(WebView view, String url) {
                     isPageLoaded = true;
+                    if (botWebViewContainer != null && !errorShown) {
+                        botWebViewContainer.cancelEnterpriseFailoverTimer();
+                    }
                     boolean animated = true;
                     if (MyWebView.this.whenPageLoaded != null) {
                         Runnable callback = MyWebView.this.whenPageLoaded;
@@ -4450,6 +4509,9 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                         d("onReceivedError: " + error.getErrorCode() + " " + error.getDescription());
                         if (botWebViewContainer != null && (request == null || request.isForMainFrame())) {
+                            if (botWebViewContainer.tryEnterpriseMiniAppFailover("net_error_" + error.getErrorCode())) {
+                                return;
+                            }
                             AndroidUtilities.cancelRunOnUIThread(resetErrorRunnable);
                             lastSiteName = null;
                             lastActionBarColorGot = false;
@@ -4470,6 +4532,9 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                     d("onReceivedError: " + errorCode + " " + description + " url=" + failingUrl);
                     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
                         if (botWebViewContainer != null) {
+                            if (botWebViewContainer.tryEnterpriseMiniAppFailover("legacy_net_error_" + errorCode)) {
+                                return;
+                            }
                             AndroidUtilities.cancelRunOnUIThread(resetErrorRunnable);
                             lastSiteName = null;
                             lastActionBarColorGot = false;
@@ -4489,17 +4554,22 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                 public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse errorResponse) {
                     super.onReceivedHttpError(view, request, errorResponse);
                     d("onReceivedHttpError: statusCode=" + (errorResponse == null ? null : errorResponse.getStatusCode()) + " request=" + (request == null ? null : request.getUrl()));
-                    if (botWebViewContainer != null && (request == null || request.isForMainFrame()) && errorResponse != null && TextUtils.isEmpty(errorResponse.getMimeType())) {
-                        AndroidUtilities.cancelRunOnUIThread(resetErrorRunnable);
-                        lastSiteName = null;
-                        lastActionBarColorGot = false;
-                        lastBackgroundColorGot = false;
-                        lastFaviconGot = false;
-                        lastTitleGot = false;
-                        errorShownAt = request == null || request.getUrl() == null ? getUrl() : request.getUrl().toString();
-                        botWebViewContainer.onTitleChanged(lastTitle = null);
-                        botWebViewContainer.onFaviconChanged(lastFavicon = null);
-                        botWebViewContainer.onErrorShown(errorShown = true, errorResponse.getStatusCode(), errorResponse.getReasonPhrase());
+                    if (botWebViewContainer != null && (request == null || request.isForMainFrame()) && errorResponse != null) {
+                        if (errorResponse.getStatusCode() >= 500 && botWebViewContainer.tryEnterpriseMiniAppFailover("http_" + errorResponse.getStatusCode())) {
+                            return;
+                        }
+                        if (TextUtils.isEmpty(errorResponse.getMimeType())) {
+                            AndroidUtilities.cancelRunOnUIThread(resetErrorRunnable);
+                            lastSiteName = null;
+                            lastActionBarColorGot = false;
+                            lastBackgroundColorGot = false;
+                            lastFaviconGot = false;
+                            lastTitleGot = false;
+                            errorShownAt = request == null || request.getUrl() == null ? getUrl() : request.getUrl().toString();
+                            botWebViewContainer.onTitleChanged(lastTitle = null);
+                            botWebViewContainer.onFaviconChanged(lastFavicon = null);
+                            botWebViewContainer.onErrorShown(errorShown = true, errorResponse.getStatusCode(), errorResponse.getReasonPhrase());
+                        }
                     }
                 }
 

@@ -364,12 +364,73 @@ public class QrShareActivity extends BaseFragment {
         CameraScanActivity.showAsSheet(fragment, false, CameraScanActivity.TYPE_QR, scanDelegate(fragment));
     }
 
+    private static boolean isSupportedImQrLink(int currentAccount, String text) {
+        if (TextUtils.isEmpty(text)) {
+            return false;
+        }
+        String lower = text.trim().toLowerCase(java.util.Locale.US);
+        if (lower.startsWith("tg://") || lower.startsWith("tg:")
+                || lower.startsWith("fdb://") || lower.startsWith("fdb:")) {
+            return true;
+        }
+        if (Browser.isInternalUrl(text, null)) {
+            return true;
+        }
+        if (lower.startsWith("https://") || lower.startsWith("http://")) {
+            try {
+                android.net.Uri uri = android.net.Uri.parse(text.trim());
+                String host = uri != null ? uri.getHost() : null;
+                if (!TextUtils.isEmpty(host)) {
+                    String hostLower = host.toLowerCase(java.util.Locale.US);
+                    if (hostLower.equals("t.me") || hostLower.equals("telegram.me") || hostLower.equals("telegram.dog")
+                            || hostLower.equals("fdb.im") || hostLower.equals("fadianbao.im")) {
+                        return true;
+                    }
+                    String linkPrefix = MessagesController.getInstance(currentAccount).linkPrefix;
+                    if (!TextUtils.isEmpty(linkPrefix) && hostLower.equals(linkPrefix.toLowerCase(java.util.Locale.US))) {
+                        return true;
+                    }
+                    String pubBase = org.telegram.messenger.FdbConfig.getPublicBaseUrl();
+                    if (!TextUtils.isEmpty(pubBase)) {
+                        String pubHost = android.net.Uri.parse(pubBase).getHost();
+                        if (!TextUtils.isEmpty(pubHost) && hostLower.equals(pubHost.toLowerCase(java.util.Locale.US))) {
+                            return true;
+                        }
+                    }
+                    String srvHost = org.telegram.messenger.FdbConfig.getServerHost();
+                    if (!TextUtils.isEmpty(srvHost) && hostLower.equals(srvHost.toLowerCase(java.util.Locale.US))) {
+                        return true;
+                    }
+                    String path = uri.getPath();
+                    if (path != null && (path.startsWith("/contact/") || path.startsWith("/+"))) {
+                        return true;
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return false;
+    }
+
     private static CameraScanActivity.CameraScanActivityDelegate scanDelegate(BaseFragment fragment) {
         final int currentAccount = fragment.getCurrentAccount();
         return new CameraScanActivity.CameraScanActivityDelegate() {
             @Override
             public void didFindQr(String text) {
-                final String username = Browser.extractUsername(text);
+                if (TextUtils.isEmpty(text)) {
+                    showScanError();
+                    return;
+                }
+                final String trimmed = text.trim();
+                if (isSupportedImQrLink(currentAccount, trimmed)) {
+                    if (fragment.getParentActivity() != null) {
+                        Browser.openUrl(fragment.getParentActivity(), trimmed);
+                    } else {
+                        showScanError();
+                    }
+                    return;
+                }
+                final String username = Browser.extractUsername(trimmed);
                 if (TextUtils.isEmpty(username)) {
                     showScanError();
                     return;

@@ -9443,7 +9443,8 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             HashSet<Long> dialogsIdsPossibleToRevoke = new HashSet<>();
             boolean canRevokePmInbox = MessagesController.getInstance(currentAccount).canRevokePmInbox;
             long revokeTimePmLimit = MessagesController.getInstance(currentAccount).revokeTimePmLimit;
-            if (action == delete && canRevokePmInbox && revokeTimePmLimit == 0x7fffffff) {
+            boolean fdbAllowRecall = FdbConfig.getInstance(currentAccount).allowMessageRecall();
+            if (action == delete && fdbAllowRecall && canRevokePmInbox && revokeTimePmLimit > 0) {
                 for (Long selectedDialog : selectedDialogs) {
                     if (DialogObject.isUserDialog(selectedDialog) || DialogObject.isEncryptedDialog(selectedDialog)) {
                         TLRPC.User user = null;

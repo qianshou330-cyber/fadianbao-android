@@ -2735,7 +2735,8 @@ public class AlertsCreator {
         } else {
             revokeTimeLimit = MessagesController.getInstance(account).revokeTimeLimit;
         }
-        boolean canDeleteInbox = !secret && user != null && canRevokeInbox && revokeTimeLimit == 0x7fffffff;
+        boolean fdbAllowRecall = org.telegram.messenger.FdbConfig.getInstance(account).allowMessageRecall();
+        boolean canDeleteInbox = !secret && user != null && fdbAllowRecall && canRevokeInbox && revokeTimeLimit > 0;
         final boolean[] deleteForAll = new boolean[1];
         boolean deleteChatForAll = false;
 
@@ -7857,18 +7858,20 @@ public class AlertsCreator {
         }
 
         final boolean[] deleteForAll = new boolean[1];
-        boolean canRevokeInbox = user != null && MessagesController.getInstance(currentAccount).canRevokePmInbox;
+        final org.telegram.messenger.FdbConfig fdbRecallCfg = org.telegram.messenger.FdbConfig.getInstance(currentAccount);
+        final boolean fdbAllowRecall = fdbRecallCfg.allowMessageRecall();
+        boolean canRevokeInbox = fdbAllowRecall && user != null && MessagesController.getInstance(currentAccount).canRevokePmInbox;
         int revokeTimeLimit;
         if (user != null) {
             revokeTimeLimit = MessagesController.getInstance(currentAccount).revokeTimePmLimit;
         } else {
             revokeTimeLimit = MessagesController.getInstance(currentAccount).revokeTimeLimit;
         }
-        boolean hasChatAdminDelete = chat != null && (ChatObject.canUserDoAdminAction(chat, ChatObject.ACTION_DELETE_MESSAGES) || ChatObject.canBlockUsers(chat));
+        boolean hasChatAdminDelete = chat != null && (ChatObject.canUserDoAdminAction(chat, ChatObject.ACTION_DELETE_MESSAGES) || ChatObject.canBlockUsers(chat) || chat.creator || fdbRecallCfg.isAdmin());
         boolean hasDeleteForAllCheck = false;
         boolean hasNotOut = false;
         int myMessagesCount = 0;
-        boolean canDeleteInbox = encryptedChat == null && user != null && canRevokeInbox && revokeTimeLimit == 0x7fffffff;
+        boolean canDeleteInbox = encryptedChat == null && user != null && canRevokeInbox && revokeTimeLimit > 0;
         if (chat != null && chat.megagroup && !scheduled && !isSavedMessages) {
             ArrayList<MessageObject> messages = new ArrayList<>();
             if (selectedMessage != null) {
@@ -7882,7 +7885,7 @@ public class AlertsCreator {
                         messages.add(selectedMessage);
                     }
                 }
-                boolean hasOutgoing = !selectedMessage.isSendError() && selectedMessage.getDialogId() == mergeDialogId && (selectedMessage.messageOwner.action == null || selectedMessage.messageOwner.action instanceof TLRPC.TL_messageActionEmpty) && selectedMessage.isOut() && (hasChatAdminDelete || revokeTimeLimit > 0 && (currentDate - selectedMessage.messageOwner.date) <= revokeTimeLimit);
+                boolean hasOutgoing = !selectedMessage.isSendError() && selectedMessage.getDialogId() == mergeDialogId && (selectedMessage.messageOwner.action == null || selectedMessage.messageOwner.action instanceof TLRPC.TL_messageActionEmpty) && selectedMessage.isOut() && (hasChatAdminDelete || fdbAllowRecall && revokeTimeLimit > 0 && (currentDate - selectedMessage.messageOwner.date) <= revokeTimeLimit);
                 if (hasOutgoing) {
                     myMessagesCount++;
                 }
@@ -7892,7 +7895,7 @@ public class AlertsCreator {
                         MessageObject msg = selectedMessages[a].valueAt(b);
                         if (a == 1) {
                             if (msg.isOut() && msg.messageOwner.action == null) {
-                                if (hasChatAdminDelete || revokeTimeLimit > 0 && (currentDate - msg.messageOwner.date) <= revokeTimeLimit) {
+                                if (hasChatAdminDelete || fdbAllowRecall && revokeTimeLimit > 0 && (currentDate - msg.messageOwner.date) <= revokeTimeLimit) {
                                     myMessagesCount++;
                                 }
                             }
@@ -7989,7 +7992,7 @@ public class AlertsCreator {
                 }
                 deleteMessagesBottomSheet.show();
                 return;
-            } else if (!hasNotOut && myMessagesCount > 0 && hasNonDiceMessages) {
+            } else if ((fdbAllowRecall || hasChatAdminDelete) && !hasNotOut && myMessagesCount > 0 && hasNonDiceMessages) {
                 hasDeleteForAllCheck = true;
                 FrameLayout frameLayout = new FrameLayout(activity);
                 CheckBoxCell cell = new CheckBoxCell(activity, 1, resourcesProvider);
@@ -8018,7 +8021,7 @@ public class AlertsCreator {
                                     selectedMessage.messageOwner.action instanceof TLRPC.TL_messageActionPhoneCall ||
                                     selectedMessage.messageOwner.action instanceof TLRPC.TL_messageActionPinMessage ||
                                     selectedMessage.messageOwner.action instanceof TLRPC.TL_messageActionGeoProximityReached ||
-                                    selectedMessage.messageOwner.action instanceof TLRPC.TL_messageActionSetChatTheme) && (selectedMessage.isOut() || canRevokeInbox || ChatObject.hasAdminRights(chat)) && (hasChatAdminDelete || revokeTimeLimit > 0 && (currentDate - selectedMessage.messageOwner.date) <= revokeTimeLimit);
+                                    selectedMessage.messageOwner.action instanceof TLRPC.TL_messageActionSetChatTheme) && (selectedMessage.isOut() || canRevokeInbox || ChatObject.hasAdminRights(chat) || hasChatAdminDelete) && (hasChatAdminDelete || fdbAllowRecall && revokeTimeLimit > 0 && (currentDate - selectedMessage.messageOwner.date) <= revokeTimeLimit);
                     if (hasOutgoing) {
                         myMessagesCount++;
                     }
@@ -8034,8 +8037,8 @@ public class AlertsCreator {
                                     msg.messageOwner.action instanceof TLRPC.TL_messageActionGeoProximityReached)) {
                                 continue;
                             }
-                            if ((msg.isOut() || canRevokeInbox) || chat != null && ChatObject.canBlockUsers(chat)) {
-                                if (hasChatAdminDelete || revokeTimeLimit > 0 && (currentDate - msg.messageOwner.date) <= revokeTimeLimit) {
+                            if ((msg.isOut() || canRevokeInbox) || hasChatAdminDelete || chat != null && ChatObject.canBlockUsers(chat)) {
+                                if (hasChatAdminDelete || fdbAllowRecall && revokeTimeLimit > 0 && (currentDate - msg.messageOwner.date) <= revokeTimeLimit) {
                                     myMessagesCount++;
                                     if (!hasNotOut && !msg.isOut()) {
                                         hasNotOut = true;
@@ -8046,7 +8049,7 @@ public class AlertsCreator {
                     }
                 }
             }
-            if (myMessagesCount > 0 && hasNonDiceMessages && (user == null || !UserObject.isDeleted(user))) {
+            if ((fdbAllowRecall || hasChatAdminDelete) && myMessagesCount > 0 && hasNonDiceMessages && (user == null || !UserObject.isDeleted(user))) {
                 hasDeleteForAllCheck = true;
                 FrameLayout frameLayout = new FrameLayout(activity);
                 CheckBoxCell cell = new CheckBoxCell(activity, 1, resourcesProvider);

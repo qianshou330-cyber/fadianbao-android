@@ -82,9 +82,11 @@ public class FdbConfig {
     private static final String KEY_ROUTE_REVISION = "route_failover_revision";
     private static final String KEY_ROUTE_EXTRA_BEACONS = "route_failover_extra_beacons";
     private static final String KEY_ROUTE_DOH_DOMAIN = "route_failover_doh_domain";
+    private static final String KEY_ROUTE_DOH_HOSTS = "route_failover_doh_hosts";
     private static final String KEY_LOGIN_LOGO_TGS_URL = "login_logo_tgs_url";
     private static final String KEY_LOGIN_LOGO_CACHED_URL = "login_logo_cached_url";
     private static final String KEY_MINIAPP_INSECURE_HOSTS = "fdb_miniapp_insecure_hosts";
+    private static final String KEY_MINIAPP_ROUTES = "fdb_miniapp_routes";
     private static final String LOGIN_LOGO_CACHE_FILENAME = "fdb_login_logo.tgs";
     private static final int LOGIN_LOGO_MAX_BYTES = 2 * 1024 * 1024;
 
@@ -165,6 +167,22 @@ public class FdbConfig {
         DEFAULT_FLAGS = Collections.unmodifiableMap(m);
     }
 
+    public static final class MiniAppRouteConfig {
+        public final long botId;
+        public final String slug;
+        public final String primaryUrl;
+        public final String fallbackUrl;
+        public final String routeMode;
+
+        public MiniAppRouteConfig(long botId, String slug, String primaryUrl, String fallbackUrl, String routeMode) {
+            this.botId = botId;
+            this.slug = slug != null ? slug : "";
+            this.primaryUrl = primaryUrl != null ? primaryUrl : "";
+            this.fallbackUrl = fallbackUrl != null ? fallbackUrl : "";
+            this.routeMode = routeMode != null ? routeMode : "";
+        }
+    }
+
     private final int currentAccount;
     private final Map<String, Boolean> flags = new HashMap<>(DEFAULT_FLAGS);
     private boolean isAdmin = false;
@@ -172,12 +190,15 @@ public class FdbConfig {
     private String serverVersion = FdbBuildConfig.APP_VERSION_NAME;
     private boolean smsRegisterEnabled = true;
     private String registrationMode = "";
+    private String voiceCallPolicy = "";
     // Round 5: one-time username lock & contact note length (per-viewer appConfig keys)
     private boolean usernameLocked = false;
     private boolean usernameOneTimeOnly = true;
     private int contactNoteLengthLimit = 256;
     // Round 7: server-whitelisted mini-app hosts allowed to bypass non-standard SSL errors
     private final Set<String> miniAppInsecureHosts = new HashSet<>();
+    // Round 11: enterprise_first Mini-App route failover configs synced from appConfig fdb_miniapp_routes
+    private final List<MiniAppRouteConfig> miniAppRoutes = new ArrayList<>();
 
     public static FdbConfig getInstance(int account) {
         int idx = Math.max(0, Math.min(account, UserConfig.MAX_ACCOUNT_COUNT - 1));
@@ -252,6 +273,7 @@ public class FdbConfig {
             serverVersion = prefs.getString("fdb_version", FdbBuildConfig.APP_VERSION_NAME);
             smsRegisterEnabled = prefs.getBoolean("fdb_sms_register_enabled", true);
             registrationMode = prefs.getString("fdb_registration_mode", "");
+            voiceCallPolicy = prefs.getString("fdb_voice_call_policy", "");
             usernameLocked = prefs.getBoolean("fdb_username_locked", false);
             usernameOneTimeOnly = prefs.getBoolean("fdb_username_one_time_only", true);
             contactNoteLengthLimit = prefs.getInt("fdb_contact_note_length_limit", 256);
@@ -264,6 +286,11 @@ public class FdbConfig {
                         miniAppInsecureHosts.add(normalized);
                     }
                 }
+            }
+            miniAppRoutes.clear();
+            String savedRoutes = prefs.getString(KEY_MINIAPP_ROUTES, "");
+            if (!TextUtils.isEmpty(savedRoutes)) {
+                parseMiniAppRoutesJsonString(savedRoutes, miniAppRoutes);
             }
         }
     }
@@ -281,10 +308,12 @@ public class FdbConfig {
             serverVersion = FdbBuildConfig.APP_VERSION_NAME;
             smsRegisterEnabled = true;
             registrationMode = "";
+            voiceCallPolicy = "";
             usernameLocked = false;
             usernameOneTimeOnly = true;
             contactNoteLengthLimit = 256;
             miniAppInsecureHosts.clear();
+            miniAppRoutes.clear();
         }
         Utilities.globalQueue.postRunnable(() -> {
             try {
@@ -335,6 +364,10 @@ public class FdbConfig {
                 } else if ("fdb_registration_mode".equals(k) && kv.value instanceof TLRPC.TL_jsonString) {
                     registrationMode = ((TLRPC.TL_jsonString) kv.value).value;
                     toSaveStr.put("fdb_registration_mode", registrationMode);
+                    foundAny = true;
+                } else if ("fdb_voice_call_policy".equals(k) && kv.value instanceof TLRPC.TL_jsonString) {
+                    voiceCallPolicy = ((TLRPC.TL_jsonString) kv.value).value;
+                    toSaveStr.put("fdb_voice_call_policy", voiceCallPolicy);
                     foundAny = true;
                 } else if ("fdb_login_logo_tgs_url".equals(k)) {
                     if (kv.value instanceof TLRPC.TL_jsonString) {
@@ -387,6 +420,13 @@ public class FdbConfig {
                     miniAppInsecureHosts.clear();
                     miniAppInsecureHosts.addAll(parsed);
                     toSaveInsecureHosts = new HashSet<>(parsed);
+                    foundAny = true;
+                } else if (KEY_MINIAPP_ROUTES.equals(k)) {
+                    List<MiniAppRouteConfig> parsedRoutes = new ArrayList<>();
+                    parseMiniAppRoutesTLValue(kv.value, parsedRoutes);
+                    miniAppRoutes.clear();
+                    miniAppRoutes.addAll(parsedRoutes);
+                    toSaveStr.put(KEY_MINIAPP_ROUTES, serializeMiniAppRoutes(parsedRoutes));
                     foundAny = true;
                 } else if ("fdb_username_locked".equals(k) && kv.value instanceof TLRPC.TL_jsonBool) {
                     usernameLocked = ((TLRPC.TL_jsonBool) kv.value).value;
@@ -481,6 +521,14 @@ public class FdbConfig {
         return registrationMode != null ? registrationMode : "";
     }
 
+    public synchronized String getVoiceCallPolicy() {
+        return voiceCallPolicy != null ? voiceCallPolicy : "";
+    }
+
+    public synchronized boolean isVoiceCallAdminToMember() {
+        return "admin_to_member".equalsIgnoreCase(voiceCallPolicy);
+    }
+
     /** Username already set once by a non-admin → read-only. Admins are never locked. */
     public synchronized boolean isUsernameLocked() {
         return usernameLocked && usernameOneTimeOnly && !isAdmin;
@@ -545,6 +593,210 @@ public class FdbConfig {
 
     public static boolean isMiniAppInsecureSslAllowed(int account, String host) {
         return getInstance(account).isMiniAppInsecureSslAllowed(host);
+    }
+
+    private static String stripUrlFragment(String url) {
+        if (TextUtils.isEmpty(url)) return "";
+        int hash = url.indexOf('#');
+        return (hash >= 0 ? url.substring(0, hash) : url).trim();
+    }
+
+    private static String extractUrlFragment(String url) {
+        if (TextUtils.isEmpty(url)) return "";
+        int hash = url.indexOf('#');
+        return hash >= 0 ? url.substring(hash) : "";
+    }
+
+    private static String normalizeUrlNoFragment(String url) {
+        String base = stripUrlFragment(url);
+        while (base.endsWith("/")) {
+            base = base.substring(0, base.length() - 1);
+        }
+        return base;
+    }
+
+    private static void parseMiniAppRoutesTLValue(TLRPC.JSONValue val, List<MiniAppRouteConfig> out) {
+        if (val == null || out == null) return;
+        if (val instanceof TLRPC.TL_jsonString) {
+            parseMiniAppRoutesJsonString(((TLRPC.TL_jsonString) val).value, out);
+        } else if (val instanceof TLRPC.TL_jsonArray) {
+            TLRPC.TL_jsonArray arr = (TLRPC.TL_jsonArray) val;
+            if (arr.value == null) return;
+            for (int i = 0; i < arr.value.size(); i++) {
+                TLRPC.JSONValue elem = arr.value.get(i);
+                if (elem instanceof TLRPC.TL_jsonObject) {
+                    MiniAppRouteConfig cfg = parseMiniAppRouteTLObject((TLRPC.TL_jsonObject) elem, 0L, "");
+                    if (cfg != null) out.add(cfg);
+                }
+            }
+        } else if (val instanceof TLRPC.TL_jsonObject) {
+            TLRPC.TL_jsonObject obj = (TLRPC.TL_jsonObject) val;
+            if (obj.value == null) return;
+            for (int i = 0; i < obj.value.size(); i++) {
+                TLRPC.TL_jsonObjectValue entry = obj.value.get(i);
+                if (entry == null || !(entry.value instanceof TLRPC.TL_jsonObject)) continue;
+                long keyBotId = 0L;
+                String keySlug = "";
+                if (!TextUtils.isEmpty(entry.key)) {
+                    try {
+                        keyBotId = Long.parseLong(entry.key.trim());
+                    } catch (NumberFormatException ignored) {
+                        keySlug = entry.key.trim();
+                    }
+                }
+                MiniAppRouteConfig cfg = parseMiniAppRouteTLObject((TLRPC.TL_jsonObject) entry.value, keyBotId, keySlug);
+                if (cfg != null) out.add(cfg);
+            }
+        }
+    }
+
+    private static MiniAppRouteConfig parseMiniAppRouteTLObject(TLRPC.TL_jsonObject obj, long defaultBotId, String defaultKey) {
+        if (obj == null || obj.value == null) return null;
+        long botId = defaultBotId;
+        String slug = defaultKey != null && !defaultKey.contains("://") ? defaultKey : "";
+        String primaryUrl = defaultKey != null && defaultKey.contains("://") ? defaultKey : "";
+        String fallbackUrl = "";
+        String routeMode = "";
+        for (int i = 0; i < obj.value.size(); i++) {
+            TLRPC.TL_jsonObjectValue kv = obj.value.get(i);
+            if (kv == null || kv.key == null || kv.value == null) continue;
+            String k = kv.key;
+            if (("bot_id".equals(k) || "botId".equals(k))) {
+                if (kv.value instanceof TLRPC.TL_jsonNumber) {
+                    botId = (long) ((TLRPC.TL_jsonNumber) kv.value).value;
+                } else if (kv.value instanceof TLRPC.TL_jsonString) {
+                    try {
+                        botId = Long.parseLong(((TLRPC.TL_jsonString) kv.value).value.trim());
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
+            } else if (("slug".equals(k) || "short_name".equals(k)) && kv.value instanceof TLRPC.TL_jsonString) {
+                slug = ((TLRPC.TL_jsonString) kv.value).value.trim();
+            } else if (("primary_url".equals(k) || "url".equals(k)) && kv.value instanceof TLRPC.TL_jsonString) {
+                String u = ((TLRPC.TL_jsonString) kv.value).value.trim();
+                if (!TextUtils.isEmpty(u)) primaryUrl = u;
+            } else if (("fallback_url".equals(k) || "cdn_url".equals(k) || "hosted_url".equals(k)) && kv.value instanceof TLRPC.TL_jsonString) {
+                String u = ((TLRPC.TL_jsonString) kv.value).value.trim();
+                if (!TextUtils.isEmpty(u) && TextUtils.isEmpty(fallbackUrl)) fallbackUrl = u;
+            } else if ("route_mode".equals(k) && kv.value instanceof TLRPC.TL_jsonString) {
+                routeMode = ((TLRPC.TL_jsonString) kv.value).value.trim();
+            }
+        }
+        if (TextUtils.isEmpty(fallbackUrl) || !isValidHttpUrl(fallbackUrl)) {
+            return null;
+        }
+        return new MiniAppRouteConfig(botId, slug, primaryUrl, fallbackUrl, routeMode);
+    }
+
+    private static void parseMiniAppRoutesJsonString(String raw, List<MiniAppRouteConfig> out) {
+        if (TextUtils.isEmpty(raw) || out == null) return;
+        String trimmed = raw.trim();
+        try {
+            if (trimmed.startsWith("[")) {
+                JSONArray arr = new JSONArray(trimmed);
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject item = arr.optJSONObject(i);
+                    MiniAppRouteConfig cfg = parseMiniAppRouteJsonObject(item, 0L, "");
+                    if (cfg != null) out.add(cfg);
+                }
+            } else if (trimmed.startsWith("{")) {
+                JSONObject obj = new JSONObject(trimmed);
+                java.util.Iterator<String> it = obj.keys();
+                while (it.hasNext()) {
+                    String key = it.next();
+                    JSONObject item = obj.optJSONObject(key);
+                    if (item == null) continue;
+                    long keyBotId = 0L;
+                    String keySlug = "";
+                    try {
+                        keyBotId = Long.parseLong(key.trim());
+                    } catch (NumberFormatException ignored) {
+                        keySlug = key.trim();
+                    }
+                    MiniAppRouteConfig cfg = parseMiniAppRouteJsonObject(item, keyBotId, keySlug);
+                    if (cfg != null) out.add(cfg);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static MiniAppRouteConfig parseMiniAppRouteJsonObject(JSONObject item, long defaultBotId, String defaultKey) {
+        if (item == null) return null;
+        long botId = item.optLong("bot_id", item.optLong("botId", defaultBotId));
+        String slug = item.optString("slug", item.optString("short_name", defaultKey != null && !defaultKey.contains("://") ? defaultKey : "")).trim();
+        String primaryUrl = item.optString("primary_url", item.optString("url", defaultKey != null && defaultKey.contains("://") ? defaultKey : "")).trim();
+        String fallbackUrl = item.optString("fallback_url", "").trim();
+        if (TextUtils.isEmpty(fallbackUrl)) fallbackUrl = item.optString("cdn_url", "").trim();
+        if (TextUtils.isEmpty(fallbackUrl)) fallbackUrl = item.optString("hosted_url", "").trim();
+        String routeMode = item.optString("route_mode", "").trim();
+        if (TextUtils.isEmpty(fallbackUrl) || !isValidHttpUrl(fallbackUrl)) {
+            return null;
+        }
+        return new MiniAppRouteConfig(botId, slug, primaryUrl, fallbackUrl, routeMode);
+    }
+
+    private static String serializeMiniAppRoutes(List<MiniAppRouteConfig> routes) {
+        JSONArray arr = new JSONArray();
+        if (routes != null) {
+            for (MiniAppRouteConfig r : routes) {
+                try {
+                    JSONObject obj = new JSONObject();
+                    obj.put("bot_id", r.botId);
+                    obj.put("slug", r.slug);
+                    obj.put("primary_url", r.primaryUrl);
+                    obj.put("fallback_url", r.fallbackUrl);
+                    obj.put("route_mode", r.routeMode);
+                    arr.put(obj);
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        return arr.toString();
+    }
+
+    /**
+     * Resolve enterprise_first fallback_url for a Mini-App by botId or primaryUrl.
+     * Preserves any `#tgWebAppData=...` URL fragment when failing over to the CDN/hosted fallback.
+     */
+    public synchronized String getMiniAppEnterpriseFallbackUrl(long botId, String currentUrl) {
+        if (miniAppRoutes.isEmpty() || TextUtils.isEmpty(currentUrl)) {
+            return null;
+        }
+        String normCurrent = normalizeUrlNoFragment(currentUrl);
+        MiniAppRouteConfig matched = null;
+        if (botId > 0) {
+            for (MiniAppRouteConfig r : miniAppRoutes) {
+                if (r.botId == botId) {
+                    matched = r;
+                    break;
+                }
+            }
+        }
+        if (matched == null) {
+            for (MiniAppRouteConfig r : miniAppRoutes) {
+                String normPrimary = normalizeUrlNoFragment(r.primaryUrl);
+                if (!TextUtils.isEmpty(normPrimary) && (normCurrent.equalsIgnoreCase(normPrimary) || normCurrent.toLowerCase(Locale.US).startsWith(normPrimary.toLowerCase(Locale.US) + "?"))) {
+                    matched = r;
+                    break;
+                }
+            }
+        }
+        if (matched == null || TextUtils.isEmpty(matched.fallbackUrl) || !isValidHttpUrl(matched.fallbackUrl)) {
+            return null;
+        }
+        if (!TextUtils.isEmpty(matched.routeMode) && !"enterprise_first".equalsIgnoreCase(matched.routeMode)) {
+            return null;
+        }
+        String normFallback = normalizeUrlNoFragment(matched.fallbackUrl);
+        if (normCurrent.equalsIgnoreCase(normFallback)) {
+            return null;
+        }
+        String fragment = extractUrlFragment(currentUrl);
+        if (!TextUtils.isEmpty(fragment) && !matched.fallbackUrl.contains("#")) {
+            return matched.fallbackUrl + fragment;
+        }
+        return matched.fallbackUrl;
     }
 
     public static final String USERNAME_LOCKED_TEXT = "用户名仅支持设置一次，已锁定不可修改；如需变更请联系管理员";
@@ -1954,13 +2206,15 @@ public class FdbConfig {
             public final List<RouteCandidate> candidates;
             public final List<String> extraBeacons;
             public final String dohTxtDomain;
+            public final List<String> dohTxtHosts;
 
-            VerifiedRouteManifest(long revision, long expiresAtSec, List<RouteCandidate> candidates, List<String> extraBeacons, String dohTxtDomain) {
+            VerifiedRouteManifest(long revision, long expiresAtSec, List<RouteCandidate> candidates, List<String> extraBeacons, String dohTxtDomain, List<String> dohTxtHosts) {
                 this.revision = revision;
                 this.expiresAtSec = expiresAtSec;
                 this.candidates = candidates;
                 this.extraBeacons = extraBeacons;
-                this.dohTxtDomain = dohTxtDomain;
+                this.dohTxtDomain = dohTxtDomain != null ? dohTxtDomain : "";
+                this.dohTxtHosts = dohTxtHosts != null ? dohTxtHosts : Collections.emptyList();
             }
         }
 
@@ -2058,7 +2312,15 @@ public class FdbConfig {
             VerifiedRouteManifest manifest = raceHttpBeacons(beaconUrls, persistedRev);
 
             if (manifest == null || manifest.candidates.isEmpty()) {
-                manifest = raceChinaDohTxtFallback(getDohTxtDomain(), persistedRev);
+                List<String> dohHosts = getDohTxtHosts();
+                VerifiedRouteManifest bestDoh = null;
+                for (String host : dohHosts) {
+                    VerifiedRouteManifest m = raceChinaDohTxtFallback(host, persistedRev);
+                    if (m != null && !m.candidates.isEmpty() && (bestDoh == null || m.revision > bestDoh.revision)) {
+                        bestDoh = m;
+                    }
+                }
+                manifest = bestDoh;
             }
             if (manifest == null || manifest.candidates.isEmpty()) {
                 FileLog.d("FdbRouteFailover: no valid signed route manifest obtained from beacons or DoH TXT");
@@ -2093,15 +2355,27 @@ public class FdbConfig {
             return p != null ? p.getLong(KEY_ROUTE_REVISION, 0L) : 0L;
         }
 
-        private static String getDohTxtDomain() {
+        private static List<String> getDohTxtHosts() {
+            List<String> hosts = new ArrayList<>();
             SharedPreferences p = getServerPrefs();
             if (p != null) {
+                Set<String> savedSet = p.getStringSet(KEY_ROUTE_DOH_HOSTS, null);
+                if (savedSet != null) {
+                    for (String h : savedSet) {
+                        if (!TextUtils.isEmpty(h) && isValidHost(h.trim()) && !hosts.contains(h.trim())) {
+                            hosts.add(h.trim());
+                        }
+                    }
+                }
                 String saved = p.getString(KEY_ROUTE_DOH_DOMAIN, "");
-                if (!TextUtils.isEmpty(saved) && isValidHost(saved.trim())) {
-                    return saved.trim();
+                if (!TextUtils.isEmpty(saved) && isValidHost(saved.trim()) && !hosts.contains(saved.trim())) {
+                    hosts.add(saved.trim());
                 }
             }
-            return DEFAULT_DOH_TXT_DOMAIN;
+            if (!TextUtils.isEmpty(DEFAULT_DOH_TXT_DOMAIN) && !hosts.contains(DEFAULT_DOH_TXT_DOMAIN)) {
+                hosts.add(DEFAULT_DOH_TXT_DOMAIN);
+            }
+            return hosts;
         }
 
         private static List<String> buildBeaconUrlList() {
@@ -2127,6 +2401,9 @@ public class FdbConfig {
             SharedPreferences.Editor ed = p.edit();
             if (manifest.extraBeacons != null && !manifest.extraBeacons.isEmpty()) {
                 ed.putStringSet(KEY_ROUTE_EXTRA_BEACONS, new HashSet<>(manifest.extraBeacons));
+            }
+            if (manifest.dohTxtHosts != null && !manifest.dohTxtHosts.isEmpty()) {
+                ed.putStringSet(KEY_ROUTE_DOH_HOSTS, new HashSet<>(manifest.dohTxtHosts));
             }
             if (!TextUtils.isEmpty(manifest.dohTxtDomain) && isValidHost(manifest.dohTxtDomain)) {
                 ed.putString(KEY_ROUTE_DOH_DOMAIN, manifest.dohTxtDomain);
@@ -2245,9 +2522,37 @@ public class FdbConfig {
                         direct = parseCompactSignedTxt(txt, minRevision);
                     } else if (txt.startsWith("url=")) {
                         String u = txt.substring(4).trim();
-                        if (isValidHttpUrl(u)) discoveredUrls.add(u);
+                        if (isValidHttpUrl(u) && !discoveredUrls.contains(u)) discoveredUrls.add(u);
                     } else if (isValidHttpUrl(txt)) {
-                        discoveredUrls.add(txt);
+                        if (!discoveredUrls.contains(txt)) discoveredUrls.add(txt);
+                    } else if (txt.contains("=")) {
+                        // Windows/Web dual DoH TXT schema: `p=<payload_b64>;s=<sig_b64>` or `beacon=https://...`
+                        Map<String, String> kv = new HashMap<>();
+                        for (String part : txt.split("[;\\s]+")) {
+                            int eq = part.indexOf('=');
+                            if (eq > 0 && eq < part.length() - 1) {
+                                kv.put(part.substring(0, eq).trim().toLowerCase(Locale.US), part.substring(eq + 1).trim());
+                            }
+                        }
+                        String kvPayload = kv.get("p");
+                        String kvSig = kv.get("s");
+                        if (!TextUtils.isEmpty(kvPayload) && !TextUtils.isEmpty(kvSig)) {
+                            try {
+                                JSONObject env = new JSONObject();
+                                env.put("payload_b64", kvPayload);
+                                env.put("sig_b64", kvSig);
+                                direct = verifyAndParseManifest(env.toString(), minRevision);
+                            } catch (Throwable ignored) {
+                            }
+                        } else {
+                            String[] urlKeys = new String[]{"beacon", "url", "routes", "fdb-beacon", "fdb-route"};
+                            for (String k : urlKeys) {
+                                String u = kv.get(k);
+                                if (isValidHttpUrl(u) && !discoveredUrls.contains(u)) {
+                                    discoveredUrls.add(u);
+                                }
+                            }
+                        }
                     }
                     if (direct != null && (best == null || direct.revision > best.revision)) {
                         best = direct;
@@ -2324,13 +2629,19 @@ public class FdbConfig {
                 if (payloadBytes == null || payloadBytes.length == 0 || sigBytes == null || sigBytes.length != 64) {
                     return null;
                 }
-                if (!Ed25519Verifier.verify(EMBEDDED_PUBKEY_BYTES, payloadBytes, sigBytes)) {
+                // Canonical v4.5+ routesign signs the raw payload_b64 ASCII bytes; fallback to decoded payloadBytes for legacy manifests.
+                boolean sigValid = Ed25519Verifier.verify(EMBEDDED_PUBKEY_BYTES, payloadB64.getBytes(StandardCharsets.US_ASCII), sigBytes)
+                        || Ed25519Verifier.verify(EMBEDDED_PUBKEY_BYTES, payloadBytes, sigBytes);
+                if (!sigValid) {
                     FileLog.e("FdbRouteFailover: rejected manifest with invalid Ed25519 signature");
                     return null;
                 }
 
                 JSONObject payload = new JSONObject(new String(payloadBytes, StandardCharsets.UTF_8));
                 long revision = payload.optLong("revision", 0L);
+                if (revision <= 0L) {
+                    revision = payload.optLong("version", 0L);
+                }
                 if (revision <= 0L || revision < minRevision) {
                     FileLog.w("FdbRouteFailover: rejected manifest revision=" + revision + " < minRevision=" + minRevision);
                     return null;
@@ -2377,21 +2688,35 @@ public class FdbConfig {
                 Collections.sort(candidates, Comparator.comparingInt(c -> c.priority));
 
                 List<String> extraBeacons = new ArrayList<>();
-                JSONArray beaconsArr = payload.optJSONArray("beacons");
+                JSONArray beaconsArr = payload.optJSONArray("beacon_urls");
+                if (beaconsArr == null) {
+                    beaconsArr = payload.optJSONArray("beacons");
+                }
                 if (beaconsArr != null) {
                     for (int i = 0; i < beaconsArr.length(); i++) {
                         String u = beaconsArr.optString(i, "").trim();
-                        if (isValidHttpUrl(u)) {
+                        if (isValidHttpUrl(u) && !extraBeacons.contains(u)) {
                             extraBeacons.add(u);
                         }
                     }
                 }
-                String dohDomain = payload.optString("doh_txt_domain", "").trim();
-                if (!isValidHost(dohDomain)) {
-                    dohDomain = "";
+                List<String> dohHosts = new ArrayList<>();
+                JSONArray dohHostsArr = payload.optJSONArray("doh_txt_hosts");
+                if (dohHostsArr != null) {
+                    for (int i = 0; i < dohHostsArr.length(); i++) {
+                        String h = dohHostsArr.optString(i, "").trim();
+                        if (isValidHost(h) && !dohHosts.contains(h)) {
+                            dohHosts.add(h);
+                        }
+                    }
                 }
+                String dohDomain = payload.optString("doh_txt_domain", "").trim();
+                if (isValidHost(dohDomain) && !dohHosts.contains(dohDomain)) {
+                    dohHosts.add(dohDomain);
+                }
+                String primaryDohDomain = dohHosts.isEmpty() ? "" : dohHosts.get(0);
 
-                return new VerifiedRouteManifest(revision, expiresAtSec, candidates, extraBeacons, dohDomain);
+                return new VerifiedRouteManifest(revision, expiresAtSec, candidates, extraBeacons, primaryDohDomain, dohHosts);
             } catch (Throwable e) {
                 FileLog.e(e);
                 return null;

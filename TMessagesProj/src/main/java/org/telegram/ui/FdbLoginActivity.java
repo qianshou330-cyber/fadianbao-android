@@ -149,6 +149,10 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
     private LinearLayout otpBoxesRow;
     private final OtpDigitEditText[] otpBoxes = new OtpDigitEditText[OTP_LENGTH];
     private TextView otpErrorView;
+    private LinearLayout otpInviteContainer;
+    private EditText otpInviteField;
+    private TextView otpInviteSubmitBtn;
+    private String lastOtpCodeForInviteRetry = "";
     private TextView resendOtpBtn;
     private TextView fallbackSmsBtn;
 
@@ -978,6 +982,48 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         oErrLp.topMargin = AndroidUtilities.dp(18);
         root.addView(otpErrorView, oErrLp);
 
+        // Inline invite-code recovery container shown on INVITE_REQUIRED / INVITE_HASH_INVALID without forcing SMS resend wait
+        otpInviteContainer = new LinearLayout(context);
+        otpInviteContainer.setOrientation(LinearLayout.VERTICAL);
+        otpInviteContainer.setVisibility(View.GONE);
+        LinearLayout.LayoutParams invContLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        invContLp.topMargin = AndroidUtilities.dp(16);
+        root.addView(otpInviteContainer, invContLp);
+
+        otpInviteField = new EditText(context);
+        otpInviteField.setHint("请输入管理员提供的邀请码");
+        otpInviteField.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        otpInviteField.setSingleLine(true);
+        otpInviteField.setTextColor(colorText);
+        otpInviteField.setHintTextColor(colorMutedText);
+        otpInviteField.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15f);
+        otpInviteField.setFilters(new InputFilter[]{new InputFilter.LengthFilter(16)});
+        otpInviteField.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        otpInviteField.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(12), AndroidUtilities.dp(16), AndroidUtilities.dp(12));
+        otpInviteField.setBackground(makeInputBgDrawable(false, false));
+        otpInviteField.setOnFocusChangeListener((v, hasFocus) -> otpInviteField.setBackground(makeInputBgDrawable(hasFocus, false)));
+        otpInviteField.setOnEditorActionListener((v, actionId, event) -> {
+            boolean isEnter = event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER && event.getAction() == KeyEvent.ACTION_DOWN;
+            if (actionId == EditorInfo.IME_ACTION_DONE || actionId == EditorInfo.IME_ACTION_GO || isEnter) {
+                onOtpInviteSubmitPressed();
+                return true;
+            }
+            return false;
+        });
+        otpInviteContainer.addView(otpInviteField, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, AndroidUtilities.dp(50)));
+
+        otpInviteSubmitBtn = new TextView(context);
+        otpInviteSubmitBtn.setText("确认邀请码并登录");
+        otpInviteSubmitBtn.setGravity(Gravity.CENTER);
+        otpInviteSubmitBtn.setTextColor(Color.WHITE);
+        otpInviteSubmitBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        otpInviteSubmitBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15.5f);
+        otpInviteSubmitBtn.setBackground(makePrimaryButtonBg());
+        otpInviteSubmitBtn.setOnClickListener(v -> onOtpInviteSubmitPressed());
+        LinearLayout.LayoutParams invBtnLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, AndroidUtilities.dp(48));
+        invBtnLp.topMargin = AndroidUtilities.dp(12);
+        otpInviteContainer.addView(otpInviteSubmitBtn, invBtnLp);
+
         resendOtpBtn = new TextView(context);
         resendOtpBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14.5f);
         resendOtpBtn.setGravity(Gravity.CENTER);
@@ -1254,6 +1300,8 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         cancelOtpErrorClear();
         otpSentViaApp = false;
         canFallbackSms = false;
+        lastOtpCodeForInviteRetry = "";
+        showOtpInviteRecovery(false);
         setOtpSubmitting(false);
         showOtpError(null);
         AndroidUtilities.hideKeyboard(fragmentView);
@@ -1505,6 +1553,14 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
                 otpBoxes[i].setEnabled(!submitting);
             }
         }
+        if (otpInviteField != null) {
+            otpInviteField.setEnabled(!submitting);
+        }
+        if (otpInviteSubmitBtn != null) {
+            otpInviteSubmitBtn.setEnabled(!submitting);
+            otpInviteSubmitBtn.setAlpha(submitting ? 0.65f : 1f);
+            otpInviteSubmitBtn.setText(submitting ? "正在验证..." : "确认邀请码并登录");
+        }
         updateResendView();
     }
 
@@ -1617,10 +1673,74 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         requestResendViaSms();
     }
 
+    private static boolean isInviteAuthError(String code) {
+        if (TextUtils.isEmpty(code)) return false;
+        String upper = code.toUpperCase(Locale.US);
+        return upper.contains("INVITE_REQUIRED")
+                || upper.contains("INVITE_HASH_INVALID")
+                || upper.contains("INVITE_CODE_INVALID")
+                || upper.contains("INVITE_INVALID");
+    }
+
+    private void showOtpInviteRecovery(boolean show) {
+        if (otpInviteContainer == null) return;
+        otpInviteContainer.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (show && otpInviteField != null) {
+            if (!TextUtils.isEmpty(pendingInvite) && TextUtils.isEmpty(otpInviteField.getText())) {
+                otpInviteField.setText(pendingInvite);
+                otpInviteField.setSelection(pendingInvite.length());
+            }
+            otpInviteField.setBackground(makeInputBgDrawable(true, false));
+            otpInviteField.requestFocus();
+            AndroidUtilities.showKeyboard(otpInviteField);
+        }
+    }
+
+    private void onOtpInviteSubmitPressed() {
+        if (otpSubmitting || otpInviteField == null) return;
+        String newInvite = otpInviteField.getText().toString().replaceAll("\\s+", "");
+        if (TextUtils.isEmpty(newInvite)) {
+            otpInviteField.setBackground(makeInputBgDrawable(true, true));
+            showOtpError("请输入邀请码");
+            otpInviteField.requestFocus();
+            return;
+        }
+        pendingInvite = newInvite;
+        if (inviteField != null) {
+            inviteField.setText(newInvite);
+        }
+        if (pendingPhoneCodeHash != null && pendingPhoneCodeHash.startsWith("fdb-sms-auth:")) {
+            String rest = pendingPhoneCodeHash.substring("fdb-sms-auth:".length());
+            int pipeIdx = rest.indexOf('|');
+            String basePhone = (pipeIdx >= 0 ? rest.substring(0, pipeIdx) : rest).trim();
+            if (TextUtils.isEmpty(basePhone)) {
+                basePhone = pendingPhone;
+            }
+            pendingPhoneCodeHash = "fdb-sms-auth:" + basePhone + "|" + newInvite;
+        }
+        String code = getOtpCode();
+        if (code.length() != OTP_LENGTH && !TextUtils.isEmpty(lastOtpCodeForInviteRetry) && lastOtpCodeForInviteRetry.length() == OTP_LENGTH) {
+            code = lastOtpCodeForInviteRetry;
+        }
+        if (code.length() != OTP_LENGTH) {
+            showOtpError("请先输入完整的 6 位验证码");
+            for (int i = 0; i < OTP_LENGTH; i++) {
+                if (otpBoxes[i] != null && otpBoxes[i].length() == 0) {
+                    otpBoxes[i].requestFocus();
+                    break;
+                }
+            }
+            return;
+        }
+        submitOtpCode(code);
+    }
+
     private void applySentCodeResult(TLRPC.auth_SentCode sent, String phone, String invite, boolean isResend, boolean viaSmsFallback) {
         pendingPhone = phone;
         pendingInvite = invite;
         pendingPhoneCodeHash = sent.phone_code_hash != null ? sent.phone_code_hash : "";
+        lastOtpCodeForInviteRetry = "";
+        showOtpInviteRecovery(false);
         boolean isAppType = sent.type instanceof TLRPC.TL_auth_sentCodeTypeApp;
         boolean isSmsType = sent.type instanceof TLRPC.TL_auth_sentCodeTypeSms;
         otpSentViaApp = isAppType && !isSmsType;
@@ -1658,6 +1778,7 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         cancelSmsRequest();
         smsSending = true;
         updateResendView();
+        MessagesController.getInstance(currentAccount).bumpLogoutGenerationAndCancelPending();
         FdbConfig.applySavedServerToNative();
 
         final int[] reqIdHolder = new int[1];
@@ -1724,6 +1845,7 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
             AndroidUtilities.hideKeyboard(fragmentView);
         }
         updateResendView();
+        MessagesController.getInstance(currentAccount).bumpLogoutGenerationAndCancelPending();
         FdbConfig.applySavedServerToNative();
 
         final int[] reqIdHolder = new int[1];
@@ -1770,8 +1892,15 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
                 String msg = mapAuthError(error.text, ERR_CTX_SMS);
                 if (isResend && currentPage == PAGE_OTP) {
                     showOtpError(msg);
+                    if (isInviteAuthError(error.text)) {
+                        showOtpInviteRecovery(true);
+                    }
                 } else {
                     showPhoneError(msg);
+                    if (isInviteAuthError(error.text) && inviteField != null) {
+                        inviteField.setBackground(makeInputBgDrawable(true, true));
+                        inviteField.requestFocus();
+                    }
                 }
             } else if (response instanceof TLRPC.TL_auth_sentCodeSuccess) {
                 TLRPC.TL_auth_sentCodeSuccess success = (TLRPC.TL_auth_sentCodeSuccess) response;
@@ -1804,6 +1933,7 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         otpHasError = false;
         updateOtpBoxStyles();
         showOtpStatus("正在验证并登录...");
+        MessagesController.getInstance(currentAccount).bumpLogoutGenerationAndCancelPending();
         FdbConfig.applySavedServerToNative();
 
         final int[] reqIdHolder = new int[1];
@@ -1835,19 +1965,29 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
             setOtpSubmitting(false);
 
             if (error != null) {
-                otpHasError = true;
-                updateOtpBoxStyles();
-                shakeOtpBoxes();
-                showOtpError(mapAuthError(error.text, ERR_CTX_OTP));
-                cancelOtpErrorClear();
-                otpClearAfterErrorRunnable = () -> {
-                    otpClearAfterErrorRunnable = null;
-                    if (!isFinished && currentPage == PAGE_OTP && !otpSubmitting) {
-                        clearOtpBoxes(true);
-                    }
-                };
-                AndroidUtilities.runOnUIThread(otpClearAfterErrorRunnable, 480L);
+                if (isInviteAuthError(error.text)) {
+                    // Keep the already-entered 6-digit OTP & let the user submit/correct invite code inline without SMS resend wait!
+                    lastOtpCodeForInviteRetry = code;
+                    otpHasError = false;
+                    updateOtpBoxStyles();
+                    showOtpError(mapAuthError(error.text, ERR_CTX_OTP));
+                    showOtpInviteRecovery(true);
+                } else {
+                    otpHasError = true;
+                    updateOtpBoxStyles();
+                    shakeOtpBoxes();
+                    showOtpError(mapAuthError(error.text, ERR_CTX_OTP));
+                    cancelOtpErrorClear();
+                    otpClearAfterErrorRunnable = () -> {
+                        otpClearAfterErrorRunnable = null;
+                        if (!isFinished && currentPage == PAGE_OTP && !otpSubmitting) {
+                            clearOtpBoxes(true);
+                        }
+                    };
+                    AndroidUtilities.runOnUIThread(otpClearAfterErrorRunnable, 480L);
+                }
             } else if (response instanceof TLRPC.TL_auth_authorization) {
+                showOtpInviteRecovery(false);
                 AndroidUtilities.hideKeyboard(fragmentView);
                 completeAuth((TLRPC.TL_auth_authorization) response, false);
             } else {
@@ -1881,6 +2021,7 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         showPasswordError(null);
         cancelAuthRequest();
         setPasswordBusy(true);
+        MessagesController.getInstance(currentAccount).bumpLogoutGenerationAndCancelPending();
         FdbConfig.applySavedServerToNative();
 
         final int[] reqIdHolder = new int[1];
@@ -2001,6 +2142,7 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
             }
             return;
         }
+        MessagesController.getInstance(currentAccount).bumpLogoutGenerationAndCancelPending();
         cancelAppConfigRequest();
         cancelSmsRequest();
         stopSmsCountdown();

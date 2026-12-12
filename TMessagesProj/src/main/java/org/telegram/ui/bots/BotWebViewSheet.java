@@ -1235,11 +1235,8 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
                 return insets.consumeSystemWindowInsets();
             }
         });
-        if (fullscreen && !(botButtons != null && botButtons.getTotalHeight() > 0)) {
-            windowView.setSystemUiVisibility(windowView.getSystemUiVisibility() | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION);
-        } else {
-            windowView.setSystemUiVisibility(windowView.getSystemUiVisibility() & ~View.SYSTEM_UI_FLAG_HIDE_NAVIGATION);
-        }
+        // FDB Round 11: keep edge-to-edge layout without hiding OS nav bar (eliminates Android's "Viewing full screen - GOT IT" modal)
+        windowView.setSystemUiVisibility(windowView.getSystemUiVisibility() & ~View.SYSTEM_UI_FLAG_HIDE_NAVIGATION);
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             AndroidUtilities.setLightNavigationBar(this, ColorUtils.calculateLuminance(navBarColor) >= 0.721f);
@@ -1301,11 +1298,7 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
             } else {
                 params.flags &= ~flags;
             }
-            if (fullscreen && !(botButtons != null && botButtons.getTotalHeight() > 0) && !windowView.drawingFromOverlay) {
-                windowView.setSystemUiVisibility(windowView.getSystemUiVisibility() | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION);
-            } else {
-                windowView.setSystemUiVisibility(windowView.getSystemUiVisibility() & ~View.SYSTEM_UI_FLAG_HIDE_NAVIGATION);
-            }
+            windowView.setSystemUiVisibility(windowView.getSystemUiVisibility() & ~View.SYSTEM_UI_FLAG_HIDE_NAVIGATION);
             window.setAttributes(params);
         } catch (Exception e) {
             FileLog.e(e);
@@ -2128,6 +2121,10 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
 
     public long getBotId() {
         return botId;
+    }
+
+    public int getCurrentAccount() {
+        return currentAccount;
     }
 
     @Override

@@ -1215,7 +1215,29 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 						if (error12.code == 400 && "PARTICIPANT_VERSION_OUTDATED".equals(error12.text)) {
 							callFailed(Instance.ERROR_PEER_OUTDATED);
 						} else if (error12.code == 403) {
-							callFailed(Instance.ERROR_PRIVACY);
+							String errText = error12.text != null ? error12.text.toUpperCase(java.util.Locale.US) : "";
+							FdbConfig fdbCallCfg = FdbConfig.getInstance(currentAccount);
+							boolean isVideoPolicyErr = errText.contains("VIDEO_CALL") || (videoCall && !fdbCallCfg.allowVideoCall());
+							boolean isAdminOnlyErr = errText.contains("ADMIN_ONLY") || errText.contains("ADMIN_TO_MEMBER")
+									|| (!fdbCallCfg.allowVoiceCall() && (fdbCallCfg.isVoiceCallAdminToMember() || fdbCallCfg.allowIncomingAdminCall()));
+							boolean isPolicyErr = isVideoPolicyErr || isAdminOnlyErr
+									|| errText.contains("CALL_POLICY") || errText.contains("VOICE_CALL")
+									|| errText.contains("CALL_DISABLED") || errText.contains("CALL_PEER_INVALID")
+									|| !fdbCallCfg.allowVoiceCall();
+							if (isPolicyErr) {
+								String toastMsg;
+								if (isVideoPolicyErr) {
+									toastMsg = "管理员已关闭视频通话功能";
+								} else if (isAdminOnlyErr) {
+									toastMsg = "当前仅允许管理员发起语音通话";
+								} else {
+									toastMsg = "管理员已关闭语音通话功能";
+								}
+								FdbConfig.showRestrictedToast(VoIPService.this, toastMsg);
+								callFailed(Instance.ERROR_LOCALIZED);
+							} else {
+								callFailed(Instance.ERROR_PRIVACY);
+							}
 						} else if (error12.code == 406) {
 							callFailed(Instance.ERROR_LOCALIZED);
 						} else {
@@ -5576,15 +5598,25 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 			((SpannableString) endTitle).setSpan(new ForegroundColorSpan(0xFFF44336), 0, endTitle.length(), 0);
 		}
 		PendingIntent endPendingIntent = PendingIntent.getBroadcast(this, 0, endIntent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_CANCEL_CURRENT);
-		Intent answerIntent = new Intent(this, VoIPActionsReceiver.class);
-		answerIntent.setAction(getPackageName() + ".ANSWER_CALL");
-		answerIntent.putExtra("call_id", getCallID());
 		CharSequence answerTitle = LocaleController.getString(R.string.VoipAnswerCall);
 		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
 			answerTitle = new SpannableString(answerTitle);
 			((SpannableString) answerTitle).setSpan(new ForegroundColorSpan(0xFF00AA00), 0, answerTitle.length(), 0);
 		}
-		PendingIntent answerPendingIntent = PendingIntent.getBroadcast(this, 0, answerIntent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_CANCEL_CURRENT);
+		PendingIntent answerPendingIntent;
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+			Intent answerActivityIntent = new Intent(this, LaunchActivity.class)
+					.setAction("voip_answer")
+					.putExtra(LaunchActivity.EXTRA_VOIP_ANSWER_TOKEN, LaunchActivity.VOIP_ANSWER_TOKEN)
+					.putExtra("currentAccount", currentAccount)
+					.putExtra("call_id", getCallID());
+			answerPendingIntent = PendingIntent.getActivity(this, 0, answerActivityIntent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_CANCEL_CURRENT);
+		} else {
+			Intent answerIntent = new Intent(this, VoIPActionsReceiver.class);
+			answerIntent.setAction(getPackageName() + ".ANSWER_CALL");
+			answerIntent.putExtra("call_id", getCallID());
+			answerPendingIntent = PendingIntent.getBroadcast(this, 0, answerIntent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_CANCEL_CURRENT);
+		}
 		builder.setPriority(Notification.PRIORITY_MAX);
 		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1) {
 			builder.setShowWhen(false);
@@ -5930,9 +5962,31 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 		}
 	}
 
+	public boolean acceptIncomingCallFromActivity(Activity activity) {
+		showNotification();
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED || (privateCall != null && privateCall.video) && checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)) {
+			try {
+				Intent permIntent = new Intent(activity != null ? activity : VoIPService.this, VoIPPermissionActivity.class);
+				if (activity == null) {
+					permIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+					PendingIntent.getActivity(VoIPService.this, 0, permIntent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_ONE_SHOT).send();
+				} else {
+					activity.startActivity(permIntent);
+				}
+			} catch (Exception x) {
+				if (BuildVars.LOGS_ENABLED) {
+					FileLog.e("Error starting permission activity", x);
+				}
+			}
+			return false;
+		}
+		acceptIncomingCall();
+		return true;
+	}
+
 	private void acceptIncomingCallFromNotification() {
 		showNotification();
-		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED || privateCall.video && checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)) {
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED || (privateCall != null && privateCall.video) && checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)) {
 			try {
 				//intent.addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT);
 				PendingIntent.getActivity(VoIPService.this, 0, new Intent(VoIPService.this, VoIPPermissionActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_ONE_SHOT).send();

@@ -12141,9 +12141,6 @@ public class MessageObject {
     }
 
     public boolean canDeleteMessage(boolean inScheduleMode, TLRPC.Chat chat) {
-        if (!FdbConfig.getInstance(currentAccount).allowMessageRecall()) {
-            return false;
-        }
         return (
             isStory() && messageOwner != null && messageOwner.dialog_id == UserConfig.getInstance(currentAccount).getClientUserId() ||
             eventId == 0 && sponsoredId == null && canDeleteMessage(currentAccount, inScheduleMode, messageOwner, chat) || isEphemeral()
@@ -12151,9 +12148,6 @@ public class MessageObject {
     }
 
     public static boolean canDeleteMessage(int currentAccount, boolean inScheduleMode, TLRPC.Message message, TLRPC.Chat chat) {
-        if (!FdbConfig.getInstance(currentAccount).allowMessageRecall()) {
-            return false;
-        }
         if (message == null) {
             return false;
         }
@@ -12170,7 +12164,18 @@ public class MessageObject {
                 chat = MessagesController.getInstance(currentAccount).getChat(message.peer_id.chat_id);
             }
         }
-        final boolean revokeDisabled = MessagesController.getInstance(currentAccount).revokeTimeLimit <= 0;
+        final FdbConfig fdb = FdbConfig.getInstance(currentAccount);
+        final boolean fdbRecallAllowed = fdb.allowMessageRecall();
+        final boolean hasGroupAdminDelete = chat != null && (
+                ChatObject.canBlockUsers(chat)
+                || chat.creator
+                || ChatObject.canUserDoAdminAction(chat, ChatObject.ACTION_DELETE_MESSAGES)
+                || fdb.isAdmin()
+        );
+        if (!fdbRecallAllowed && chat != null && !inScheduleMode && !hasGroupAdminDelete) {
+            return false;
+        }
+        final boolean revokeDisabled = !fdbRecallAllowed || MessagesController.getInstance(currentAccount).revokeTimeLimit <= 0;
         if (ChatObject.isChannel(chat)) {
             if (inScheduleMode && !chat.megagroup) {
                 return chat.creator || chat.admin_rights != null && (chat.admin_rights.delete_messages || message.out);
@@ -12178,12 +12183,10 @@ public class MessageObject {
             if (message.out && message instanceof TLRPC.TL_messageService) {
                 return message.id != 1 && ChatObject.canUserDoAdminAction(chat, ChatObject.ACTION_DELETE_MESSAGES);
             }
-            final boolean canSelfRevokeInGroup = !revokeDisabled || ChatObject.canUserDoAdminAction(chat, ChatObject.ACTION_DELETE_MESSAGES) || ChatObject.canBlockUsers(chat);
+            final boolean canSelfRevokeInGroup = !revokeDisabled || hasGroupAdminDelete;
             return inScheduleMode || message.id != 1 && (chat.creator || chat.admin_rights != null && (chat.admin_rights.delete_messages || message.out && (chat.megagroup && canSelfRevokeInGroup || !chat.megagroup && chat.admin_rights.post_messages)) || chat.megagroup && message.out && canSelfRevokeInGroup);
         }
-        if (chat != null && !inScheduleMode && revokeDisabled
-                && !ChatObject.canUserDoAdminAction(chat, ChatObject.ACTION_DELETE_MESSAGES)
-                && !ChatObject.canBlockUsers(chat)) {
+        if (chat != null && !inScheduleMode && revokeDisabled && !hasGroupAdminDelete) {
             return false;
         }
         return inScheduleMode || isOut(message) || !ChatObject.isChannel(chat);

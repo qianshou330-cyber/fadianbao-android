@@ -84,7 +84,10 @@ public class VoIPHelper {
 			}
 		} else {
 			if (!fdb.allowVoiceCall()) {
-				org.telegram.messenger.FdbConfig.showRestrictedToast(activity, "管理员已关闭语音通话功能");
+				String msg = (fdb.isVoiceCallAdminToMember() || fdb.allowIncomingAdminCall())
+						? "当前仅允许管理员发起语音通话"
+						: "管理员已关闭语音通话功能";
+				org.telegram.messenger.FdbConfig.showRestrictedToast(activity, msg);
 				return;
 			}
 		}

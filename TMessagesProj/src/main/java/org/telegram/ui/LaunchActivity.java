@@ -529,15 +529,21 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         frameLayout.addView(themeSwitchSunView, LayoutHelper.createFrame(48, 48));
         themeSwitchSunView.setVisibility(View.GONE);
         frameLayout.addView(bottomSheetTabsOverlay = new BottomSheetTabsOverlay(this));
-        // FDB Round 9: offscreen 1x1 VISIBLE keep-alive container keeps minimized MiniApp WebViews
-        // attached to a live Window so mini-games, WebSockets and timers keep running smoothly.
-        miniAppKeepAliveContainer = new FrameLayout(this);
+        // FDB Round 11: offscreen full-size VISIBLE keep-alive container keeps minimized MiniApp WebViews
+        // attached at preserved viewWidth x viewHeight (translationX=-10000f, alpha=0f) so games/WebSockets
+        // keep running without triggering a 1x1 viewport shrink.
+        miniAppKeepAliveContainer = new FrameLayout(this) {
+            @Override
+            public boolean dispatchTouchEvent(MotionEvent ev) {
+                return false;
+            }
+        };
         miniAppKeepAliveContainer.setAlpha(0f);
         miniAppKeepAliveContainer.setClickable(false);
         miniAppKeepAliveContainer.setFocusable(false);
-        miniAppKeepAliveContainer.setTranslationX(-AndroidUtilities.dp(10));
+        miniAppKeepAliveContainer.setTranslationX(-10000f);
         miniAppKeepAliveContainer.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-        frameLayout.addView(miniAppKeepAliveContainer, new FrameLayout.LayoutParams(1, 1, Gravity.TOP | Gravity.LEFT));
+        frameLayout.addView(miniAppKeepAliveContainer, new FrameLayout.LayoutParams(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.TOP | Gravity.LEFT));
 
         // FDB Round 9: sleek WeChat/Douyin-style draggable edge-snapping Floating Pill for minimized MiniApps
         miniAppFloatingBubble = new org.telegram.ui.bots.FdbMiniAppFloatingBubble(this);
@@ -953,9 +959,18 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         if (tab == null || tab.webView == null || miniAppKeepAliveContainer == null) {
             return;
         }
+        int keepW = tab.viewWidth > 0 ? tab.viewWidth : LayoutHelper.MATCH_PARENT;
+        int keepH = tab.viewHeight > 0 ? tab.viewHeight : LayoutHelper.MATCH_PARENT;
         if (tab.webView.getParent() != miniAppKeepAliveContainer) {
             AndroidUtilities.removeFromParent(tab.webView);
-            miniAppKeepAliveContainer.addView(tab.webView, new FrameLayout.LayoutParams(1, 1));
+            miniAppKeepAliveContainer.addView(tab.webView, new FrameLayout.LayoutParams(keepW, keepH, Gravity.TOP | Gravity.LEFT));
+        } else {
+            ViewGroup.LayoutParams lp = tab.webView.getLayoutParams();
+            if (lp != null && (lp.width != keepW || lp.height != keepH)) {
+                lp.width = keepW;
+                lp.height = keepH;
+                tab.webView.setLayoutParams(lp);
+            }
         }
         tab.webView.setVisibility(View.VISIBLE);
         try {
@@ -1391,7 +1406,81 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         switchingAccount = false;
     }
 
+    private void cleanupMiniAppsForAccount(int targetAccount) {
+        if (!BotWebViewSheet.activeSheets.isEmpty()) {
+            ArrayList<BotWebViewSheet> toDismiss = new ArrayList<>();
+            for (BotWebViewSheet s : BotWebViewSheet.activeSheets) {
+                if (s != null && (targetAccount >= 0
+                        ? s.getCurrentAccount() == targetAccount
+                        : !UserConfig.getInstance(s.getCurrentAccount()).isClientActivated())) {
+                    toDismiss.add(s);
+                }
+            }
+            for (BotWebViewSheet s : toDismiss) {
+                try {
+                    s.dismiss(false, null);
+                } catch (Throwable e) {
+                    FileLog.e(e);
+                }
+            }
+        }
+        BottomSheetTabs tabs = getBottomSheetTabs();
+        if (tabs != null) {
+            if (targetAccount >= 0) {
+                tabs.removeAll(targetAccount);
+            } else {
+                for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+                    if (!UserConfig.getInstance(a).isClientActivated()) {
+                        tabs.removeAll(a);
+                    }
+                }
+            }
+        }
+        if (miniAppKeepAliveContainer != null) {
+            boolean anyActivated = false;
+            for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+                if (a != targetAccount && UserConfig.getInstance(a).isClientActivated()) {
+                    anyActivated = true;
+                    break;
+                }
+            }
+            if (!anyActivated) {
+                miniAppKeepAliveContainer.removeAllViews();
+            } else {
+                for (int i = miniAppKeepAliveContainer.getChildCount() - 1; i >= 0; i--) {
+                    View child = miniAppKeepAliveContainer.getChildAt(i);
+                    boolean stillReferenced = false;
+                    if (tabs != null) {
+                        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+                            if (a == targetAccount || !UserConfig.getInstance(a).isClientActivated()) {
+                                continue;
+                            }
+                            ArrayList<BottomSheetTabs.WebTabData> accTabs = tabs.getTabs(a);
+                            for (int j = 0; j < accTabs.size(); j++) {
+                                if (accTabs.get(j).webView == child) {
+                                    stillReferenced = true;
+                                    break;
+                                }
+                            }
+                            if (stillReferenced) {
+                                break;
+                            }
+                        }
+                    }
+                    if (!stillReferenced) {
+                        miniAppKeepAliveContainer.removeViewAt(i);
+                    }
+                }
+            }
+        }
+        if (bottomSheetTabsOverlay != null) {
+            bottomSheetTabsOverlay.stopAnimations();
+        }
+        updateMiniAppFloatingBubble();
+    }
+
     private void switchToAvailableAccountOrLogout() {
+        cleanupMiniAppsForAccount(-1);
         int account = -1;
         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
             if (UserConfig.getInstance(a).isClientActivated()) {
@@ -1417,6 +1506,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             }
             presentFragment(new FdbLoginActivity());
         }
+        updateMiniAppFloatingBubble();
     }
 
     public void clearFragments() {
@@ -2152,10 +2242,32 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                                     return false;
                                 case "http":
                                 case "https": {
-                                    String host = data.getHost().toLowerCase();
+                                    String host = data.getHost() != null ? data.getHost().toLowerCase() : "";
                                     Matcher prefixMatcher = PREFIX_T_ME_PATTERN.matcher(host);
                                     boolean isPrefix = prefixMatcher.find();
-                                    if (host.equals("telegram.me") || host.equals("t.me") || host.equals("telegram.dog") || isPrefix) {
+                                    boolean isFdbLinkHost = host.equals("fdb.im") || host.equals("fadianbao.im");
+                                    if (!isFdbLinkHost && !TextUtils.isEmpty(host)) {
+                                        String configuredPrefix = MessagesController.getInstance(currentAccount).linkPrefix;
+                                        if (!TextUtils.isEmpty(configuredPrefix) && host.equalsIgnoreCase(configuredPrefix)) {
+                                            isFdbLinkHost = true;
+                                        } else {
+                                            String pathLower = data.getPath() != null ? data.getPath().toLowerCase() : "";
+                                            boolean isKnownImPath = pathLower.startsWith("/contact/") || pathLower.startsWith("/+")
+                                                    || pathLower.startsWith("/joinchat/") || pathLower.startsWith("/addlist/")
+                                                    || pathLower.startsWith("/folder/") || pathLower.startsWith("/addstickers/")
+                                                    || pathLower.startsWith("/addemoji/");
+                                            if (isKnownImPath) {
+                                                String pubBase = org.telegram.messenger.FdbConfig.getPublicBaseUrl();
+                                                String pubHost = !TextUtils.isEmpty(pubBase) ? Uri.parse(pubBase).getHost() : null;
+                                                String srvHost = org.telegram.messenger.FdbConfig.getServerHost();
+                                                if ((!TextUtils.isEmpty(pubHost) && host.equalsIgnoreCase(pubHost))
+                                                        || (!TextUtils.isEmpty(srvHost) && host.equalsIgnoreCase(srvHost))) {
+                                                    isFdbLinkHost = true;
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if (host.equals("telegram.me") || host.equals("t.me") || host.equals("telegram.dog") || isPrefix || isFdbLinkHost) {
                                         if (isPrefix) {
                                             data = Uri.parse("https://t.me/" + prefixMatcher.group(1) + (TextUtils.isEmpty(data.getPath()) ? "" : data.getPath()) + (TextUtils.isEmpty(data.getQuery()) ? "" : "?" + data.getQuery()));
                                         }
@@ -3555,6 +3667,15 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             if (intent != null && VOIP_ANSWER_TOKEN.equals(intent.getStringExtra(EXTRA_VOIP_ANSWER_TOKEN))) {
                 if (intent.hasExtra("group_call_invite_msg_id")) {
                     VoIPGroupNotification.answer(this, intentAccount[0], intent.getIntExtra("group_call_invite_msg_id", 0));
+                } else if (VoIPService.getSharedInstance() != null) {
+                    VoIPService svc = VoIPService.getSharedInstance();
+                    long reqCallId = intent.getLongExtra("call_id", 0L);
+                    if (reqCallId == 0L || reqCallId == svc.getCallID()) {
+                        setVoipShowWhenLocked(true);
+                        if (svc.acceptIncomingCallFromActivity(this)) {
+                            VoIPFragment.show(this, intentAccount[0]);
+                        }
+                    }
                 } else {
                     VoIPPreNotificationService.answer(this);
                 }
@@ -7610,6 +7731,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             }
             return;
         } else if (id == NotificationCenter.appDidLogout) {
+            cleanupMiniAppsForAccount(account);
             switchToAvailableAccountOrLogout();
         } else if (id == NotificationCenter.openBoostForUsersDialog) {
             long dialogId = (long) args[0];

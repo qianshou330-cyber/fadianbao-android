@@ -900,7 +900,7 @@ public class FileLoadOperation {
         return set;
     }
 
-    private static boolean copyStreamToFile(InputStream in, File outFile) throws Exception {
+    private static long copyStreamToFile(InputStream in, File outFile) throws Exception {
         byte[] buf = new byte[16384];
         long total = 0;
         try (FileOutputStream fos = new FileOutputStream(outFile)) {
@@ -911,10 +911,22 @@ public class FileLoadOperation {
             }
             fos.flush();
         }
-        return total > 0;
+        return total;
     }
 
-    private static boolean tryCopyBundledStickerAsset(long docId, File targetFile, boolean shouldUngzip) {
+    private static byte[] readAllAssetBytes(String assetPath) throws Exception {
+        try (InputStream in = ApplicationLoader.applicationContext.getAssets().open(assetPath);
+             java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream()) {
+            byte[] buf = new byte[16384];
+            int read;
+            while ((read = in.read(buf)) != -1) {
+                baos.write(buf, 0, read);
+            }
+            return baos.toByteArray();
+        }
+    }
+
+    private static boolean tryCopyBundledStickerAsset(long docId, File targetFile, boolean shouldUngzip, long expectedTotalBytes) {
         if (docId <= 0 || targetFile == null || ApplicationLoader.applicationContext == null) {
             return false;
         }
@@ -931,32 +943,53 @@ public class FileLoadOperation {
         File tmpFile = new File(parentDir != null ? parentDir : targetFile.getAbsoluteFile().getParentFile(),
                 targetFile.getName() + ".fdb_asset_" + Thread.currentThread().getId() + ".tmp");
         try {
-            boolean written = false;
+            byte[] rawAssetBytes = readAllAssetBytes(assetPath);
+            if (rawAssetBytes == null || rawAssetBytes.length == 0) {
+                return false;
+            }
+            // Verify raw bundled .tgs byte size matches server document size; on mismatch let MTProto fetch fresh rev.
+            if (expectedTotalBytes > 0 && rawAssetBytes.length != expectedTotalBytes) {
+                if (targetFile.exists()) {
+                    targetFile.delete();
+                }
+                return false;
+            }
+            long copiedBytes = 0;
             if (shouldUngzip) {
-                try (InputStream raw = ApplicationLoader.applicationContext.getAssets().open(assetPath);
-                     GZIPInputStream gis = new GZIPInputStream(raw)) {
-                    written = copyStreamToFile(gis, tmpFile);
+                try (GZIPInputStream gis = new GZIPInputStream(new java.io.ByteArrayInputStream(rawAssetBytes))) {
+                    copiedBytes = copyStreamToFile(gis, tmpFile);
                 } catch (ZipException notGzipped) {
-                    try (InputStream raw = ApplicationLoader.applicationContext.getAssets().open(assetPath)) {
-                        written = copyStreamToFile(raw, tmpFile);
-                    }
+                    copiedBytes = copyStreamToFile(new java.io.ByteArrayInputStream(rawAssetBytes), tmpFile);
                 }
             } else {
-                try (InputStream raw = ApplicationLoader.applicationContext.getAssets().open(assetPath)) {
-                    written = copyStreamToFile(raw, tmpFile);
+                copiedBytes = copyStreamToFile(new java.io.ByteArrayInputStream(rawAssetBytes), tmpFile);
+                if (expectedTotalBytes > 0 && copiedBytes != expectedTotalBytes) {
+                    tmpFile.delete();
+                    if (targetFile.exists()) {
+                        targetFile.delete();
+                    }
+                    return false;
                 }
             }
-            if (!written) {
+            if (copiedBytes <= 0) {
                 return false;
             }
             if (tmpFile.renameTo(targetFile)) {
-                return targetFile.exists() && targetFile.length() > 0;
+                if (targetFile.exists() && targetFile.length() > 0 && (shouldUngzip || expectedTotalBytes <= 0 || targetFile.length() == expectedTotalBytes)) {
+                    return true;
+                }
+                targetFile.delete();
+                return false;
             }
-            if (targetFile.exists() && targetFile.length() > 0) {
+            if (targetFile.exists() && targetFile.length() > 0 && (shouldUngzip || expectedTotalBytes <= 0 || targetFile.length() == expectedTotalBytes)) {
                 return true;
             }
             if (AndroidUtilities.copyFile(tmpFile, targetFile)) {
-                return targetFile.exists() && targetFile.length() > 0;
+                if (targetFile.exists() && targetFile.length() > 0 && (shouldUngzip || expectedTotalBytes <= 0 || targetFile.length() == expectedTotalBytes)) {
+                    return true;
+                }
+                targetFile.delete();
+                return false;
             }
         } catch (Throwable e) {
             FileLog.e(e, false);
@@ -1161,7 +1194,7 @@ public class FileLoadOperation {
         }
 
         if (!finalFileExist && !encryptFile && location instanceof TLRPC.TL_inputDocumentFileLocation && location.id > 0 && (TextUtils.isEmpty(location.thumb_size) || ungzip)) {
-            if (tryCopyBundledStickerAsset(location.id, cacheFileFinal, ungzip)) {
+            if (tryCopyBundledStickerAsset(location.id, cacheFileFinal, ungzip, totalBytesCount)) {
                 finalFileExist = cacheFileFinalReady = true;
             }
         }

@@ -87,7 +87,8 @@ public class DefaultThemesPreviewCell extends LinearLayout implements Theme.Colo
             ChatThemeBottomSheet.ChatThemeItem chatTheme = adapter.items.get(position);
             Theme.ThemeInfo info = chatTheme.chatTheme.getThemeInfo(themeIndex);
             int accentId = -1;
-            if (chatTheme.chatTheme.getEmoticonOrSlug().equals("\uD83C\uDFE0") || chatTheme.chatTheme.getEmoticonOrSlug().equals("\uD83C\uDFA8")) {
+            if (chatTheme.chatTheme.getEmoticonOrSlug().equals("\uD83C\uDFE0") || chatTheme.chatTheme.getEmoticonOrSlug().equals("\uD83C\uDFA8")
+                    || (info != null && chatTheme.chatTheme.getTlTheme(themeIndex) == null)) {
                 accentId = chatTheme.chatTheme.getAccentId(themeIndex);
             }
             if (info == null) {
@@ -244,25 +245,39 @@ public class DefaultThemesPreviewCell extends LinearLayout implements Theme.Colo
             }
         }
 
-        if (!MediaDataController.getInstance(parentFragment.getCurrentAccount()).defaultEmojiThemes.isEmpty()) {
-            ArrayList<ChatThemeBottomSheet.ChatThemeItem> themes = new ArrayList<>(MediaDataController.getInstance(parentFragment.getCurrentAccount()).defaultEmojiThemes);
-            if (currentType == ThemeActivity.THEME_TYPE_BASIC) {
-
-                EmojiThemes chatTheme = EmojiThemes.createPreviewCustom(parentFragment.getCurrentAccount());
-                chatTheme.loadPreviewColors(parentFragment.getCurrentAccount());
-                ChatThemeBottomSheet.ChatThemeItem item = new ChatThemeBottomSheet.ChatThemeItem(chatTheme);
-                item.themeIndex = !Theme.isCurrentThemeDay() ? 2 : 0;
-                themes.add(item);
-            }
-
-            adapter.setItems(themes);
-        }
+        reloadThemes();
         updateDayNightMode();
         updateSelectedPosition();
         updateColors();
         if (selectedPosition >= 0 && layoutManager != null) {
             layoutManager.scrollToPositionWithOffset(selectedPosition, AndroidUtilities.dp(16));
         }
+    }
+
+    public void reloadThemes() {
+        int account = parentFragment.getCurrentAccount();
+        ArrayList<ChatThemeBottomSheet.ChatThemeItem> source = MediaDataController.getInstance(account).defaultEmojiThemes;
+        ArrayList<ChatThemeBottomSheet.ChatThemeItem> themes;
+        if (!source.isEmpty()) {
+            themes = new ArrayList<>(source);
+        } else {
+            themes = new ArrayList<>();
+            ArrayList<EmojiThemes> fallbacks = EmojiThemes.createLocalFallbackPreviewThemes(account);
+            for (int i = 0; i < fallbacks.size(); i++) {
+                EmojiThemes fallback = fallbacks.get(i);
+                fallback.loadPreviewColors(account);
+                themes.add(new ChatThemeBottomSheet.ChatThemeItem(fallback));
+            }
+            MediaDataController.getInstance(account).defaultEmojiThemes.addAll(themes);
+        }
+        if (currentType == ThemeActivity.THEME_TYPE_BASIC) {
+            EmojiThemes chatTheme = EmojiThemes.createPreviewCustom(account);
+            chatTheme.loadPreviewColors(account);
+            ChatThemeBottomSheet.ChatThemeItem item = new ChatThemeBottomSheet.ChatThemeItem(chatTheme);
+            item.themeIndex = !Theme.isCurrentThemeDay() ? 2 : 0;
+            themes.add(item);
+        }
+        adapter.setItems(themes);
     }
 
     public void updateLayoutManager() {

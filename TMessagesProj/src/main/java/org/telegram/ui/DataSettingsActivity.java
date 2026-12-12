@@ -196,9 +196,15 @@ public class DataSettingsActivity extends BaseFragment {
         useLessDataForCallsRow = rowCount++;
 //        quickRepliesRow = rowCount++;
         callsSection2Row = rowCount++;
-        proxySectionRow = rowCount++;
-        proxyRow = rowCount++;
-        proxySection2Row = rowCount++;
+        if (org.telegram.messenger.FdbConfig.getInstance(currentAccount).isAdmin()) {
+            proxySectionRow = rowCount++;
+            proxyRow = rowCount++;
+            proxySection2Row = rowCount++;
+        } else {
+            proxySectionRow = -1;
+            proxyRow = -1;
+            proxySection2Row = -1;
+        }
         clearDraftsRow = rowCount++;
         clearDraftsSectionRow = rowCount++;
 
@@ -554,7 +560,7 @@ public class DataSettingsActivity extends BaseFragment {
                 }
                 builder.setNegativeButton(LocaleController.getString(R.string.Cancel), null);
                 showDialog(builder.create());
-            } else if (position == proxyRow) {
+            } else if (position == proxyRow && proxyRow >= 0 && org.telegram.messenger.FdbConfig.getInstance(currentAccount).isAdmin()) {
                 presentFragment(new ProxyListActivity());
             } else if (position == enableStreamRow) {
                 SharedConfig.toggleStreamMedia();

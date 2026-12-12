@@ -1906,11 +1906,18 @@ public class FileLoader extends BaseController {
     }
 
     public static boolean checkUploadFileSize(int currentAccount, long length) {
-        boolean premium = AccountInstance.getInstance(currentAccount).getUserConfig().isPremium();
-        if (length < DEFAULT_MAX_FILE_SIZE || (length < DEFAULT_MAX_FILE_SIZE_PREMIUM && premium)) {
-            return true;
+        AccountInstance instance = AccountInstance.getInstance(currentAccount);
+        boolean premium = instance.getUserConfig().isPremium();
+        MessagesController mc = instance.getMessagesController();
+        long maxParts = premium ? mc.config.uploadMaxFilePartsPremium.get() : mc.config.uploadMaxFileParts.get();
+        if (maxParts <= 0) {
+            maxParts = mc.config.uploadMaxFileParts.get();
         }
-        return false;
+        long configuredLimit = maxParts > 0 ? maxParts * 512L * 1024L : DEFAULT_MAX_FILE_SIZE;
+        long maxAllowed = premium
+                ? Math.min(DEFAULT_MAX_FILE_SIZE_PREMIUM, configuredLimit)
+                : Math.min(DEFAULT_MAX_FILE_SIZE, configuredLimit);
+        return length <= maxAllowed;
     }
 
     private static class LoadOperationUIObject {

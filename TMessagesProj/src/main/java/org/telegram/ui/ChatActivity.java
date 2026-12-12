@@ -30715,11 +30715,12 @@ public class ChatActivity extends BaseFragment implements
         }
 
         boolean showRestartTopic = !isInPreviewMode() && forumTopic != null && forumTopic.closed && !forumTopic.hidden && ChatObject.canManageTopic(currentAccount, currentChat, forumTopic);
-        boolean showTranslate = (
+        boolean isServiceDialog = did == 777000 || UserObject.isService(did);
+        boolean showTranslate = !isServiceDialog && FdbConfig.getInstance(currentAccount).allowMessageTranslate() && ((
             getUserConfig().isPremium() || currentChat != null && currentChat.autotranslation ?
                 getMessagesController().getTranslateController().isDialogTranslatable(getDialogId()) && !getMessagesController().getTranslateController().isTranslateDialogHidden(getDialogId()) :
                 !getMessagesController().premiumFeaturesBlocked() && preferences.getInt("dialog_show_translate_count" + did, 5) <= 0
-        ) || DEBUG_TOP_PANELS;
+        ) || DEBUG_TOP_PANELS);
         boolean showAddProfilePicture = UserObject.isBot(currentUser) && currentUser.bot_can_edit && currentUser.photo == null;
         boolean showBizBot = currentEncryptedChat == null && preferences.getLong("dialog_botid" + did, 0) != 0 || DEBUG_TOP_PANELS;
         boolean showBotAd = currentUser != null && currentUser.bot && messages.size() >= 2 && botSponsoredMessage != null;
@@ -32687,7 +32688,13 @@ public class ChatActivity extends BaseFragment implements
                             remove = !fdb.allowMessageEdit();
                             break;
                         case OPTION_DELETE:
-                            remove = !fdb.allowMessageRecall();
+                            if (!fdb.allowMessageRecall() && currentChat != null) {
+                                boolean canAdminDelete = ChatObject.canBlockUsers(currentChat)
+                                        || currentChat.creator
+                                        || ChatObject.canUserDoAdminAction(currentChat, ChatObject.ACTION_DELETE_MESSAGES)
+                                        || fdb.isAdmin();
+                                remove = !canAdminDelete;
+                            }
                             break;
                         case OPTION_ADD_CONTACT:
                             remove = !fdb.allowAddContact();

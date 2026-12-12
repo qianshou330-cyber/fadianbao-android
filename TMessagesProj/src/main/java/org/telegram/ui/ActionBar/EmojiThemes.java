@@ -261,6 +261,53 @@ public class EmojiThemes {
         return themeItem;
     }
 
+    private static EmojiThemes createLocalAccentPreviewTheme(int currentAccount, String emoticon,
+            String lightThemeKey, int lightAccentId,
+            int dayAccentId, int nightAccentId, int darkBlueAccentId) {
+        EmojiThemes themeItem = new EmojiThemes(currentAccount);
+        themeItem.emoji = emoticon;
+        themeItem.key = ThemeKey.ofEmoticon(emoticon);
+        themeItem.chatTheme = TLRPC.ChatTheme.ofEmoticon(emoticon);
+
+        ThemeItem light = new ThemeItem();
+        light.themeInfo = Theme.getTheme(lightThemeKey);
+        if (light.themeInfo == null) {
+            light.themeInfo = Theme.getTheme("Blue");
+        }
+        light.accentId = lightAccentId;
+        themeItem.items.add(light);
+
+        ThemeItem day = new ThemeItem();
+        day.themeInfo = Theme.getTheme("Day");
+        day.accentId = dayAccentId;
+        themeItem.items.add(day);
+
+        ThemeItem night = new ThemeItem();
+        night.themeInfo = Theme.getTheme("Night");
+        night.accentId = nightAccentId;
+        themeItem.items.add(night);
+
+        ThemeItem darkBlue = new ThemeItem();
+        darkBlue.themeInfo = Theme.getTheme("Dark Blue");
+        darkBlue.accentId = darkBlueAccentId;
+        themeItem.items.add(darkBlue);
+
+        return themeItem;
+    }
+
+    public static ArrayList<EmojiThemes> createLocalFallbackPreviewThemes(int currentAccount) {
+        ArrayList<EmojiThemes> result = new ArrayList<>();
+        result.add(createHomePreviewTheme(currentAccount));
+        result.add(createLocalAccentPreviewTheme(currentAccount, "\uD83C\uDF3F", "Blue", 9, 2, 9, 15));
+        result.add(createLocalAccentPreviewTheme(currentAccount, "\uD83C\uDF38", "Blue", 10, 10, 11, 3));
+        result.add(createLocalAccentPreviewTheme(currentAccount, "\uD83D\uDD2E", "Blue", 11, 13, 10, 11));
+        result.add(createLocalAccentPreviewTheme(currentAccount, "\uD83C\uDF0A", "Blue", 12, 1, 12, 13));
+        result.add(createLocalAccentPreviewTheme(currentAccount, "\uD83C\uDF05", "Blue", 13, 11, 4, 4));
+        result.add(createLocalAccentPreviewTheme(currentAccount, "\uD83C\uDF3A", "Blue", 14, 12, 5, 5));
+        result.add(createLocalAccentPreviewTheme(currentAccount, "\u2744\uFE0F", "Arctic Blue", 9, 0, 1, 16));
+        return result;
+    }
+
     public static EmojiThemes createHomeQrTheme(int currentAccount) {
         EmojiThemes themeItem = new EmojiThemes(currentAccount);
         themeItem.emoji = "\uD83C\uDFE0";

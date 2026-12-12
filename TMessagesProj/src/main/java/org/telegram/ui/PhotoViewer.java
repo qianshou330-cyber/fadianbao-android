@@ -5410,9 +5410,17 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                     if (parentActivity == null || placeProvider == null) {
                         return;
                     }
-                    if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowMessageRecall()) {
-                        org.telegram.messenger.FdbConfig.showRestrictedToast(parentActivity, "管理员已禁止撤回或删除消息");
-                        return;
+                    org.telegram.messenger.FdbConfig fdbDeleteCfg = org.telegram.messenger.FdbConfig.getInstance(currentAccount);
+                    if (!fdbDeleteCfg.allowMessageRecall() && currentMessageObject != null && !currentMessageObject.scheduled) {
+                        long delDialogId = currentMessageObject.getDialogId();
+                        if (DialogObject.isChatDialog(delDialogId)) {
+                            TLRPC.Chat delChat = MessagesController.getInstance(currentAccount).getChat(-delDialogId);
+                            boolean canAdminDelete = delChat != null && (ChatObject.canBlockUsers(delChat) || delChat.creator || ChatObject.canUserDoAdminAction(delChat, ChatObject.ACTION_DELETE_MESSAGES) || fdbDeleteCfg.isAdmin());
+                            if (!canAdminDelete) {
+                                org.telegram.messenger.FdbConfig.showRestrictedToast(parentActivity, "管理员已禁止撤回或删除消息");
+                                return;
+                            }
+                        }
                     }
                     boolean isChannel = false;
                     if (currentMessageObject != null && !currentMessageObject.scheduled) {
@@ -5474,9 +5482,11 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                                 }
 
                                 if (currentUser != null && currentUser.id != UserConfig.getInstance(currentAccount).getClientUserId() || currentChat != null) {
-                                    boolean canRevokeInbox = currentUser != null && MessagesController.getInstance(currentAccount).canRevokePmInbox;
-                                    boolean hasChatAdminDelete = currentChat != null && (ChatObject.canUserDoAdminAction(currentChat, ChatObject.ACTION_DELETE_MESSAGES) || ChatObject.canBlockUsers(currentChat));
-                                    if ((currentMessageObject.messageOwner.action == null || currentMessageObject.messageOwner.action instanceof TLRPC.TL_messageActionEmpty) && (currentMessageObject.isOut() || canRevokeInbox || ChatObject.hasAdminRights(currentChat)) && (hasChatAdminDelete || revokeTimeLimit > 0 && (currentDate - currentMessageObject.messageOwner.date) <= revokeTimeLimit)) {
+                                    org.telegram.messenger.FdbConfig fdbRecallCfg = org.telegram.messenger.FdbConfig.getInstance(currentAccount);
+                                    boolean fdbAllowRecall = fdbRecallCfg.allowMessageRecall();
+                                    boolean canRevokeInbox = fdbAllowRecall && currentUser != null && MessagesController.getInstance(currentAccount).canRevokePmInbox;
+                                    boolean hasChatAdminDelete = currentChat != null && (ChatObject.canUserDoAdminAction(currentChat, ChatObject.ACTION_DELETE_MESSAGES) || ChatObject.canBlockUsers(currentChat) || currentChat.creator || fdbRecallCfg.isAdmin());
+                                    if ((fdbAllowRecall || hasChatAdminDelete) && (currentMessageObject.messageOwner.action == null || currentMessageObject.messageOwner.action instanceof TLRPC.TL_messageActionEmpty) && (currentMessageObject.isOut() || canRevokeInbox || ChatObject.hasAdminRights(currentChat) || hasChatAdminDelete) && (hasChatAdminDelete || fdbAllowRecall && revokeTimeLimit > 0 && (currentDate - currentMessageObject.messageOwner.date) <= revokeTimeLimit)) {
                                         FrameLayout frameLayout = new FrameLayout(parentActivity);
                                         CheckBoxCell cell = new CheckBoxCell(parentActivity, 1, resourcesProvider);
                                         cell.setBackgroundDrawable(Theme.getSelectorDrawable(false));

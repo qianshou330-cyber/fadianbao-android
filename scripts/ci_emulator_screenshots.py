@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Automated KVM Android Emulator interactive screenshot & smoke verification harness
-for FaDianBao v4.0.9 (com.fadianbao.im).
+for FaDianBao v4.0.10 (com.fadianbao.im).
 
 Round 7: >= 40 screenshots covering every key button / click / back / interaction state:
 animated Lottie login logo (Style 3: Soar Flyby), login phone, OTP, password login,
@@ -954,10 +954,10 @@ def main() -> int:
         swipe_up(w, h, wait=0.9)
         swipe_up(w, h, wait=0.9)
         swipe_up(w, h, wait=0.9)
-        footer_root = shot("about_version_footer", "设置底部：发电报 Android 版 v4.0.9")
+        footer_root = shot("about_version_footer", "设置底部：发电报 Android 版 v4.0.10")
         if not tap_text(["检查发电报版本更新"], wait=2.4, root=footer_root):
             tap(int(w * 0.50), int(h * 0.87), wait=2.4)
-        shot("update_check", "点击检查更新后的结果提示（当前版本已是最新 v4.0.9）", dump=False)
+        shot("update_check", "点击检查更新后的结果提示（当前版本已是最新 v4.0.10）", dump=False)
         back_to_chat_list()
 
     # ── C. Admin account ───────────────────────────────────────────────────

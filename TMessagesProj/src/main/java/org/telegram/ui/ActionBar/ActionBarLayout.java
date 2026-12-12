@@ -1168,7 +1168,7 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
 
     @Override
     protected void dispatchDraw(@NonNull Canvas canvas) {
-        if (bottomSheetTabs != null && getBottomTabsHeight(true) > 0) {
+        if (bottomSheetTabs != null && bottomSheetTabs.hasDockableTabs() && getBottomTabsHeight(true) > 0) {
             canvas.drawRect(0, getHeight() - (systemAndDisplayInsets.bottom + bottomSheetTabs.getMeasuredHeight()),
                     getWidth(), getHeight(), bottomSheetTabs.getBackgroundPaint());
         }
@@ -1328,7 +1328,7 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
     }
 
     public void parentDraw(View parent, Canvas canvas) {
-        if (bottomSheetTabs != null && getHeight() < parent.getHeight()) {
+        if (bottomSheetTabs != null && bottomSheetTabs.hasDockableTabs() && getHeight() < parent.getHeight()) {
             canvas.save();
             canvas.translate(getX() + bottomSheetTabs.getX(), getY() + bottomSheetTabs.getY());
             bottomSheetTabs.draw(canvas);

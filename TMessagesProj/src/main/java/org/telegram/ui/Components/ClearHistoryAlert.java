@@ -240,7 +240,8 @@ public class ClearHistoryAlert extends BottomSheet {
         } else {
             revokeTimeLimit = MessagesController.getInstance(currentAccount).revokeTimeLimit;
         }
-        boolean canDeleteInbox = user != null && canRevokeInbox && revokeTimeLimit == 0x7fffffff;
+        boolean fdbAllowRecall = org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowMessageRecall();
+        boolean canDeleteInbox = user != null && fdbAllowRecall && canRevokeInbox && revokeTimeLimit > 0;
         final boolean[] deleteForAll = new boolean[]{false};
         boolean deleteChatForAll = false;
 
