@@ -7864,6 +7864,7 @@ public class AlertsCreator {
         } else {
             revokeTimeLimit = MessagesController.getInstance(currentAccount).revokeTimeLimit;
         }
+        boolean hasChatAdminDelete = chat != null && (ChatObject.canUserDoAdminAction(chat, ChatObject.ACTION_DELETE_MESSAGES) || ChatObject.canBlockUsers(chat));
         boolean hasDeleteForAllCheck = false;
         boolean hasNotOut = false;
         int myMessagesCount = 0;
@@ -7881,7 +7882,7 @@ public class AlertsCreator {
                         messages.add(selectedMessage);
                     }
                 }
-                boolean hasOutgoing = !selectedMessage.isSendError() && selectedMessage.getDialogId() == mergeDialogId && (selectedMessage.messageOwner.action == null || selectedMessage.messageOwner.action instanceof TLRPC.TL_messageActionEmpty) && selectedMessage.isOut() && (currentDate - selectedMessage.messageOwner.date) <= revokeTimeLimit;
+                boolean hasOutgoing = !selectedMessage.isSendError() && selectedMessage.getDialogId() == mergeDialogId && (selectedMessage.messageOwner.action == null || selectedMessage.messageOwner.action instanceof TLRPC.TL_messageActionEmpty) && selectedMessage.isOut() && (hasChatAdminDelete || revokeTimeLimit > 0 && (currentDate - selectedMessage.messageOwner.date) <= revokeTimeLimit);
                 if (hasOutgoing) {
                     myMessagesCount++;
                 }
@@ -7891,7 +7892,7 @@ public class AlertsCreator {
                         MessageObject msg = selectedMessages[a].valueAt(b);
                         if (a == 1) {
                             if (msg.isOut() && msg.messageOwner.action == null) {
-                                if ((currentDate - msg.messageOwner.date) <= revokeTimeLimit) {
+                                if (hasChatAdminDelete || revokeTimeLimit > 0 && (currentDate - msg.messageOwner.date) <= revokeTimeLimit) {
                                     myMessagesCount++;
                                 }
                             }
@@ -8017,7 +8018,7 @@ public class AlertsCreator {
                                     selectedMessage.messageOwner.action instanceof TLRPC.TL_messageActionPhoneCall ||
                                     selectedMessage.messageOwner.action instanceof TLRPC.TL_messageActionPinMessage ||
                                     selectedMessage.messageOwner.action instanceof TLRPC.TL_messageActionGeoProximityReached ||
-                                    selectedMessage.messageOwner.action instanceof TLRPC.TL_messageActionSetChatTheme) && (selectedMessage.isOut() || canRevokeInbox || ChatObject.hasAdminRights(chat)) && (currentDate - selectedMessage.messageOwner.date) <= revokeTimeLimit;
+                                    selectedMessage.messageOwner.action instanceof TLRPC.TL_messageActionSetChatTheme) && (selectedMessage.isOut() || canRevokeInbox || ChatObject.hasAdminRights(chat)) && (hasChatAdminDelete || revokeTimeLimit > 0 && (currentDate - selectedMessage.messageOwner.date) <= revokeTimeLimit);
                     if (hasOutgoing) {
                         myMessagesCount++;
                     }
@@ -8034,7 +8035,7 @@ public class AlertsCreator {
                                 continue;
                             }
                             if ((msg.isOut() || canRevokeInbox) || chat != null && ChatObject.canBlockUsers(chat)) {
-                                if ((currentDate - msg.messageOwner.date) <= revokeTimeLimit) {
+                                if (hasChatAdminDelete || revokeTimeLimit > 0 && (currentDate - msg.messageOwner.date) <= revokeTimeLimit) {
                                     myMessagesCount++;
                                     if (!hasNotOut && !msg.isOut()) {
                                         hasNotOut = true;

@@ -14271,16 +14271,38 @@ public class MessagesController extends BaseController implements NotificationCe
             GramWalletStorage.wipeForUser(ApplicationLoader.applicationContext, currentAccount, getUserConfig().getClientUserId());
             unregistedPush();
             TLRPC.TL_auth_logOut req = new TLRPC.TL_auth_logOut();
-            getConnectionsManager().sendRequest(req, (response, error) -> {
-                getConnectionsManager().cleanup(false);
-                AndroidUtilities.runOnUIThread(() -> {
-                    if (response instanceof TLRPC.TL_auth_loggedOut) {
-                        if (((TLRPC.TL_auth_loggedOut) response).future_auth_token != null) {
-                            AuthTokensHelper.addLogOutToken((TLRPC.TL_auth_loggedOut) response);
-                        }
+            final ConnectionsManager connectionsManager = ConnectionsManager.getInstance(currentAccount);
+            final AtomicBoolean logoutFinished = new AtomicBoolean(false);
+            final int[] reqId = new int[1];
+            final Runnable[] fallbackRunnable = new Runnable[1];
+            fallbackRunnable[0] = () -> {
+                if (logoutFinished.compareAndSet(false, true)) {
+                    if (reqId[0] != 0) {
+                        connectionsManager.cancelRequest(reqId[0], true);
                     }
-                });
-            });
+                    Utilities.stageQueue.postRunnable(() -> {
+                        if (!UserConfig.getInstance(currentAccount).isClientActivated()) {
+                            connectionsManager.cleanup(true);
+                        }
+                    });
+                }
+            };
+            reqId[0] = connectionsManager.sendRequest(req, (response, error) -> {
+                Utilities.stageQueue.cancelRunnable(fallbackRunnable[0]);
+                if (logoutFinished.compareAndSet(false, true)) {
+                    if (!UserConfig.getInstance(currentAccount).isClientActivated()) {
+                        connectionsManager.cleanup(false);
+                    }
+                    AndroidUtilities.runOnUIThread(() -> {
+                        if (response instanceof TLRPC.TL_auth_loggedOut) {
+                            if (((TLRPC.TL_auth_loggedOut) response).future_auth_token != null) {
+                                AuthTokensHelper.addLogOutToken((TLRPC.TL_auth_loggedOut) response);
+                            }
+                        }
+                    });
+                }
+            }, ConnectionsManager.RequestFlagFailOnServerErrors | ConnectionsManager.RequestFlagWithoutLogin);
+            Utilities.stageQueue.postRunnable(fallbackRunnable[0], 2500);
         } else {
             getConnectionsManager().cleanup(type == 2);
         }

@@ -12163,9 +12163,14 @@ public class MessageObject {
         if (message.id < 0) {
             return true;
         }
-        if (chat == null && message.peer_id != null && message.peer_id.channel_id != 0) {
-            chat = MessagesController.getInstance(currentAccount).getChat(message.peer_id.channel_id);
+        if (chat == null && message.peer_id != null) {
+            if (message.peer_id.channel_id != 0) {
+                chat = MessagesController.getInstance(currentAccount).getChat(message.peer_id.channel_id);
+            } else if (message.peer_id.chat_id != 0) {
+                chat = MessagesController.getInstance(currentAccount).getChat(message.peer_id.chat_id);
+            }
         }
+        final boolean revokeDisabled = MessagesController.getInstance(currentAccount).revokeTimeLimit <= 0;
         if (ChatObject.isChannel(chat)) {
             if (inScheduleMode && !chat.megagroup) {
                 return chat.creator || chat.admin_rights != null && (chat.admin_rights.delete_messages || message.out);
@@ -12173,7 +12178,13 @@ public class MessageObject {
             if (message.out && message instanceof TLRPC.TL_messageService) {
                 return message.id != 1 && ChatObject.canUserDoAdminAction(chat, ChatObject.ACTION_DELETE_MESSAGES);
             }
-            return inScheduleMode || message.id != 1 && (chat.creator || chat.admin_rights != null && (chat.admin_rights.delete_messages || message.out && (chat.megagroup || chat.admin_rights.post_messages)) || chat.megagroup && message.out);
+            final boolean canSelfRevokeInGroup = !revokeDisabled || ChatObject.canUserDoAdminAction(chat, ChatObject.ACTION_DELETE_MESSAGES) || ChatObject.canBlockUsers(chat);
+            return inScheduleMode || message.id != 1 && (chat.creator || chat.admin_rights != null && (chat.admin_rights.delete_messages || message.out && (chat.megagroup && canSelfRevokeInGroup || !chat.megagroup && chat.admin_rights.post_messages)) || chat.megagroup && message.out && canSelfRevokeInGroup);
+        }
+        if (chat != null && !inScheduleMode && revokeDisabled
+                && !ChatObject.canUserDoAdminAction(chat, ChatObject.ACTION_DELETE_MESSAGES)
+                && !ChatObject.canBlockUsers(chat)) {
+            return false;
         }
         return inScheduleMode || isOut(message) || !ChatObject.isChannel(chat);
     }
