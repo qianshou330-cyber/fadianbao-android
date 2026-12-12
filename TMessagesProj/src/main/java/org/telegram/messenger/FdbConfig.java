@@ -22,6 +22,7 @@ import android.widget.Toast;
 
 import androidx.core.content.FileProvider;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
@@ -41,6 +42,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -60,6 +62,7 @@ public class FdbConfig {
     private static final String KEY_PUBLIC_BASE_URL = "public_base_url";
     private static final String KEY_LOGIN_LOGO_TGS_URL = "login_logo_tgs_url";
     private static final String KEY_LOGIN_LOGO_CACHED_URL = "login_logo_cached_url";
+    private static final String KEY_MINIAPP_INSECURE_HOSTS = "fdb_miniapp_insecure_hosts";
     private static final String LOGIN_LOGO_CACHE_FILENAME = "fdb_login_logo.tgs";
     private static final int LOGIN_LOGO_MAX_BYTES = 2 * 1024 * 1024;
 
@@ -150,6 +153,8 @@ public class FdbConfig {
     private boolean usernameLocked = false;
     private boolean usernameOneTimeOnly = true;
     private int contactNoteLengthLimit = 256;
+    // Round 7: server-whitelisted mini-app hosts allowed to bypass non-standard SSL errors
+    private final Set<String> miniAppInsecureHosts = new HashSet<>();
 
     public static FdbConfig getInstance(int account) {
         int idx = Math.max(0, Math.min(account, UserConfig.MAX_ACCOUNT_COUNT - 1));
@@ -227,6 +232,16 @@ public class FdbConfig {
             usernameLocked = prefs.getBoolean("fdb_username_locked", false);
             usernameOneTimeOnly = prefs.getBoolean("fdb_username_one_time_only", true);
             contactNoteLengthLimit = prefs.getInt("fdb_contact_note_length_limit", 256);
+            miniAppInsecureHosts.clear();
+            Set<String> savedHosts = prefs.getStringSet(KEY_MINIAPP_INSECURE_HOSTS, null);
+            if (savedHosts != null) {
+                for (String h : savedHosts) {
+                    String normalized = normalizeHost(h);
+                    if (!TextUtils.isEmpty(normalized)) {
+                        miniAppInsecureHosts.add(normalized);
+                    }
+                }
+            }
         }
     }
 
@@ -246,6 +261,7 @@ public class FdbConfig {
             usernameLocked = false;
             usernameOneTimeOnly = true;
             contactNoteLengthLimit = 256;
+            miniAppInsecureHosts.clear();
         }
         Utilities.globalQueue.postRunnable(() -> {
             try {
@@ -264,6 +280,7 @@ public class FdbConfig {
         final Map<String, Boolean> toSaveBool = new HashMap<>();
         final Map<String, String> toSaveStr = new HashMap<>();
         final Map<String, Integer> toSaveInt = new HashMap<>();
+        Set<String> toSaveInsecureHosts = null;
         boolean foundAny = false;
         boolean hasLoginLogoTgsUrl = false;
         String loginLogoTgsUrl = "";
@@ -304,6 +321,50 @@ public class FdbConfig {
                         loginLogoTgsUrl = "";
                         hasLoginLogoTgsUrl = true;
                     }
+                } else if (KEY_MINIAPP_INSECURE_HOSTS.equals(k)) {
+                    Set<String> parsed = new HashSet<>();
+                    if (kv.value instanceof TLRPC.TL_jsonArray) {
+                        TLRPC.TL_jsonArray arr = (TLRPC.TL_jsonArray) kv.value;
+                        if (arr.value != null) {
+                            for (int j = 0, m = arr.value.size(); j < m; j++) {
+                                TLRPC.JSONValue elem = arr.value.get(j);
+                                if (elem instanceof TLRPC.TL_jsonString) {
+                                    String normalized = normalizeHost(((TLRPC.TL_jsonString) elem).value);
+                                    if (!TextUtils.isEmpty(normalized)) {
+                                        parsed.add(normalized);
+                                    }
+                                }
+                            }
+                        }
+                    } else if (kv.value instanceof TLRPC.TL_jsonString) {
+                        String raw = ((TLRPC.TL_jsonString) kv.value).value;
+                        if (!TextUtils.isEmpty(raw)) {
+                            String trimmed = raw.trim();
+                            if (trimmed.startsWith("[")) {
+                                try {
+                                    JSONArray jsonArr = new JSONArray(trimmed);
+                                    for (int j = 0; j < jsonArr.length(); j++) {
+                                        String normalized = normalizeHost(jsonArr.optString(j, ""));
+                                        if (!TextUtils.isEmpty(normalized)) {
+                                            parsed.add(normalized);
+                                        }
+                                    }
+                                } catch (Throwable ignored) {
+                                }
+                            } else {
+                                for (String part : trimmed.split(",")) {
+                                    String normalized = normalizeHost(part);
+                                    if (!TextUtils.isEmpty(normalized)) {
+                                        parsed.add(normalized);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    miniAppInsecureHosts.clear();
+                    miniAppInsecureHosts.addAll(parsed);
+                    toSaveInsecureHosts = new HashSet<>(parsed);
+                    foundAny = true;
                 } else if ("fdb_username_locked".equals(k) && kv.value instanceof TLRPC.TL_jsonBool) {
                     usernameLocked = ((TLRPC.TL_jsonBool) kv.value).value;
                     toSaveBool.put("fdb_username_locked", usernameLocked);
@@ -334,6 +395,7 @@ public class FdbConfig {
             updateLoginLogoTgsUrl(loginLogoTgsUrl);
         }
         if (foundAny) {
+            final Set<String> finalSaveInsecureHosts = toSaveInsecureHosts;
             Utilities.globalQueue.postRunnable(() -> {
                 try {
                     SharedPreferences prefs = getPrefs();
@@ -347,6 +409,9 @@ public class FdbConfig {
                         }
                         for (Map.Entry<String, Integer> e : toSaveInt.entrySet()) {
                             editor.putInt(e.getKey(), e.getValue());
+                        }
+                        if (finalSaveInsecureHosts != null) {
+                            editor.putStringSet(KEY_MINIAPP_INSECURE_HOSTS, finalSaveInsecureHosts);
                         }
                         editor.apply();
                     }
@@ -421,6 +486,38 @@ public class FdbConfig {
 
     public synchronized int getContactNoteLengthLimit() {
         return contactNoteLengthLimit > 0 ? contactNoteLengthLimit : 256;
+    }
+
+    private static String normalizeHost(String raw) {
+        if (TextUtils.isEmpty(raw)) {
+            return "";
+        }
+        String s = raw.trim().toLowerCase(Locale.US);
+        if (s.contains("://")) {
+            try {
+                Uri u = Uri.parse(s);
+                if (u != null && !TextUtils.isEmpty(u.getHost())) {
+                    s = u.getHost().trim().toLowerCase(Locale.US);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        while (s.endsWith(".")) {
+            s = s.substring(0, s.length() - 1);
+        }
+        return s;
+    }
+
+    public synchronized boolean isMiniAppInsecureSslAllowed(String host) {
+        if (miniAppInsecureHosts.isEmpty() || TextUtils.isEmpty(host)) {
+            return false;
+        }
+        String normalized = normalizeHost(host);
+        return !TextUtils.isEmpty(normalized) && miniAppInsecureHosts.contains(normalized);
+    }
+
+    public static boolean isMiniAppInsecureSslAllowed(int account, String host) {
+        return getInstance(account).isMiniAppInsecureSslAllowed(host);
     }
 
     public static final String USERNAME_LOCKED_TEXT = "用户名仅支持设置一次，已锁定不可修改；如需变更请联系管理员";

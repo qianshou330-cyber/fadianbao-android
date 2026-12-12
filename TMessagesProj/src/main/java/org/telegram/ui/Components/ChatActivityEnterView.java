@@ -5555,6 +5555,7 @@ public class ChatActivityEnterView extends FrameLayout implements
     private void resetRecordedState() {
         if (audioTimelineView != null) {
             audioTimelineView.setPlaying(false);
+            audioTimelineView.resetPlayer();
         }
         if (videoToSendMessageObject != null) {
             delegate.needStartRecordVideo(2, true, 0, 0, voiceOnce ? 0x7FFFFFFF : 0, effectId, 0);
@@ -6618,6 +6619,8 @@ public class ChatActivityEnterView extends FrameLayout implements
         setNewVoiceIslands(false, false);
         applyVoiceModeT(0);
         if (audioTimelineView != null) {
+            audioTimelineView.setPlaying(false);
+            audioTimelineView.resetPlayer();
             audioTimelineView.setVisibility(GONE);
         }
         if (recordDeleteImageView != null) {
@@ -6646,6 +6649,7 @@ public class ChatActivityEnterView extends FrameLayout implements
         }
         if (audioTimelineView != null) {
             audioTimelineView.setPlaying(false);
+            audioTimelineView.resetPlayer();
         }
         MessageObject playing = MediaController.getInstance().getPlayingMessageObject();
         if (playing != null && playing == audioToSendMessageObject) {
@@ -11441,6 +11445,10 @@ public class ChatActivityEnterView extends FrameLayout implements
     }
 
     private void hideRecordedAudioPanel(boolean wasSent) {
+        if (audioTimelineView != null) {
+            audioTimelineView.setPlaying(false);
+            audioTimelineView.resetPlayer();
+        }
         if (recordPannelAnimation != null && recordPannelAnimation.isRunning()) {
             return;
         }
@@ -11725,6 +11733,8 @@ public class ChatActivityEnterView extends FrameLayout implements
             videoTimelineView.destroy();
         }
         if (audioTimelineView != null) {
+            audioTimelineView.setPlaying(false);
+            audioTimelineView.resetPlayer();
             audioTimelineView.setAlpha(1f);
             audioTimelineView.setTranslationX(0);
         }
@@ -11838,16 +11848,21 @@ public class ChatActivityEnterView extends FrameLayout implements
                 sendVoiceAsText(notify, scheduleDate, scheduleRepeatPeriod, payStars);
                 return;
             } else if (audioToSend != null) {
+                if (audioTimelineView != null) {
+                    audioTimelineView.setPlaying(false);
+                }
                 MessageObject playing = MediaController.getInstance().getPlayingMessageObject();
                 if (playing != null && playing == audioToSendMessageObject) {
                     MediaController.getInstance().cleanupPlayer(true, true);
                 }
-                MediaController.getInstance().cleanRecording(false);
                 MediaDataController.getInstance(currentAccount).pushDraftVoiceMessage(dialog_id, parentFragment != null && parentFragment.isTopic ? parentFragment.getTopicId() : 0, null);
                 if (audioTimelineView != null && audioTimelineView.needsCut()) {
-                    audioTimelineView.setPlaying(false);
+                    final long leftMs = audioTimelineView.getAudioLeftMs();
+                    final long rightMs = audioTimelineView.getAudioRightMs();
+                    final double newDuration = audioTimelineView.getNewDuration();
+                    audioTimelineView.resetPlayer();
                     final String newAudioToSendPath = audioToSendPath + ".ogg";
-                    if (MediaController.cropOpusFile(audioToSendPath, newAudioToSendPath, audioTimelineView.getAudioLeftMs(), audioTimelineView.getAudioRightMs())) {
+                    if (MediaController.cropOpusFile(audioToSendPath, newAudioToSendPath, leftMs, rightMs)) {
                         try {
                             new File(audioToSendPath).delete();
                         } catch (Exception e) {
@@ -11862,12 +11877,15 @@ public class ChatActivityEnterView extends FrameLayout implements
                             TLRPC.DocumentAttribute attribute = audioToSend.attributes.get(a);
                             if (attribute instanceof TLRPC.TL_documentAttributeAudio) {
                                 attribute.waveform = MediaController.getWaveform(audioToSendPath);
-                                attribute.duration = audioTimelineView.getNewDuration();
+                                attribute.duration = newDuration;
                                 break;
                             }
                         }
                     }
+                } else if (audioTimelineView != null) {
+                    audioTimelineView.resetPlayer();
                 }
+                MediaController.getInstance().cleanRecording(false);
                 SendMessagesHelper.SendMessageParams params = SendMessagesHelper.SendMessageParams.of(audioToSend, null, audioToSendPath, dialog_id, replyingMessageObject, getThreadMessage(), null, null, null, null, notify, scheduleDate, 0, voiceOnce ? 0x7FFFFFFF : 0, null, null, false);
                 params.sendMessageChatArguments = parentFragment != null ? parentFragment.getMessageChatSendParams() : null;
                 params.effect_id = effectId;

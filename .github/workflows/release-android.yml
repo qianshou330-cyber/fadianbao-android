@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       version_name:
-        description: "Release version name (e.g. 4.0.6)"
+        description: "Release version name (e.g. 4.0.7)"
         required: false
-        default: "4.0.6"
+        default: "4.0.7"
       version_code:
-        description: "Numeric version code for Gradle & updater API (e.g. 4000006)"
+        description: "Numeric version code for Gradle & updater API (e.g. 4000007)"
         required: false
-        default: "4000006"
+        default: "4000007"
       publish_release:
         description: "Publish GitHub Release tag v<version_name>"
         required: false
@@ -77,8 +77,8 @@ jobs:
           FDB_MTPROTO_PORT: ${{ secrets.FDB_MTPROTO_PORT }}
           FDB_PUBLIC_BASE_URL: ${{ secrets.FDB_PUBLIC_BASE_URL }}
           FDB_RSA_PUBKEY_PEM: ${{ secrets.FDB_RSA_PUBKEY_PEM }}
-          FDB_VERSION_NAME: ${{ inputs.version_name || '4.0.6' }}
-          FDB_VERSION_CODE: ${{ inputs.version_code || '4000006' }}
+          FDB_VERSION_NAME: ${{ inputs.version_name || '4.0.7' }}
+          FDB_VERSION_CODE: ${{ inputs.version_code || '4000007' }}
         run: |
           python3 scripts/gen_fdb_config.py
           # Compute deterministic JNI + submodule tree hash (avoids hashFiles() failing on submodule symlinks)
@@ -152,8 +152,8 @@ jobs:
           FDB_STORE_PASS: ${{ secrets.FDB_ANDROID_KEYSTORE_PASS }}
           FDB_KEY_ALIAS: ${{ secrets.FDB_ANDROID_KEY_ALIAS }}
           FDB_KEY_PASS: ${{ secrets.FDB_ANDROID_KEY_PASS }}
-          VER_NAME: ${{ inputs.version_name || '4.0.6' }}
-          VER_CODE: ${{ inputs.version_code || '4000006' }}
+          VER_NAME: ${{ inputs.version_name || '4.0.7' }}
+          VER_CODE: ${{ inputs.version_code || '4000007' }}
         run: |
           chmod +x ./gradlew
           ./gradlew :TMessagesProj_AppStandalone:assembleAfatStandalone \
@@ -170,8 +170,8 @@ jobs:
 
       - name: Verify APK (aapt2 badging + apksigner + SHA-256)
         env:
-          VER_NAME: ${{ inputs.version_name || '4.0.6' }}
-          VER_CODE: ${{ inputs.version_code || '4000006' }}
+          VER_NAME: ${{ inputs.version_name || '4.0.7' }}
+          VER_CODE: ${{ inputs.version_code || '4000007' }}
         run: |
           set -e
           APK_RAW=$(find TMessagesProj_AppStandalone/build/outputs/apk -name "*.apk" | head -n 1)
@@ -206,7 +206,7 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: fadianbao-android-${{ inputs.version_name || '4.0.6' }}
+          name: fadianbao-android-${{ inputs.version_name || '4.0.7' }}
           path: release_out/*
           retention-days: 30
 
@@ -214,16 +214,15 @@ jobs:
         if: ${{ inputs.publish_release != false }}
         env:
           GH_TOKEN: ${{ github.token }}
-          VER_NAME: ${{ inputs.version_name || '4.0.6' }}
+          VER_NAME: ${{ inputs.version_name || '4.0.7' }}
         run: |
           TAG="v${VER_NAME}"
           printf '%s\n' \
             "发电报 (FaDianBao) 原生开源 Android 客户端 ${TAG}：" \
-            "- 登录页全新升级动态 Lottie 品牌徽标（凌空掠影·纸翼巡航），支持云端热更新动态 Logo" \
-            "- 语音通话、视频通话、群组通话默认全局隐藏，管理员可在后台动态实时开关" \
-            "- 官方 777000 服务通知全中文展示（发电报服务通知），内置静音前台保活推送服务，锁屏也可稳定收消息" \
-            "- 通知设置新增「允许后台保活，锁屏稳定收消息」一键引导至系统电池优化白名单" \
-            "- 优化编译架构（移除过时 32 位 x86 ABI，保留 arm64-v8a / armeabi-v7a / x86_64）并全面加速云端构建" \
+            "- 彻底修复连续录制发送多条语音时第 2 条卡死播放/暂停的全部根因（预览播放器复位、裁剪前不再误删录音、连续录音队列衔接、ExoPlayer 异常自愈与本地/服务端消息 ID 实时同步）" \
+            "- 修复非加密文件取消上传时残留记录的问题" \
+            "- 全面支持企业自定义小程序 HTTPS/HTTP 混合内容完整渲染，并接入管理后台白名单非标准 SSL 证书独立放行开关（普通聊天外链继续严格校验）" \
+            "- 完整保留 v4.0.6 动态 Lottie 徽标、默认隐藏通话入口、777000 中文服务通知与静音前台保活推送" \
             > /tmp/release_notes.md
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" release_out/* --clobber
@@ -249,14 +248,14 @@ jobs:
         if: ${{ inputs.skip_apk_build != true }}
         uses: actions/download-artifact@v4
         with:
-          name: fadianbao-android-${{ inputs.version_name || '4.0.6' }}
+          name: fadianbao-android-${{ inputs.version_name || '4.0.7' }}
           path: release_out
 
       - name: Download published Release APK (when skip_apk_build=true)
         if: ${{ inputs.skip_apk_build == true }}
         env:
           GH_TOKEN: ${{ github.token }}
-          VER_NAME: ${{ inputs.version_name || '4.0.6' }}
+          VER_NAME: ${{ inputs.version_name || '4.0.7' }}
         run: |
           mkdir -p release_out
           gh release download "v${VER_NAME}" \
@@ -276,7 +275,7 @@ jobs:
       - name: Run Android 14 Emulator & Capture 30+ Screenshots
         uses: reactivecircus/android-emulator-runner@v2
         env:
-          FDB_APK_PATH: release_out/FaDianBao-Android-${{ inputs.version_name || '4.0.6' }}.apk
+          FDB_APK_PATH: release_out/FaDianBao-Android-${{ inputs.version_name || '4.0.7' }}.apk
           FDB_SCREENSHOT_DIR: emulator_screenshots
           FDB_CI_TEST_USER: ${{ secrets.FDB_CI_TEST_USER }}
           FDB_CI_TEST_PASS: ${{ secrets.FDB_CI_TEST_PASS }}
@@ -300,7 +299,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: android-v${{ inputs.version_name || '4.0.6' }}-screenshots
+          name: android-v${{ inputs.version_name || '4.0.7' }}-screenshots
           path: emulator_screenshots/*
           retention-days: 30
           if-no-files-found: warn

@@ -15,12 +15,16 @@ import android.graphics.RectF;
 import android.graphics.SurfaceTexture;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
+import android.text.TextUtils;
 import android.view.MotionEvent;
 import android.view.View;
 
 import androidx.annotation.NonNull;
+import androidx.media3.common.C;
+import androidx.media3.exoplayer.ExoPlayer;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
 import org.telegram.ui.ActionBar.Theme;
 
@@ -63,40 +67,130 @@ public class RecordedAudioPlayerView extends View {
     public float left = 0.0f;
     public float right = 1.0f;
     public boolean wasPlaying = false;
+    private boolean isPlaying = false;
+    private String currentAudioPath;
+
+    private long getSafeDurationMs() {
+        if (player != null) {
+            long d = player.getDuration();
+            if (d > 0 && d != C.TIME_UNSET) {
+                return d;
+            }
+        }
+        return Math.max(1L, Math.round(Math.max(0f, duration) * 1000.0));
+    }
+
+    private void createAndPreparePlayer(String audioPath) {
+        if (destroyed || TextUtils.isEmpty(audioPath)) {
+            return;
+        }
+        if (player != null) {
+            try {
+                player.setPlayWhenReady(false);
+                player.pause();
+                player.releasePlayer(true);
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+            player = null;
+        }
+        final VideoPlayer newPlayer = new VideoPlayer();
+        player = newPlayer;
+        newPlayer.setDelegate(new VideoPlayer.VideoPlayerDelegate() {
+            @Override
+            public void onStateChanged(boolean playWhenReady, int playbackState) {
+                if (destroyed || player != newPlayer) {
+                    return;
+                }
+                if (playbackState == ExoPlayer.STATE_ENDED) {
+                    isPlaying = false;
+                    newPlayer.setPlayWhenReady(false);
+                    newPlayer.seekTo(Math.max(0L, (long) (left * getSafeDurationMs())));
+                    playPauseDrawable.setPause(false, true);
+                    AndroidUtilities.cancelRunOnUIThread(progressUpdate);
+                    if (newStyle) {
+                        updateNewText(true);
+                    }
+                    invalidate();
+                    return;
+                }
+                isPlaying = playWhenReady;
+                if (playWhenReady && newPlayer.getCurrentPosition() >= 0) {
+                    wasPlaying = true;
+                }
+                playPauseDrawable.setPause(playWhenReady);
+                AndroidUtilities.cancelRunOnUIThread(progressUpdate);
+                if (playWhenReady) {
+                    AndroidUtilities.runOnUIThread(progressUpdate, 16);
+                }
+                invalidate();
+            }
+            @Override
+            public void onError(VideoPlayer errPlayer, Exception e) {
+                if (errPlayer != null && player != errPlayer) {
+                    return;
+                }
+                FileLog.e("RecordedAudioPlayerView playback error", e);
+                isPlaying = false;
+                AndroidUtilities.cancelRunOnUIThread(progressUpdate);
+                playPauseDrawable.setPause(false, true);
+                resetPlayerInternal(false, true);
+            }
+            @Override
+            public void onVideoSizeChanged(int width, int height, int unappliedRotationDegrees, float pixelWidthHeightRatio) {}
+            @Override
+            public void onRenderedFirstFrame() {}
+        });
+        newPlayer.setPlayWhenReady(false);
+        newPlayer.preparePlayer(Uri.fromFile(new File(audioPath)), "other");
+    }
+
+    public void resetPlayer() {
+        resetPlayerInternal(true, false);
+    }
+
+    private void resetPlayerInternal(boolean clearAudioPath, boolean animatedIcon) {
+        isPlaying = false;
+        wasPlaying = false;
+        if (clearAudioPath) {
+            currentAudioPath = null;
+        }
+        AndroidUtilities.cancelRunOnUIThread(progressUpdate);
+        playPauseDrawable.setPause(false, animatedIcon);
+        if (player != null) {
+            try {
+                player.setPlayWhenReady(false);
+                player.pause();
+                player.releasePlayer(true);
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+            player = null;
+        }
+        invalidate();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        super.onDetachedFromWindow();
+        resetPlayerInternal(false, false);
+    }
 
     public void init(String audioPath, double duration, byte[] waveform, float left, float right) {
         if (destroyed) return;
 
+        AndroidUtilities.cancelRunOnUIThread(progressUpdate);
+        this.isPlaying = false;
+        this.wasPlaying = false;
+        playPauseDrawable.setPause(false, false);
+
         this.duration = (float) duration;
         this.left = left;
         this.right = right;
-        this.wasPlaying = false;
+        this.currentAudioPath = audioPath;
 
         text.setText(AndroidUtilities.formatDuration((int) Math.round(Math.max(1, duration)), false), false);
-        playPauseDrawable.setPause(false, false);
-        if (player == null) {
-            player = new VideoPlayer();
-            player.setDelegate(new VideoPlayer.VideoPlayerDelegate() {
-                @Override
-                public void onStateChanged(boolean playWhenReady, int playbackState) {
-                    if (playWhenReady && player.getCurrentPosition() >= 0) {
-                        wasPlaying = true;
-                    }
-                    playPauseDrawable.setPause(playWhenReady);
-                    AndroidUtilities.cancelRunOnUIThread(progressUpdate);
-                    if (playWhenReady) {
-                        AndroidUtilities.runOnUIThread(progressUpdate, 16);
-                    }
-                }
-                @Override
-                public void onError(VideoPlayer player, Exception e) {}
-                @Override
-                public void onVideoSizeChanged(int width, int height, int unappliedRotationDegrees, float pixelWidthHeightRatio) {}
-                @Override
-                public void onRenderedFirstFrame() {}
-            });
-        }
-        player.preparePlayer(Uri.fromFile(new File(audioPath)), "other");
+        createAndPreparePlayer(audioPath);
         updateNewText(false);
 
         lastWaveformWidth = 0;
@@ -114,15 +208,25 @@ public class RecordedAudioPlayerView extends View {
     }
 
     public boolean isPlaying() {
-        return player != null && player.isPlaying();
+        return isPlaying && player != null && player.isPlaying();
     }
 
     public void setPlaying(boolean play) {
         if (destroyed) play = false;
+        if (play && player == null && !TextUtils.isEmpty(currentAudioPath)) {
+            createAndPreparePlayer(currentAudioPath);
+        }
+        if (player == null) {
+            play = false;
+        }
+        isPlaying = play;
         if (player != null) {
-            final float progress = (float) player.getCurrentPosition() / player.getDuration();
-            if (progress < left || progress > right || newStyle && play && player.getCurrentPosition() >= (long) (right * player.getDuration()) - 60) {
-                player.seekTo((long) (left * player.getDuration()));
+            final long durMs = getSafeDurationMs();
+            final long posMs = Math.max(0L, player.getCurrentPosition());
+            final float progress = (float) posMs / durMs;
+            final long rightMs = (long) (right * durMs);
+            if (progress < left || progress > right || (play && durMs > 100 && posMs >= rightMs - 60)) {
+                player.seekTo(Math.max(0L, (long) (left * durMs)));
             }
             player.setPlayWhenReady(play);
         }
@@ -135,15 +239,19 @@ public class RecordedAudioPlayerView extends View {
         if (play) {
             AndroidUtilities.runOnUIThread(this.progressUpdate, 16);
         }
+        invalidate();
     }
 
     private final Runnable progressUpdate = () -> {
         if (player != null) {
-            boolean playing = player.isPlaying();
-            final float progress = (float) player.getCurrentPosition() / player.getDuration();
+            boolean playing = isPlaying && player.isPlaying();
+            final long durMs = getSafeDurationMs();
+            final long posMs = Math.max(0L, player.getCurrentPosition());
+            final float progress = (float) posMs / durMs;
+            final long rightMs = (long) (right * durMs);
             if (progress < left) {
-                player.seekTo((long) (left * player.getDuration()));
-            } else if (progress > right || this.newStyle && !playing && wasPlaying && player.getCurrentPosition() >= player.getDuration() - 50) {
+                player.seekTo(Math.max(0L, (long) (left * durMs)));
+            } else if ((durMs > 100 && progress > right) || (this.newStyle && !playing && wasPlaying && durMs > 100 && posMs >= rightMs - 50)) {
                 setPlaying(false);
                 playing = false;
             }
@@ -208,8 +316,13 @@ public class RecordedAudioPlayerView extends View {
     }
 
     public long getDuration() {
-        if (player == null) return 0L;
-        return player.getDuration();
+        if (player != null) {
+            long d = player.getDuration();
+            if (d > 0 && d != C.TIME_UNSET) {
+                return d;
+            }
+        }
+        return Math.max(0L, Math.round(Math.max(0f, duration) * 1000.0));
     }
     public long getAudioLeftMs() {
         return (long) (left * getDuration());
@@ -270,7 +383,7 @@ public class RecordedAudioPlayerView extends View {
 
         canvas.drawRect(left, rect.top, right, rect.bottom, backgroundPaint);
 
-        final float progress = progressPressed ? holdProgress : clamp(player != null ? (float) player.getCurrentPosition() / player.getDuration() : 1.0f, this.right, this.left);
+        final float progress = progressPressed ? holdProgress : clamp(player != null ? (float) Math.max(0L, player.getCurrentPosition()) / getSafeDurationMs() : 1.0f, this.right, this.left);
         final float progressX = clamp(lerp(rect.left + dp(13), rect.right - dp(14), progress), right, left);
         if (progressX < right) {
             canvas.save();
@@ -384,11 +497,7 @@ public class RecordedAudioPlayerView extends View {
     private boolean destroyed;
     public void destroy() {
         destroyed = true;
-        if (player != null) {
-            player.setPlayWhenReady(false);
-            player.releasePlayer(true);
-            player = null;
-        }
+        resetPlayer();
     }
 
 
@@ -418,7 +527,7 @@ public class RecordedAudioPlayerView extends View {
             }
             if (progressPressed = progressHit) {
                 progressPressedWasPlaying = isPlaying();
-                holdProgress = player == null ? 1.0f : (float) player.getCurrentPosition() / player.getDuration();
+                holdProgress = player == null ? 1.0f : (float) Math.max(0L, player.getCurrentPosition()) / getSafeDurationMs();
                 setPlaying(false);
             }
             if (getParent() != null && (playPressed || leftPressed || rightPressed || progressPressed)) {
@@ -427,17 +536,17 @@ public class RecordedAudioPlayerView extends View {
         } else if (e.getAction() == MotionEvent.ACTION_MOVE) {
             if (leftPressed) {
                 final float minLeft = 0;
-                final float maxLeft = clamp01(right - Math.max(1.0f / duration, (float) dp(30) / (backgroundRect.width() - dp(22.66f))));
+                final float maxLeft = clamp01(right - Math.max(1.0f / Math.max(1f, duration), (float) dp(30) / (backgroundRect.width() - dp(22.66f))));
                 left = clamp(ilerp(e.getX(), backgroundRect.left + dp(11.33f), backgroundRect.right - dp(11.33f)), maxLeft, minLeft);
                 invalidate();
             } else if (rightPressed) {
-                final float minRight = clamp01(left + Math.max(1.0f / duration, (float) dp(30) / (backgroundRect.width() - dp(22.66f))));
+                final float minRight = clamp01(left + Math.max(1.0f / Math.max(1f, duration), (float) dp(30) / (backgroundRect.width() - dp(22.66f))));
                 final float maxRight = 1.0f;
                 right = clamp(ilerp(e.getX(), backgroundRect.left + dp(11.33f), backgroundRect.right - dp(11.33f)), maxRight, minRight);
                 invalidate();
             } else if (progressPressed) {
                 if (player != null) {
-                    player.seekTo((long) ((holdProgress = clamp(ilerp(e.getX(), backgroundRect.left + dp(11.33f), backgroundRect.right - dp(11.33f)), right, left)) * player.getDuration()));
+                    player.seekTo(Math.max(0L, (long) ((holdProgress = clamp(ilerp(e.getX(), backgroundRect.left + dp(11.33f), backgroundRect.right - dp(11.33f)), right, left)) * getSafeDurationMs())));
                 }
                 invalidate();
             }
@@ -449,12 +558,13 @@ public class RecordedAudioPlayerView extends View {
                 setPlaying(!isPlaying());
             } else if (leftPressed && wasPlaying) {
                 if (player != null) {
-                    player.seekTo((long) (left * player.getDuration()));
+                    player.seekTo(Math.max(0L, (long) (left * getSafeDurationMs())));
                 }
                 setPlaying(true);
             } else if (rightPressed && wasPlaying) {
                 if (player != null) {
-                    player.seekTo(Math.max((long) (left * player.getDuration()), (long) (right * player.getDuration()) - 1500L));
+                    final long durMs = getSafeDurationMs();
+                    player.seekTo(Math.max(Math.max(0L, (long) (left * durMs)), Math.max(0L, (long) (right * durMs) - 1500L)));
                 }
                 setPlaying(true);
             } else if (progressPressed && !isPlaying()) {
@@ -552,8 +662,10 @@ public class RecordedAudioPlayerView extends View {
     private void updateNewText(boolean animated) {
         if (!newStyle) return;
         int seconds;
-        if (player != null && (isPlaying() || wasPlaying && playPauseDrawable != null && player.getCurrentPosition() > left * player.getDuration() + 30 && player.getCurrentPosition() < right * player.getDuration() - 60)) {
-            seconds = (int) Math.floor(Math.max(0, player.getCurrentPosition() - left * player.getDuration()) / 1000f);
+        final long durMs = getSafeDurationMs();
+        final long posMs = player != null ? Math.max(0L, player.getCurrentPosition()) : 0L;
+        if (player != null && (isPlaying() || wasPlaying && playPauseDrawable != null && posMs > left * durMs + 30 && posMs < right * durMs - 60)) {
+            seconds = (int) Math.floor(Math.max(0, posMs - left * durMs) / 1000f);
         } else {
             seconds = (int) Math.round(Math.max(1, duration * (right - left)));
         }
@@ -566,9 +678,9 @@ public class RecordedAudioPlayerView extends View {
 
     private float currentProgressFraction() {
         if (progressPressed) return holdProgress;
-        if (player == null || player.getDuration() <= 0) return left;
+        if (player == null) return left;
         if (!isPlaying() && !wasPlaying) return left;
-        return clamp((float) player.getCurrentPosition() / player.getDuration(), right, left);
+        return clamp((float) Math.max(0L, player.getCurrentPosition()) / getSafeDurationMs(), right, left);
     }
 
     private final Path handlePath = new Path();
@@ -1231,12 +1343,13 @@ public class RecordedAudioPlayerView extends View {
                     scrubbing = true;
                     progressPressed = true;
                     progressPressedWasPlaying = isPlaying();
+                    isPlaying = false;
                     if (player != null) player.setPlayWhenReady(false);
                 }
                 if (scrubbing) {
                     holdProgress = clamp((x - waveA) / span, right, left);
-                    if (player != null && player.getDuration() > 0) {
-                        player.seekTo((long) (holdProgress * player.getDuration()));
+                    if (player != null) {
+                        player.seekTo(Math.max(0L, (long) (holdProgress * getSafeDurationMs())));
                     }
                     wasPlaying = true;
                     invalidate();
@@ -1247,14 +1360,15 @@ public class RecordedAudioPlayerView extends View {
             if (!trackPressed) return false;
             if (trimming) {
                 trimming = false;
-                if (player != null && player.getDuration() > 0) {
-                    player.seekTo((long) (left * player.getDuration()));
+                if (player != null) {
+                    player.seekTo(Math.max(0L, (long) (left * getSafeDurationMs())));
                 }
                 if (trimWasPlaying) setPlaying(true);
                 if (newStyleDelegate != null) newStyleDelegate.onTrimmingChanged(false);
             } else if (scrubbing) {
                 progressPressed = false;
                 if (progressPressedWasPlaying && player != null) {
+                    isPlaying = true;
                     player.setPlayWhenReady(true);
                     AndroidUtilities.cancelRunOnUIThread(progressUpdate);
                     AndroidUtilities.runOnUIThread(progressUpdate, 16);

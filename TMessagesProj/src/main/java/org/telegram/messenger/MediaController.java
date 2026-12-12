@@ -1256,6 +1256,9 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
 
     private AudioRecorderV2Controller audioRecorderV2Controller;
     private Runnable audioRecorderV2StartRunnable;
+    private Runnable audioRecorderV2PendingStartRunnable;
+    private int audioRecorderV2PendingStartAccount;
+    private int audioRecorderV2PendingStartGuid;
     private boolean audioRecorderV2Active;
     private boolean audioRecorderV2Stopping;
     private boolean audioRecorderV2VoiceOnce;
@@ -1549,6 +1552,7 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                 NotificationCenter.getInstance(a).addObserver(MediaController.this, NotificationCenter.httpFileDidLoad);
                 NotificationCenter.getInstance(a).addObserver(MediaController.this, NotificationCenter.didReceiveNewMessages);
                 NotificationCenter.getInstance(a).addObserver(MediaController.this, NotificationCenter.messagesDeleted);
+                NotificationCenter.getInstance(a).addObserver(MediaController.this, NotificationCenter.messageReceivedByServer);
                 NotificationCenter.getInstance(a).addObserver(MediaController.this, NotificationCenter.removeAllMessagesFromDialog);
                 NotificationCenter.getInstance(a).addObserver(MediaController.this, NotificationCenter.musicDidLoad);
                 NotificationCenter.getInstance(a).addObserver(MediaController.this, NotificationCenter.mediaDidLoad);
@@ -1907,6 +1911,60 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                     }
                 }
             }
+        } else if (id == NotificationCenter.messageReceivedByServer) {
+            if (args.length < 4 || !(args[0] instanceof Integer) || !(args[1] instanceof Integer) || !(args[3] instanceof Long)) {
+                return;
+            }
+            if (args.length > 6 && Boolean.TRUE.equals(args[6])) {
+                return;
+            }
+            int oldId = (Integer) args[0];
+            int newId = (Integer) args[1];
+            long did = (Long) args[3];
+            if (oldId == newId) {
+                return;
+            }
+            boolean updatedPlaying = false;
+            if (playingMessageObject != null && playingMessageObject.currentAccount == account && playingMessageObject.getDialogId() == did) {
+                if (playingMessageObject.getId() == oldId || playingMessageObject.messageOwner.local_id == oldId) {
+                    playingMessageObject.messageOwner.id = newId;
+                    updatedPlaying = true;
+                }
+            }
+            if (playlist != null && !playlist.isEmpty()) {
+                for (int a = 0; a < playlist.size(); a++) {
+                    MessageObject obj = playlist.get(a);
+                    if (obj != null && obj.currentAccount == account && obj.getDialogId() == did
+                            && (obj.getId() == oldId || obj.messageOwner.local_id == oldId)) {
+                        obj.messageOwner.id = newId;
+                    }
+                }
+            }
+            if (shuffledPlaylist != null && !shuffledPlaylist.isEmpty()) {
+                for (int a = 0; a < shuffledPlaylist.size(); a++) {
+                    MessageObject obj = shuffledPlaylist.get(a);
+                    if (obj != null && obj.currentAccount == account && obj.getDialogId() == did
+                            && (obj.getId() == oldId || obj.messageOwner.local_id == oldId)) {
+                        obj.messageOwner.id = newId;
+                    }
+                }
+            }
+            if (voiceMessagesPlaylist != null && !voiceMessagesPlaylist.isEmpty()) {
+                for (int a = 0; a < voiceMessagesPlaylist.size(); a++) {
+                    MessageObject obj = voiceMessagesPlaylist.get(a);
+                    if (obj != null && obj.currentAccount == account && obj.getDialogId() == did
+                            && (obj.getId() == oldId || obj.messageOwner.local_id == oldId)) {
+                        obj.messageOwner.id = newId;
+                        if (voiceMessagesPlaylistMap != null) {
+                            voiceMessagesPlaylistMap.remove(oldId);
+                            voiceMessagesPlaylistMap.put(newId, obj);
+                        }
+                    }
+                }
+            }
+            if (updatedPlaying && playingMessageObject != null) {
+                NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.messagePlayingPlayStateChanged, newId);
+            }
         } else if (id == NotificationCenter.removeAllMessagesFromDialog) {
             long did = (Long) args[0];
             if (playingMessageObject != null && playingMessageObject.getDialogId() == did) {
@@ -2032,7 +2090,7 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
     }
 
     public boolean isRecordingAudio() {
-        return recordStartRunnable != null || audioRecorderV2StartRunnable != null || recordingAudio != null;
+        return recordStartRunnable != null || audioRecorderV2StartRunnable != null || audioRecorderV2PendingStartRunnable != null || recordingAudio != null;
     }
 
     public int getRecordingGuid() {
@@ -3926,10 +3984,13 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                                 }
                             }
                         } else if (audioPlayer != null && seekToProgressPending != 0 && (playbackState == ExoPlayer.STATE_READY || playbackState == ExoPlayer.STATE_IDLE)) {
-                            int seekTo = (int) (audioPlayer.getDuration() * seekToProgressPending);
-                            audioPlayer.seekTo(seekTo);
-                            lastProgress = seekTo;
-                            seekToProgressPending = 0;
+                            long dur = audioPlayer.getDuration();
+                            if (dur > 0 && dur != C.TIME_UNSET) {
+                                int seekTo = (int) (dur * seekToProgressPending);
+                                audioPlayer.seekTo(seekTo);
+                                lastProgress = seekTo;
+                                seekToProgressPending = 0;
+                            }
                         }
                         if (audioPlayer != null && CastSync.isActive()) {
                             audioPlayer.setMute(true);
@@ -3938,7 +3999,11 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
 
                     @Override
                     public void onError(VideoPlayer player, Exception e) {
-
+                        if (tag != playerNum) {
+                            return;
+                        }
+                        FileLog.e("MediaController audioPlayer playback error", e);
+                        cleanupPlayer(true, true);
                     }
 
                     @Override
@@ -4779,6 +4844,11 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
         manualRecording = false;
         raiseToEarRecord = false;
         ignoreOnPause = false;
+        if (audioRecorderV2PendingStartRunnable != null) {
+            Runnable pending = audioRecorderV2PendingStartRunnable;
+            AndroidUtilities.cancelRunOnUIThread(pending);
+            AndroidUtilities.runOnUIThread(pending);
+        }
     }
 
     private void resetAudioRecorderV2State() {
@@ -4805,7 +4875,20 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
             return true;
         }
         AudioRecorderV2Controller controller = audioRecorderV2Controller;
-        if (controller == null || !controller.isPreviewing()) {
+        if (controller == null) {
+            if (audioRecorderV2StartRunnable == null && !audioRecorderV2Stopping) {
+                resetAudioRecorderV2State();
+                return true;
+            }
+            return false;
+        }
+        if (controller.isTerminal()) {
+            audioRecorderV2Controller = null;
+            controller.release();
+            resetAudioRecorderV2State();
+            return true;
+        }
+        if (!controller.isPreviewing()) {
             return false;
         }
         audioRecorderV2Controller = null;
@@ -5219,7 +5302,68 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
             feedbackView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
         } catch (Exception ignore) {}
 
+        if (audioRecorderV2PendingStartRunnable != null) {
+            AndroidUtilities.cancelRunOnUIThread(audioRecorderV2PendingStartRunnable);
+            audioRecorderV2PendingStartRunnable = null;
+        }
         if (audioRecorderV2Active && !releaseAudioRecorderV2ForNewRecording()) {
+            if (audioRecorderV2Stopping || (audioRecorderV2Controller != null && audioRecorderV2Controller.isFinishing())) {
+                final boolean wasPaused = paused;
+                final long deadlineMs = SystemClock.elapsedRealtime() + 800L;
+                audioRecorderV2PendingStartAccount = currentAccount;
+                audioRecorderV2PendingStartGuid = guid;
+                final Runnable retryRunnable = new Runnable() {
+                    @Override
+                    public void run() {
+                        if (audioRecorderV2PendingStartRunnable != this) {
+                            return;
+                        }
+                        if (!audioRecorderV2Active || releaseAudioRecorderV2ForNewRecording()) {
+                            audioRecorderV2PendingStartRunnable = null;
+                            manualRecording = manual;
+                            requestRecordAudioFocus(true);
+                            if (shouldUseAudioRecorderV2(currentAccount)) {
+                                startRecordingV2(
+                                        currentAccount,
+                                        dialogId,
+                                        replyToMsg,
+                                        replyToTopMsg,
+                                        replyStory,
+                                        guid,
+                                        wasPaused,
+                                        sendMessageChatArguments,
+                                        monoForumPeerId,
+                                        suggestionParams
+                                );
+                            } else {
+                                startRecording(
+                                        currentAccount,
+                                        dialogId,
+                                        replyToMsg,
+                                        replyToTopMsg,
+                                        replyStory,
+                                        guid,
+                                        manual,
+                                        sendMessageChatArguments,
+                                        monoForumPeerId,
+                                        suggestionParams
+                                );
+                            }
+                            return;
+                        }
+                        if (SystemClock.elapsedRealtime() < deadlineMs
+                                && (audioRecorderV2Stopping || (audioRecorderV2Controller != null && audioRecorderV2Controller.isFinishing()))) {
+                            AndroidUtilities.runOnUIThread(this, 40L);
+                            return;
+                        }
+                        audioRecorderV2PendingStartRunnable = null;
+                        NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.recordStartError, guid);
+                    }
+                };
+                audioRecorderV2PendingStartRunnable = retryRunnable;
+                AndroidUtilities.runOnUIThread(retryRunnable, 40L);
+                return;
+            }
             // Posted later, like legacy, so the caller has entered its recording state first.
             AndroidUtilities.runOnUIThread(() -> NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.recordStartError, guid));
             return;
@@ -5387,6 +5531,10 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
     }
 
     public void cleanRecording(boolean delete) {
+        if (audioRecorderV2PendingStartRunnable != null) {
+            AndroidUtilities.cancelRunOnUIThread(audioRecorderV2PendingStartRunnable);
+            audioRecorderV2PendingStartRunnable = null;
+        }
         if (audioRecorderV2Active) {
             if (audioRecorderV2StartRunnable != null) {
                 AndroidUtilities.cancelRunOnUIThread(audioRecorderV2StartRunnable);
@@ -5510,6 +5658,18 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
     }
 
     public void stopRecording(final int send, boolean notify, int scheduleDate, boolean once, long payStars) {
+        if (audioRecorderV2PendingStartRunnable != null) {
+            AndroidUtilities.cancelRunOnUIThread(audioRecorderV2PendingStartRunnable);
+            audioRecorderV2PendingStartRunnable = null;
+            final int pendingAccount = audioRecorderV2PendingStartAccount;
+            final int pendingGuid = audioRecorderV2PendingStartGuid;
+            AndroidUtilities.runOnUIThread(() -> NotificationCenter.getInstance(pendingAccount).postNotificationName(
+                    NotificationCenter.recordStopped,
+                    pendingGuid,
+                    0
+            ));
+            return;
+        }
         if (audioRecorderV2Active) {
             stopRecordingV2(send, notify, scheduleDate, once, payStars);
             return;

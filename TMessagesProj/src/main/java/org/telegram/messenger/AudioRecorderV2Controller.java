@@ -240,6 +240,19 @@ final class AudioRecorderV2Controller {
         return session.getStateInfo().getState() == AudioRecordingSession.State.PREVIEWING;
     }
 
+    boolean isFinishing() {
+        AudioRecordingSession.State state = session.getStateInfo().getState();
+        return finishRequested || state == AudioRecordingSession.State.FINISHING;
+    }
+
+    boolean isTerminal() {
+        AudioRecordingSession.State state = session.getStateInfo().getState();
+        return released
+                || state == AudioRecordingSession.State.COMPLETED
+                || state == AudioRecordingSession.State.RELEASED
+                || state == AudioRecordingSession.State.ERROR;
+    }
+
     private void completePendingFinish(@NonNull AudioRecordingSession.State state) {
         if (!finishRequested) return;
         if (state == AudioRecordingSession.State.RECORDING

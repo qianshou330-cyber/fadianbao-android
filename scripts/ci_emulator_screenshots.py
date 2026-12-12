@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """
 Automated KVM Android Emulator interactive screenshot & smoke verification harness
-for FaDianBao v4.0.6 (com.fadianbao.im).
+for FaDianBao v4.0.7 (com.fadianbao.im).
 
-Round 6: >= 35 screenshots covering every key button / click / back / interaction state:
+Round 7: >= 40 screenshots covering every key button / click / back / interaction state:
 animated Lottie login logo (Style 3: Soar Flyby), login phone, OTP, password login,
-chat list, chat list more menu (calls hidden + Mini App menu item visible), search,
-1v1 chat & header menu (voice/video calls hidden), official 777000 Service Notifications,
-sticker & emoji panels, voice recording (+ offline voice kept after restart),
+chat list, chat list more menu (calls hidden + Mini App menu item visible + Mini App WebView),
+search, 1v1 chat & header menu (voice/video calls hidden), official 777000 Service Notifications,
+sticker & emoji panels, P0 consecutive voice send & play/pause verification (voice #1 play/pause
+-> immediate voice #2 play/pause + logcat error check + offline voice kept after restart),
 long-press context menu, multi-select, peer profile (phone hidden for members + calls hidden),
 username one-time lock, settings sub-pages (privacy / phone privacy / language / data /
 notifications + keep-alive battery optimization helper / devices / themes),
@@ -738,13 +739,39 @@ def main() -> int:
     shot("chat_list", "主界面聊天列表（24 小时制 / 777000 发电报服务通知）" if logged_in else "未登录（未配置测试账号）", check_ampm=True)
 
     if logged_in:
-        # Round 6 check: Chat list top-right menu (Voice/Video Calls hidden + Mini App item visible)
+        # Round 6/7 check: Chat list top-right menu (Voice/Video Calls hidden + Mini App item visible)
         tap(overflow_xy[0], overflow_xy[1], wait=1.8)
         menu_root = shot("chat_list_more_menu_no_calls_miniapp", "聊天列表更多菜单（默认隐藏通话入口 + 展示小程序入口）")
         menu_texts = collect_texts(menu_root)
         calls_hidden = not any(t in ("通话", "Calls", "通话记录", "最近通话") for t in menu_texts)
         print(f"[CHECK] chat_list_more_menu calls_hidden={calls_hidden} items={menu_texts[:12]}")
-        key_back(wait=0.9)
+
+        # Round 7 check: Open Mini App from menu to verify mixed-content + whitelisted SSL WebView rendering
+        miniapp_opened = False
+        standard_menu = {
+            "新建群组", "新建频道", "新建加密聊天", "联系人", "收藏夹", "设置", "邀请朋友",
+            "添加账号", "夜间模式", "浅色模式", "扫一扫", "附近的人", "钱包", "搜索聊天",
+            "聊天", "发现", "New Group", "New Channel", "Contacts", "Saved Messages", "Settings",
+        }
+        miniapp_candidates = ["应用中心", "小程序", "App Center"]
+        for lbl in menu_texts:
+            if lbl not in standard_menu and len(lbl) >= 2 and lbl not in miniapp_candidates:
+                miniapp_candidates.append(lbl)
+        if tap_text(miniapp_candidates, wait=2.5, root=menu_root):
+            miniapp_opened = True
+            # Handle first-time WebApp disclaimer dialog if displayed
+            disc_root = dump_ui_xml(timeout_sec=4, attempts=1)
+            if disc_root is not None:
+                tap_text(["继续", "开始", "确认", "打开", "Continue", "Start", "OK"], wait=3.5, root=disc_root)
+            else:
+                time.sleep(3.5)
+            time.sleep(2.5)
+            shot("miniapp_webview_rendered", "小程序内置 WebView 渲染（放行混合内容 + 白名单 SSL 开关）", dump=False)
+            key_back(wait=1.0)
+            back_to_chat_list()
+        else:
+            key_back(wait=0.9)
+        print(f"[CHECK] miniapp_webview_opened={miniapp_opened}")
 
         # Search
         root = dump_ui_xml()
@@ -779,16 +806,63 @@ def main() -> int:
         key_back(wait=1.0)
         shot("chat_panel_closed_back", "按返回收起表情面板（仍停留在聊天页）", dump=False)
 
-        # Voice recording (hold mic, screenshot mid-gesture)
-        proc = hold_async(mic_xy[0], mic_xy[1], 4200)
-        time.sleep(2.0)
-        shot("voice_recording_hold", "长按麦克风录音中（计时 + 上滑锁定提示）", dump=False)
+        # Round 7 P0: Consecutive voice #1 -> play/pause -> immediate voice #2 -> play/pause verification
+        # Outgoing voice bubble play circle center: layoutWidth - backgroundWidth(~245dp) + 36dp
+        voice_play_xy = (max(int(w * 0.35), w - int(dp * 209)), chat_bar_y - int(dp * 52))
+        run_adb(["logcat", "-c"], timeout=10)
+
+        # Voice #1: hold mic, capture mid-gesture, release to send, play -> pause
+        proc = hold_async(mic_xy[0], mic_xy[1], 3800)
+        time.sleep(1.8)
+        shot("voice_recording_hold", "P0 语音 #1 长按麦克风录音中（计时 + 上滑锁定提示）", dump=False)
         try:
             proc.wait(timeout=10)
         except Exception:
             proc.kill()
-        time.sleep(2.5)
-        shot("voice_sent", "松手后语音消息已发送", dump=False)
+        time.sleep(2.4)
+        shot("voice_1_sent", "P0 语音 #1 松手后发送成功", dump=False)
+
+        tap(voice_play_xy[0], voice_play_xy[1], wait=0.9)
+        shot("voice_1_playing", "P0 语音 #1 点击播放（正常起播、顶部播放条激活）", dump=False)
+        tap(voice_play_xy[0], voice_play_xy[1], wait=0.6)
+        shot("voice_1_paused", "P0 语音 #1 点击暂停（正常切回播放态）", dump=False)
+
+        # Voice #2: immediately record & send consecutive 2nd voice, then play -> pause (verify zero freeze)
+        proc2 = hold_async(mic_xy[0], mic_xy[1], 3800)
+        try:
+            proc2.wait(timeout=10)
+        except Exception:
+            proc2.kill()
+        time.sleep(2.4)
+        shot("voice_2_sent", "P0 连续录制发送语音 #2 成功（无 FINISHING 阻断）", dump=False)
+
+        tap(voice_play_xy[0], voice_play_xy[1], wait=0.9)
+        shot("voice_2_playing", "P0 语音 #2 点击播放（无卡死、正常起播）", dump=False)
+        tap(voice_play_xy[0], voice_play_xy[1], wait=0.6)
+        shot("voice_2_paused", "P0 语音 #2 点击暂停（按钮正常复位、零冻结）", dump=False)
+
+        log_res = run_adb(["logcat", "-d", "-t", "400"], timeout=15)
+        log_out = log_res.stdout or ""
+        voice_err_markers = (
+            "MediaController audioPlayer playback error",
+            "RecordedAudioPlayerView playback error",
+            "AudioRecorderV2 failed",
+        )
+        voice_errors = [m for m in voice_err_markers if m in log_out]
+        print(f"[CHECK] p0_consecutive_voice errors={voice_errors}")
+        (out_dir / "p0_voice_check.json").write_text(
+            json.dumps(
+                {
+                    "note": "P0 连续两条语音录制发送与播放/暂停检查",
+                    "voice_errors": voice_errors,
+                    "miniapp_opened": miniapp_opened,
+                    "calls_hidden": calls_hidden,
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
 
         # Offline voice → kept after app restart (reopen via chat list row since resolveUsername needs network)
         set_airplane(True)
@@ -880,10 +954,10 @@ def main() -> int:
         swipe_up(w, h, wait=0.9)
         swipe_up(w, h, wait=0.9)
         swipe_up(w, h, wait=0.9)
-        footer_root = shot("about_version_footer", "设置底部：发电报 Android 版 v4.0.6")
+        footer_root = shot("about_version_footer", "设置底部：发电报 Android 版 v4.0.7")
         if not tap_text(["检查发电报版本更新"], wait=2.4, root=footer_root):
             tap(int(w * 0.50), int(h * 0.87), wait=2.4)
-        shot("update_check", "点击检查更新后的结果提示（当前版本已是最新 v4.0.6）", dump=False)
+        shot("update_check", "点击检查更新后的结果提示（当前版本已是最新 v4.0.7）", dump=False)
         back_to_chat_list()
 
     # ── C. Admin account ───────────────────────────────────────────────────

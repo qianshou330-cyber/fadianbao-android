@@ -91,6 +91,7 @@ import org.telegram.messenger.BotWebViewVibrationEffect;
 import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.DownloadController;
+import org.telegram.messenger.FdbConfig;
 import org.telegram.messenger.FileLoader;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.ImageLocation;
@@ -468,6 +469,9 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
         settings.setAllowContentAccess(false);
         settings.setAllowFileAccessFromFileURLs(false);
         settings.setAllowUniversalAccessFromFileURLs(false);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+        }
         if (!bot) {
             settings.setRenderPriority(WebSettings.RenderPriority.HIGH);
             settings.setCacheMode(WebSettings.LOAD_DEFAULT);
@@ -4501,9 +4505,39 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
 
                 @Override
                 public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
-                    d("onReceivedSslError: error="+error+" url=" + (error == null ? null : error.getUrl()));
+                    final String errorUrl = error == null ? null : error.getUrl();
+                    d("onReceivedSslError: error=" + error + " url=" + errorUrl);
+                    String host = null;
+                    if (!TextUtils.isEmpty(errorUrl)) {
+                        try {
+                            host = Uri.parse(errorUrl).getHost();
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    if (TextUtils.isEmpty(host)) {
+                        String fallbackUrl = view != null ? view.getUrl() : null;
+                        if (TextUtils.isEmpty(fallbackUrl)) {
+                            fallbackUrl = currentUrl;
+                        }
+                        if (!TextUtils.isEmpty(fallbackUrl)) {
+                            try {
+                                host = Uri.parse(fallbackUrl).getHost();
+                            } catch (Exception ignored) {
+                            }
+                        }
+                    }
+                    final int account = botWebViewContainer != null ? botWebViewContainer.currentAccount : UserConfig.selectedAccount;
+                    if (bot && !TextUtils.isEmpty(host) && FdbConfig.isMiniAppInsecureSslAllowed(account, host)) {
+                        d("onReceivedSslError: proceeding for whitelisted mini-app host=" + host);
+                        handler.proceed();
+                        return;
+                    }
                     handler.cancel();
-                    super.onReceivedSslError(view, handler, error);
+                    if (bot && botWebViewContainer != null && (!isPageLoaded || TextUtils.equals(errorUrl, currentUrl) || TextUtils.equals(errorUrl, getUrl()))) {
+                        AndroidUtilities.cancelRunOnUIThread(resetErrorRunnable);
+                        errorShownAt = !TextUtils.isEmpty(errorUrl) ? errorUrl : getUrl();
+                        botWebViewContainer.onErrorShown(errorShown = true, error != null ? error.getPrimaryError() : -1, "ERR_CERT_AUTHORITY_INVALID");
+                    }
                 }
             });
             setWebChromeClient(new WebChromeClient() {

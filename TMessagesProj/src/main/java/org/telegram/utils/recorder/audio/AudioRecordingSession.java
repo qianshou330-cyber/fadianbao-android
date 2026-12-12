@@ -617,15 +617,15 @@ public final class AudioRecordingSession {
     }
 
     /**
-     * Transfers ownership of the untrimmed preview file to the host without dispatching
+     * Transfers ownership of the preview file to the host without dispatching
      * {@link Listener#onCompleted(Result)}. This is intended for hosts that already exposed the
-     * preview file through their existing UI and are about to send that exact file themselves.
+     * preview file through their existing UI (and may have cropped it in place) and are about to
+     * send or retain that exact file themselves.
      */
     @MainThread
     public @Nullable Result detachPreviewOutput() {
         requireMainThread();
         if (state != State.PREVIEWING || outputGeneration == null) return null;
-        if (trimStartMs != 0L || trimEndMs != getRecordedDurationMs()) return null;
 
         releasePlayer();
         OutputGeneration generation = outputGeneration;
