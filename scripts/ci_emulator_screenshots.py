@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Automated KVM Android Emulator interactive screenshot & smoke verification harness
-for FaDianBao v4.0.10 (com.fadianbao.im).
+for FaDianBao v4.0.11 (com.fadianbao.im).
 
 Round 7: >= 40 screenshots covering every key button / click / back / interaction state:
 animated Lottie login logo (Style 3: Soar Flyby), login phone, OTP, password login,
@@ -91,16 +91,33 @@ def get_display_metrics() -> tuple[int, int, float, int, int]:
     nav_bar_h = int(dp * 48)
     try:
         disp = run_adb(["shell", "dumpsys", "window", "displays"], timeout=15).stdout or ""
-        ms = re.search(r"type=statusBars\s+frame=\[0,0\]\[\d+,(\d+)\]", disp)
-        if ms:
-            val = int(ms.group(1))
-            if 0 < val < h // 4:
-                status_bar_h = val
-        mn = re.search(r"type=navigationBars\s+frame=\[0,(\d+)\]\[\d+,(\d+)\]", disp)
-        if mn:
-            top, bottom = int(mn.group(1)), int(mn.group(2))
-            if 0 <= bottom - top < h // 4:
-                nav_bar_h = bottom - top
+        for pat in (
+            r"type=statusBars\s+frame=\[0,0\]\[\d+,(\d+)\]",
+            r"ITYPE_STATUS_BAR[^\n]*frame=\[0,0\]\[\d+,(\d+)\]",
+            r"type=statusBars[^\n]*frame=\[0,0\]\[\d+,(\d+)\]",
+        ):
+            ms = re.search(pat, disp)
+            if ms:
+                val = int(ms.group(1))
+                if 0 < val < h // 4:
+                    status_bar_h = max(status_bar_h, val)
+                    break
+        mc = re.search(r"DisplayCutout\{[^}]*insets=Rect\(0,\s*(\d+)\s*-", disp)
+        if mc:
+            cutout_top = int(mc.group(1))
+            if 0 < cutout_top < h // 4:
+                status_bar_h = max(status_bar_h, cutout_top)
+        for npat in (
+            r"type=navigationBars\s+frame=\[0,(\d+)\]\[\d+,(\d+)\]",
+            r"ITYPE_NAVIGATION_BAR[^\n]*frame=\[0,(\d+)\]\[\d+,(\d+)\]",
+            r"type=navigationBars[^\n]*frame=\[0,(\d+)\]\[\d+,(\d+)\]",
+        ):
+            mn = re.search(npat, disp)
+            if mn:
+                top, bottom = int(mn.group(1)), int(mn.group(2))
+                if 0 <= bottom - top < h // 4:
+                    nav_bar_h = bottom - top
+                    break
     except Exception:
         pass
     return w, h, dp, status_bar_h, nav_bar_h
@@ -428,6 +445,8 @@ def switch_to_password_login(w: int = 1080, status_bar_h: int = 100, dp: float =
         toggle = first_node(
             find_node(root, text_exact="使用账号密码登录"),
             find_node(root, text_contains="账号密码登录"),
+            find_node(root, text_exact="改用密码登录"),
+            find_node(root, desc_contains="改用密码登录"),
         )
         if tap_node(toggle, wait=1.2):
             return True
@@ -693,10 +712,18 @@ def main() -> int:
     shot("login_otp_step2", "第 2 步 6 格验证码页（倒计时 + 动画）" if tapped_next else "未找到下一步按钮", dump=False)
 
     if tapped_next:
-        # On OTP screen the numeric soft keyboard opens automatically: first back dismisses keyboard,
-        # tapping top-left back arrow (or a second back) returns to the +86 phone step.
+        # On OTP screen the numeric soft keyboard opens automatically: first back dismisses keyboard.
         key_back(wait=0.8)
-        tap(int(w * 0.09), action_bar_y, wait=1.5)
+        otp_root = dump_ui_xml(timeout_sec=3, attempts=1)
+        back_btn = first_node(
+            find_node(otp_root, desc_contains="返回"),
+            find_node(otp_root, text_exact="返回"),
+        )
+        if back_btn is not None:
+            tap_node(back_btn, wait=1.5)
+        else:
+            # FdbLoginActivity makeBackBar sits at paddingLeft=24dp, paddingTop=statusBar+8dp, 48x48dp touch area -> center (48dp, statusBar+32dp)
+            tap(int(dp * 48), status_bar_h + int(dp * 32), wait=1.5)
     shot("login_otp_back_to_phone", "验证码页按返回 → 回到手机号页（保留已填号码）", dump=False)
 
     toggled_pw = switch_to_password_login(w, status_bar_h, dp)
@@ -954,10 +981,10 @@ def main() -> int:
         swipe_up(w, h, wait=0.9)
         swipe_up(w, h, wait=0.9)
         swipe_up(w, h, wait=0.9)
-        footer_root = shot("about_version_footer", "设置底部：发电报 Android 版 v4.0.10")
+        footer_root = shot("about_version_footer", "设置底部：发电报 Android 版 v4.0.11")
         if not tap_text(["检查发电报版本更新"], wait=2.4, root=footer_root):
             tap(int(w * 0.50), int(h * 0.87), wait=2.4)
-        shot("update_check", "点击检查更新后的结果提示（当前版本已是最新 v4.0.10）", dump=False)
+        shot("update_check", "点击检查更新后的结果提示（当前版本已是最新 v4.0.11）", dump=False)
         back_to_chat_list()
 
     # ── C. Admin account ───────────────────────────────────────────────────

@@ -663,30 +663,6 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
                     cameraDrawable.setCustomEndFrame(43);
                     setAvatarCell.imageView.playAnimation();
                 }
-            } else if (rulesType == PRIVACY_RULES_TYPE_MESSAGES && (position == myContactsRow && !getMessagesController().config.newNoncontactPeersRequirePremiumWithoutOwnpremium.get()) && !getUserConfig().isPremium()) {
-                BulletinFactory.of(this).createSimpleBulletin(
-                    R.raw.star_premium_2,
-                    LocaleController.getString(R.string.OptionPremiumRequiredTitle),
-                    AndroidUtilities.replaceTags(LocaleController.getString(R.string.OptionPremiumRequiredMessage)),
-                    LocaleController.getString(R.string.OptionPremiumRequiredButton),
-                    () -> {
-                        presentFragment(new PremiumPreviewFragment("noncontacts"));
-                    }
-                ).show();
-                BotWebViewVibrationEffect.APP_ERROR.vibrate();
-                AndroidUtilities.shakeViewSpring(view, shakeDp = -shakeDp);
-            } else if (rulesType == PRIVACY_RULES_TYPE_VOICE_MESSAGES && (position == myContactsRow || position == nobodyRow) && !getUserConfig().isPremium()) {
-                BulletinFactory.of(this).createSimpleBulletin(
-                        R.raw.star_premium_2,
-                        LocaleController.getString(R.string.OptionPremiumRequiredTitle),
-                        AndroidUtilities.replaceTags(LocaleController.getString(R.string.OptionPremiumRequiredMessage)),
-                        LocaleController.getString(R.string.OptionPremiumRequiredButton),
-                        () -> {
-                            presentFragment(new PremiumPreviewFragment("settings"));
-                        }
-                ).show();
-                BotWebViewVibrationEffect.APP_ERROR.vibrate();
-                AndroidUtilities.shakeViewSpring(view, shakeDp = -shakeDp);
             } else if (position == nobodyRow || position == everybodyRow || position == myContactsRow || position == payRow) {
                 if (rulesType == PRIVACY_RULES_TYPE_GIFTS && areAllStarGiftsDisabled()) {
                     AndroidUtilities.shakeViewSpring(view, shakeDp = -shakeDp);
@@ -1541,36 +1517,18 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
         ) {
             nobodyRow = rowCount++;
         }
-        if (getMessagesController().config.starsPaidMessagesAvailable.get() && rulesType == PRIVACY_RULES_TYPE_MESSAGES) {
-            payRow = rowCount++;
-        }
+        // FaDianBao: Stars paid messages (TYPE_PAY) disabled
+        payRow = -1;
         if (rulesType == PRIVACY_RULES_TYPE_PHONE && currentType == TYPE_NOBODY) {
             phoneDetailRow = rowCount++;
             phoneSectionRow = rowCount++;
             phoneEverybodyRow = rowCount++;
             phoneContactsRow = rowCount++;
         }
-        if (rulesType == PRIVACY_RULES_TYPE_MESSAGES && currentType == TYPE_PAY) {
-            detailRow2 = rowCount++;
-        } else {
-            detailRow = rowCount++;
-        }
+        detailRow = rowCount++;
         if (rulesType == PRIVACY_RULES_TYPE_MESSAGES) {
-            if (currentType == TYPE_PAY) {
-                priceHeaderRow = rowCount++;
-                priceRow = rowCount++;
-                if (!getUserConfig().isPremium()) {
-                    priceButtonRow = rowCount++;
-                }
-                priceInfoRow = rowCount++;
-
-                if (getUserConfig().isPremium()) {
-                    shareSectionRow = rowCount++;
-                    alwaysShareRow = rowCount++;
-                    shareDetailRow = rowCount++;
-                }
-            }
-        } else if (rulesType != PRIVACY_RULES_TYPE_VOICE_MESSAGES || getUserConfig().isPremium()) {
+            // Standard everybody / contacts privacy without Stars fee options
+        } else {
             shareSectionRow = rowCount++;
             if (currentType == TYPE_NOBODY || currentType == TYPE_CONTACTS) {
                 alwaysShareRow = rowCount++;
@@ -1595,10 +1553,6 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
             if (rulesType == PRIVACY_RULES_TYPE_LASTSEEN && (currentType != TYPE_EVERYBODY || currentMinus != null && !currentMinus.isEmpty())) {
                 readRow = rowCount++;
                 readDetailRow = rowCount++;
-            }
-            if (rulesType == PRIVACY_RULES_TYPE_LASTSEEN && !getMessagesController().premiumFeaturesBlocked()) {
-                readPremiumRow = rowCount++;
-                readPremiumDetailRow = rowCount++;
             }
         }
 
@@ -1729,9 +1683,8 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
             return;
         }
 
-        if (rulesType == PRIVACY_RULES_TYPE_MESSAGES && currentType == TYPE_PAY && !getUserConfig().isPremium()) {
-            showDialog(new PremiumFeatureBottomSheet(PrivacyControlActivity.this, PremiumPreviewFragment.PREMIUM_FEATURE_MESSAGE_PRIVACY, true));
-            return;
+        if (rulesType == PRIVACY_RULES_TYPE_MESSAGES && currentType == TYPE_PAY) {
+            currentType = TYPE_EVERYBODY;
         }
         if (currentType != 0 && rulesType == PRIVACY_RULES_TYPE_LASTSEEN && !getUserConfig().isPremium()) {
             final SharedPreferences preferences = MessagesController.getGlobalMainSettings();
@@ -2061,7 +2014,7 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
                                         rawPhone = "86" + rawPhone;
                                     }
                                 }
-                                String phoneLinkStr = String.format(Locale.ENGLISH, "https://%s/+%s", getMessagesController().linkPrefix, rawPhone != null ? rawPhone : "");
+                                String phoneLinkStr = String.format(Locale.ENGLISH, "https://%s/+%s", MessagesController.getLinkHost(getMessagesController().linkPrefix), rawPhone != null ? rawPhone : "");
                                 SpannableString phoneLink = new SpannableString(phoneLinkStr);
                                 phoneLink.setSpan(new ClickableSpan() {
                                     @Override
@@ -2214,9 +2167,6 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
                                 radioCell.setText(LocaleController.getString(R.string.LastSeenEverybody), currentType == TYPE_EVERYBODY, true);
                             }
                         } else if (position == myContactsRow) {
-                            if (rulesType == PRIVACY_RULES_TYPE_VOICE_MESSAGES && !getUserConfig().isPremium() || rulesType == PRIVACY_RULES_TYPE_MESSAGES && !getMessagesController().config.newNoncontactPeersRequirePremiumWithoutOwnpremium.get() && !getUserConfig().isPremium()) {
-                                radioCell.setRadioIcon(getContext().getResources().getDrawable(R.drawable.mini_switch_lock).mutate());
-                            }
                             if (rulesType == PRIVACY_RULES_TYPE_P2P) {
                                 radioCell.setText(LocaleController.getString(R.string.P2PContacts), currentType == TYPE_CONTACTS, nobodyRow != -1 || payRow != -1);
                             } else if (rulesType == PRIVACY_RULES_TYPE_MESSAGES) {
@@ -2225,14 +2175,8 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
                                 radioCell.setText(LocaleController.getString(R.string.LastSeenContacts), currentType == TYPE_CONTACTS, nobodyRow != -1 || payRow != -1);
                             }
                         } else if (position == payRow) {
-                            if (rulesType == PRIVACY_RULES_TYPE_MESSAGES && !getUserConfig().isPremium()/* || rulesType == PRIVACY_RULES_TYPE_MESSAGES && !getMessagesController().newNoncontactPeersRequirePremiumWithoutOwnpremium && !getUserConfig().isPremium()*/) {
-                                radioCell.setRadioIcon(getContext().getResources().getDrawable(R.drawable.mini_switch_lock).mutate());
-                            }
                             radioCell.setText(getString(R.string.PrivateMessagesChargePrice), currentType == TYPE_PAY, false);
                         } else {
-                            if (rulesType == PRIVACY_RULES_TYPE_VOICE_MESSAGES && !getUserConfig().isPremium() || rulesType == PRIVACY_RULES_TYPE_MESSAGES && !getMessagesController().config.newNoncontactPeersRequirePremiumWithoutOwnpremium.get() && !getUserConfig().isPremium()) {
-                                radioCell.setRadioIcon(getContext().getResources().getDrawable(R.drawable.mini_switch_lock).mutate());
-                            }
                             if (rulesType == PRIVACY_RULES_TYPE_P2P) {
                                 radioCell.setText(LocaleController.getString(R.string.P2PNobody), currentType == TYPE_NOBODY, false);
                             } else {

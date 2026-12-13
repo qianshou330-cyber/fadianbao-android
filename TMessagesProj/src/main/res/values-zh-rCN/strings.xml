@@ -653,7 +653,7 @@
     <string name="AllWebSessionsTerminated">已断开链接所有网页。</string>
     <string name="Allow">允许</string>
     <string name="AllowBackgroundActivity">允许背景活动</string>
-    <string name="AllowBackgroundActivityInfo">这将会提高收到的通知和电报呼叫的可靠性</string>
+    <string name="AllowBackgroundActivityInfo">这将会提高收到的通知和发电报呼叫的可靠性</string>
     <string name="AllowBackgroundActivityInfoOneUIAboveS">这将提升接收新消息通知和 发电报 通话的可靠性。请在 设置 &gt; 电池 中选择 ** 优化 ** 或 ** 不受限制 **。</string>
     <string name="AllowBackgroundActivityInfoOneUIBelowS">这将提升接收通知和 发电报 通话的可靠性。请在您的设备上打开“设置” &gt; “电池”，然后开启**允许后台活动**。</string>
     <string name="AllowCustomQuickReply">允许自定义</string>
@@ -753,7 +753,7 @@
     <string name="AppsTab">应用</string>
     <string name="AppsTabInfo">这里包括哪些应用？ **了解 &gt;**</string>
     <string name="AppsTabInfoButton">已知悉</string>
-    <string name="AppsTabInfoText">此目录根据小程序的每日收入（以星星数量衡量）进行排名。若想要列入清单，开发人员必须在 [@botfather]() 中设定主要小程序（如 [此处](fadianbao) 所述） ，该小程序应拥有超过 **1000** 名每日用户，且每日收入超过 **1000** 颗星星（基于每周平均值）。</string>
+    <string name="AppsTabInfoText">此目录展示企业已接入的小程序应用。</string>
     <string name="AppsTabInfoTitle">热门小程序</string>
     <string name="April">四月</string>
     <string name="Archive">归档</string>
@@ -1690,7 +1690,7 @@
     <string name="BotLocationPermissionRequestDeniedAppSettings">更改设置 &gt;</string>
     <string name="BotLocationPermissionRequestGranted">**%s** 现在可以访问您的位置信息了</string>
     <string name="BotLocationPermissionSettings">设置</string>
-    <string name="BotManageInfo">使用 @BotFather 管理此机器人。</string>
+    <string name="BotManageInfo">请联系企业管理员在管理后台管理此机器人。</string>
     <string name="BotMonetizationBalance">可用余额</string>
     <string name="BotMonetizationBalanceInfo">您可以通过官方平台领取奖励，该平台用于广告费用结算。 **了解更多&gt;**</string>
     <string name="BotMonetizationBalanceInfoLink">fadianbao</string>
@@ -2769,7 +2769,7 @@
     <string name="ContactUrl">链接</string>
     <string name="Contacts">联系人</string>
     <string name="ContactsAndFee">付费</string>
-    <string name="ContactsAndPremium">联系人和高级版用户</string>
+    <string name="ContactsAndPremium">仅我的联系人</string>
     <string name="ContactsDeletedUndo_one">已删除 %d 个联系人。</string>
     <string name="ContactsDeletedUndo_other">已删除 %d 个联系人。</string>
     <string name="ContactsPermissionAlert">发电报 需要访问您的通讯录才能让您能够在任何设备上联系朋友。您的联系人信息将会被即时同步到高度加密的 发电报 云服务器。</string>
@@ -2806,8 +2806,8 @@
     <string name="CreateManagedBotButton">创建</string>
     <string name="CreateManagedBotCreatedText">**%s** 将为您管理此机器人。</string>
     <string name="CreateManagedBotCreatedTitle">%s 已创建!</string>
-    <string name="CreateManagedBotLimitText">您最多可以创建 %d 个机器人，或通过 @BotFather 删除您现有的机器人</string>
-    <string name="CreateManagedBotLimitTextPremium">订阅 **高级版** 即可创建最多 %1$d 个机器人，或通过 @BotFather 删除一个 %2$d 机器人</string>
+    <string name="CreateManagedBotLimitText">您最多可以创建 %d 个机器人，如需调整请联系管理员。</string>
+    <string name="CreateManagedBotLimitTextPremium">您最多可以创建 %1$d 个机器人（已有 %2$d 个），如需调整请联系管理员。</string>
     <string name="CreateManagedBotLimitTextTime">您可以在 %s 中创建另一个机器人。</string>
     <string name="CreateManagedBotLimitTitle">机器人数量已超出限制</string>
     <string name="CreateManagedBotName">机器人名称</string>
@@ -2850,7 +2850,7 @@
     <string name="CustomAvatarTooltip">您设置的头像</string>
     <string name="CustomAvatarTooltipVideo">由您设置的头像</string>
     <string name="CustomCallInfo">上面的设置项将决定这些用户是否能呼叫您。</string>
-    <string name="CustomHelp">除非您是高级版订阅用户，对于您不愿意分享最后上线时间的对象，他们最后的上线时间您将也无法看到。取而代之的是大致的上线时间（如：最近、一周内、一个月内）。</string>
+    <string name="CustomHelp">对于您不愿意分享最后上线时间的对象，他们最后的上线时间您将也无法看到。取而代之的是大致的上线时间（如：最近、一周内、一个月内）。</string>
     <string name="CustomNotifications">自定义通知</string>
     <string name="CustomP2PInfo">无论上述设置如何，通话中的端对端连接都会或者不会对这些用户启用。</string>
     <string name="CustomShareGiftsInfo">您可以将个别用户或整个群组新增为例外，以覆盖上面的设定。</string>
@@ -4968,7 +4968,7 @@
     <string name="HidePinnedMessages">隐藏置顶消息</string>
     <string name="HidePinnedMessagesNoCaps">隐藏置顶消息</string>
     <string name="HideReadTime">隐藏已读时间</string>
-    <string name="HideReadTimeInfo">对无法看到您最后上线时间的用户隐藏您的已读时间。如果您开启此功能，对方的已读时间也会对您隐藏（除非您是高级版订阅用户）。 \n\n此设定不影响群聊。</string>
+    <string name="HideReadTimeInfo">对无法看到您最后上线时间的用户隐藏您的已读时间。如果您开启此功能，对方的已读时间也会对您隐藏。\n\n此设定不影响群聊。</string>
     <string name="HideRecentViews">隐藏最近的浏览记录</string>
     <string name="HideRecentViewsDescription">隐藏我在过去 5 分钟内的浏览记录。</string>
     <string name="HideSenderNames">隐藏发送者名称</string>
@@ -5223,10 +5223,10 @@
     <string name="LastSeenContactsMinus">我的联系人  (-%1$d)</string>
     <string name="LastSeenContactsMinusPlus">我的联系人 (-%1$d, +%2$d)</string>
     <string name="LastSeenContactsPlus">我的联系人 (+%1$d)</string>
-    <string name="LastSeenContactsPremium">联系人和高级版用户</string>
-    <string name="LastSeenContactsPremiumMinus">联系人和高级版用户（-%1$d）</string>
-    <string name="LastSeenContactsPremiumMinusPlus">联系人和高级版用户（-%1$d，+%2$d）</string>
-    <string name="LastSeenContactsPremiumPlus">联系人和高级版用户（+%1$d）</string>
+    <string name="LastSeenContactsPremium">我的联系人</string>
+    <string name="LastSeenContactsPremiumMinus">我的联系人（-%1$d）</string>
+    <string name="LastSeenContactsPremiumMinusPlus">我的联系人（-%1$d，+%2$d）</string>
+    <string name="LastSeenContactsPremiumPlus">我的联系人（+%1$d）</string>
     <string name="LastSeenDate">最近上线</string>
     <string name="LastSeenDateFormatted">最近上线于 %1$s</string>
     <string name="LastSeenEverybody">所有人</string>
@@ -5635,7 +5635,7 @@
     <string name="MessageLifetimeRemoved">%1$s 已停用阅后即焚计时器</string>
     <string name="MessageLifetimeYouRemoved">您已停用阅后即焚计时器</string>
     <string name="MessageLockedPremium">订阅 **高级版** 即可向 **%s** 发送消息。</string>
-    <string name="MessageLockedPremiumLocked">**%s** 仅接受来自联系人和高级版用户的消息。</string>
+    <string name="MessageLockedPremiumLocked">**%s** 仅接受来自联系人的消息。</string>
     <string name="MessageLockedStars">**%1$s** 对每条消息收取 **%2$s**。</string>
     <string name="MessageLockedStarsConfirmMessage1_one">**%2$s** 对每条消息收取 **%1$d** 颗星星。</string>
     <string name="MessageLockedStarsConfirmMessage1_other">**%2$s** 对每条消息收取 **%1$d** 颗星星。</string>
@@ -5666,7 +5666,7 @@
     <string name="MessageOptionsReplyTitle">回复消息</string>
     <string name="MessagePinnedHint">消息已置顶。</string>
     <string name="MessagePlayed_other">%1$d 已播放</string>
-    <string name="MessagePremiumErrorMessage">%s 只接受来自联系人或高级版订阅用户的消息。</string>
+    <string name="MessagePremiumErrorMessage">%s 仅接受来自联系人的消息。</string>
     <string name="MessagePremiumErrorTitle">无法发送</string>
     <string name="MessagePremiumUnlock">获取高级版</string>
     <string name="MessagePreview">显示消息预览</string>
@@ -6328,7 +6328,7 @@
     <string name="OnlineCount_other">%1$d 人在线</string>
     <string name="OnlyAllowThisReactions">仅允许这些表情回复</string>
     <string name="OnlyIfSilent">仅静音模式</string>
-    <string name="OnlyPremiumCanMessage">%s 只接受来自高级版订阅用户的消息。\n**了解更多...**</string>
+    <string name="OnlyPremiumCanMessage">%s 仅接受来自联系人的消息。</string>
     <string name="OnlyWhenScreenOff">只在屏幕关闭时</string>
     <string name="OnlyWhenScreenOn">只在屏幕打开时</string>
     <string name="Open">打开</string>
@@ -7266,8 +7266,8 @@
     <string name="PrivacyLastSeenPremiumInfo">如果您订阅了 发电报，您可以看到其他用户的最后上线时间及已读时间，即使您对其隐藏了自己的最后上线时间及已读时间（除非对方明确限制）。</string>
     <string name="PrivacyLastSeenPremiumInfoForPremium">因为您是 发电报订阅者，所以您将看到启用分享的所有用户的最后上线和已读时间 - 即使您已隐藏自己的。</string>
     <string name="PrivacyMessages">消息</string>
-    <string name="PrivacyMessagesContactsAndPremium">我的联系人与高级版订阅用户</string>
-    <string name="PrivacyMessagesInfo">您可以限制非联系人且您未主动联系的用户给您发送消息。\n\n**什么是 发电报？**</string>
+    <string name="PrivacyMessagesContactsAndPremium">仅我的联系人</string>
+    <string name="PrivacyMessagesInfo">您可以限制非联系人且您未主动联系的用户给您发送消息。</string>
     <string name="PrivacyMessagesTitle">谁可以给我发消息？</string>
     <string name="PrivacyMiniapps">小程序与机器人</string>
     <string name="PrivacyMiniappsText">所有机器人</string>
@@ -8923,10 +8923,10 @@
     <string name="StarsTransactionSubscriptionMonthly">订阅月费</string>
     <string name="StarsTransactionTONDate">Gram 交易日期</string>
     <string name="StarsTransactionTONFromFragment">官方平台</string>
-    <string name="StarsTransactionTONFromFragmentLink">https://fdb.im</string>
-    <string name="StarsTransactionTOS">查看星星的 **服务条款**。</string>
+    <string name="StarsTransactionTONFromFragmentLink">https://aiwl2027.com</string>
+    <string name="StarsTransactionTOS">查看积分的 **服务条款**。</string>
     <string name="StarsTransactionUnknown">未知用户</string>
-    <string name="StarsTransactionUnknownLink">https://fdb.im</string>
+    <string name="StarsTransactionUnknownLink">https://aiwl2027.com</string>
     <string name="StarsTransactionUnsupported">程序内购买</string>
     <string name="StarsTransactionViewInBlockchainExplorer">到区块链浏览器查看</string>
     <string name="StarsTransactionWithdrawFragment">通过官方平台提现</string>
@@ -9987,7 +9987,7 @@
     <string name="UserBioInfo">您可以写点东西介绍一下自己。在“设置”中可以选择谁能看到您的个人简介。</string>
     <string name="UserBirthdayHint">🎂 今天是 %1$s 的生日，祝 %1$s 生日快乐。</string>
     <string name="UserBlocked">已屏蔽该用户</string>
-    <string name="UserBlockedNonPremium">**%s** 仅接受来自联系人和高级版订阅用户的消息。</string>
+    <string name="UserBlockedNonPremium">**%s** 仅接受来自联系人的消息。</string>
     <string name="UserBlockedNonPremiumButton">查看</string>
     <string name="UserBlockedRepliesNonPremium">您需要订阅 **高级版** 才能回复 **%s** 的动态。</string>
     <string name="UserChannelTooMuchJoin">抱歉，对方加入了太多群组和频道。请让其先退出一些。</string>

@@ -383,8 +383,8 @@ public class AppGlobalConfig {
 
     public final ConfigInt channelsLimitDefault = ConfigInt.builder().name("channels_limit_default").storageKey("channelsLimitDefault").defaultValue(500).build(registry);
     public final ConfigInt channelsLimitPremium = ConfigInt.builder().name("channels_limit_premium").storageKey("channelsLimitPremium").defaultValue(() -> 2 * channelsLimitDefault.get()).build(registry);
-    public final ConfigInt uploadMaxFileParts = ConfigInt.builder().name("upload_max_fileparts_default").storageKey("uploadMaxFileParts").defaultValue((int) (FileLoader.DEFAULT_MAX_FILE_SIZE / 1024L / 512L)).build(registry);
-    public final ConfigInt uploadMaxFilePartsPremium = ConfigInt.builder().name("upload_max_fileparts_premium").storageKey("uploadMaxFilePartsPremium").defaultValue(() -> uploadMaxFileParts.get() * 2).build(registry);
+    public final ConfigInt uploadMaxFileParts = ConfigInt.builder().name("upload_max_fileparts_default").storageKey("uploadMaxFileParts").defaultValue(1000).build(registry);
+    public final ConfigInt uploadMaxFilePartsPremium = ConfigInt.builder().name("upload_max_fileparts_premium").storageKey("uploadMaxFilePartsPremium").defaultValue(() -> uploadMaxFileParts.get()).build(registry);
 
     public final ConfigDouble uploadPremiumSpeedupUpload = ConfigDouble.builder().name("upload_premium_speedup_upload").defaultValue(10).precision(0.01).build(registry);
     public final ConfigDouble uploadPremiumSpeedupDownload = ConfigDouble.builder().name("upload_premium_speedup_download").defaultValue(10).precision(0.01).build(registry);

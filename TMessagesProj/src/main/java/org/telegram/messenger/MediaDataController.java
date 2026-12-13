@@ -918,9 +918,7 @@ public class MediaDataController extends BaseController {
             return new ArrayList<>(recentStickers[type]);
         }
         ArrayList<TLRPC.Document> result = new ArrayList<>(arrayList.subList(0, Math.min(arrayList.size(), 20)));
-        if (firstEmpty && !result.isEmpty() && !StickersAlert.DISABLE_STICKER_EDITOR) {
-            result.add(0, new TLRPC.TL_documentEmpty());
-        }
+        // FaDianBao: sticker creation editor is unsupported; never prepend empty "Create" slot
         return result;
     }
 
@@ -8975,9 +8973,11 @@ public class MediaDataController extends BaseController {
     public void checkAllMedia(boolean force) {
         if (force) {
             reactionsUpdateDate = 0;
+            loadDate[TYPE_IMAGE] = 0;
             loadFeaturedDate[0] = 0;
             loadFeaturedDate[1] = 0;
         }
+        checkStickers(TYPE_IMAGE);
         loadRecents(MediaDataController.TYPE_FAVE, false, true, false);
         loadRecents(MediaDataController.TYPE_GREETINGS, false, true, false);
         loadRecents(MediaDataController.TYPE_PREMIUM_STICKERS, false, false, true);

@@ -5669,17 +5669,22 @@ public class EmojiView extends FrameLayout implements
         SharedPreferences preferences = MessagesController.getEmojiSettings(currentAccount);
         featuredStickerSets.clear();
         ArrayList<TLRPC.StickerSetCovered> featured = mediaDataController.getFeaturedStickerSets();
-        for (int a = 0, N = featured.size(); a < N; a++) {
-            TLRPC.StickerSetCovered set = featured.get(a);
-            if (mediaDataController.isStickerPackInstalled(set.set.id)) {
-                continue;
+        boolean installedStickersLoaded = mediaDataController.areStickersLoaded(MediaDataController.TYPE_IMAGE);
+        if (!installedStickersLoaded) {
+            mediaDataController.checkStickers(MediaDataController.TYPE_IMAGE);
+        } else {
+            for (int a = 0, N = featured.size(); a < N; a++) {
+                TLRPC.StickerSetCovered set = featured.get(a);
+                if (mediaDataController.isStickerPackInstalled(set.set.id)) {
+                    continue;
+                }
+                featuredStickerSets.add(set);
             }
-            featuredStickerSets.add(set);
         }
         if (trendingAdapter != null) {
             trendingAdapter.notifyDataSetChanged();
         }
-        if (!featured.isEmpty() && (featuredStickerSets.isEmpty() || preferences.getLong("featured_hidden", 0) == featured.get(0).set.id)) {
+        if (installedStickersLoaded && !featured.isEmpty() && (featuredStickerSets.isEmpty() || preferences.getLong("featured_hidden", 0) == featured.get(0).set.id)) {
             final int id = mediaDataController.getUnreadStickerSets().isEmpty() ? 2 : 3;
             final StickerTabView trendingStickersTabView = stickersTab.addStickerIconTab(id, stickerIcons[id]);
             trendingStickersTabView.textView.setText(getString(R.string.FeaturedStickersShort));
@@ -7222,7 +7227,7 @@ public class EmojiView extends FrameLayout implements
                     MediaDataController mediaDataController = MediaDataController.getInstance(currentAccount);
                     SharedPreferences preferences = MessagesController.getEmojiSettings(currentAccount);
                     ArrayList<TLRPC.StickerSetCovered> featured = mediaDataController.getFeaturedStickerSets();
-                    if (!featuredStickerSets.isEmpty() && preferences.getLong("featured_hidden", 0) != featured.get(0).set.id) {
+                    if (mediaDataController.areStickersLoaded(MediaDataController.TYPE_IMAGE) && !featuredStickerSets.isEmpty() && !featured.isEmpty() && preferences.getLong("featured_hidden", 0) != featured.get(0).set.id) {
                         cache.put(totalItems++, "trend1");
                         cache.put(totalItems++, "trend2");
                         startRow += 2;

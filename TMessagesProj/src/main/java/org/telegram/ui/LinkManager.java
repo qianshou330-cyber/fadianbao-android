@@ -1202,70 +1202,17 @@ public class LinkManager {
             return true;
         }
 
-        if ("stars".equalsIgnoreCase(first)) {
-            if ("top-up".equalsIgnoreCase(second)) {
-                new StarsIntroActivity.StarsOptionsSheet(activity, null).show();
-                return true;
-            }
-            if ("stats".equalsIgnoreCase(second)) {
-                presentFragment(new BotStarsActivity(BotStarsActivity.TYPE_STARS, getUserConfig().getClientUserId()));
-                return true;
-            }
-            if ("gift".equalsIgnoreCase(second)) {
-                StarsController.getInstance(currentAccount).getGiftOptions();
-                GiftRecipientSheet.openStars(BirthdayController.getInstance(currentAccount).getState());
-                return true;
-            }
-            if ("earn".equalsIgnoreCase(second)) {
-                presentFragment(new ChannelAffiliateProgramsFragment(getUserConfig().getClientUserId()));
-                return true;
-            }
-            presentFragment(new StarsIntroActivity());
-            return true;
-        }
-
-        if ("premium".equalsIgnoreCase(first)) {
-            presentFragment(new PremiumPreviewFragment("link"));
-            return true;
-        }
-
-        if ("business".equalsIgnoreCase(first)) {
-            presentFragment(new PremiumPreviewFragment(PremiumPreviewFragment.FEATURES_BUSINESS, "link"));
-            if ("do-not-hide-ads".equalsIgnoreCase(second)) {
-                scrollTo("showAdsRow");
-            }
-            return true;
-        }
-
-        if ("ton".equalsIgnoreCase(first)) {
-            presentFragment(new TONIntroActivity());
-            return true;
-        }
-
-        if ("send-gift".equalsIgnoreCase(first)) {
-            if ("self".equalsIgnoreCase(second)) {
-                new GiftSheet(activity, currentAccount, getUserConfig().getClientUserId(), null, null).show();
-                return true;
-            }
-
-            GiftRecipientSheet.open(BirthdayController.getInstance(currentAccount).getState());
-            return true;
-        }
-
-        if ("ask-question".equalsIgnoreCase(first) || "ask-a-question".equalsIgnoreCase(first)) {
-            AlertsCreator.createSupportAlert(getLastFragment(), null).show();
-            return true;
-        }
-        if ("faq".equalsIgnoreCase(first)) {
-            Browser.openUrl(activity, LocaleController.getString(R.string.TelegramFaqUrl));
-            return true;
-        }
-        if ("features".equalsIgnoreCase(first)) {
-            Browser.openUrl(activity, LocaleController.getString(R.string.TelegramFeaturesUrl));
-            return true;
-        }
-        if ("privacy-policy".equalsIgnoreCase(first)) {
-            Browser.openUrl(activity, LocaleController.getString(R.string.PrivacyPolicyUrl));
+        if ("stars".equalsIgnoreCase(first)
+                || "premium".equalsIgnoreCase(first)
+                || "business".equalsIgnoreCase(first)
+                || "ton".equalsIgnoreCase(first)
+                || "send-gift".equalsIgnoreCase(first)
+                || "ask-question".equalsIgnoreCase(first)
+                || "ask-a-question".equalsIgnoreCase(first)
+                || "faq".equalsIgnoreCase(first)
+                || "features".equalsIgnoreCase(first)
+                || "privacy-policy".equalsIgnoreCase(first)) {
+            // FaDianBao: commercial Premium/Stars/TON/Gift/Telegram FAQ/Support routes are disabled
             return true;
         }
 
@@ -1276,14 +1223,7 @@ public class LinkManager {
     private static final Pattern GET_PREMIUM_REF_PATTERN = Pattern.compile("^[a-z0-9_]{1,32}$");
 
     private boolean handleGetPremium(String ref) {
-        String source = "tme_getpremium";
-        if (ref != null) {
-            ref = ref.toLowerCase(Locale.ROOT);
-            if (GET_PREMIUM_REF_PATTERN.matcher(ref).matches()) {
-                source += "_" + ref;
-            }
-        }
-        presentFragment(new PremiumPreviewFragment(source));
+        // FaDianBao: Premium subscription preview is disabled
         return true;
     }
 
@@ -1486,6 +1426,12 @@ public class LinkManager {
     }
 
     private boolean handleSendGrams(Uri uri) {
+        // FaDianBao: TON/Wallet screens are disabled
+        return true;
+    }
+
+    @SuppressWarnings("unused")
+    private boolean handleSendGramsLegacy(Uri uri) {
         if (!getMessagesController().config.walletAvailable.get()) return false;
         final Uri tonConnectUri = parseTonConnectStartApp(uri.getQueryParameter("startapp"));
         if (tonConnectUri != null) {

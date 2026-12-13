@@ -10396,7 +10396,8 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                     if (finalError == ERROR_TYPE_UNSUPPORTED) {
                         NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.showBulletin, Bulletin.TYPE_ERROR, LocaleController.getString(R.string.UnsupportedAttachment));
                     } else if (finalError == ERROR_TYPE_FILE_TOO_LARGE) {
-                        NotificationCenter.getInstance(accountInstance.getCurrentAccount()).postNotificationName(NotificationCenter.currentUserShowLimitReachedDialog, LimitReachedBottomSheet.TYPE_LARGE_FILE);
+                        long maxMb = Math.max(1L, Math.round(FileLoader.getMaxUploadFileSize(accountInstance.getCurrentAccount()) / (1024.0 * 1024.0)));
+                        FdbConfig.showRestrictedToast(ApplicationLoader.applicationContext, "单个文件最大支持 " + maxMb + " MB");
                     }
                 } catch (Exception e) {
                     FileLog.e(e);

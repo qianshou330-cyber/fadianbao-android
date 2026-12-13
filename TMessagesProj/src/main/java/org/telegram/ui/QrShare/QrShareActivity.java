@@ -383,11 +383,12 @@ public class QrShareActivity extends BaseFragment {
                 if (!TextUtils.isEmpty(host)) {
                     String hostLower = host.toLowerCase(java.util.Locale.US);
                     if (hostLower.equals("t.me") || hostLower.equals("telegram.me") || hostLower.equals("telegram.dog")
-                            || hostLower.equals("fdb.im") || hostLower.equals("fadianbao.im")) {
+                            || hostLower.equals("fdb.im") || hostLower.equals("fadianbao.im")
+                            || hostLower.equals("aiwl2027.com") || hostLower.equals("www.aiwl2027.com")) {
                         return true;
                     }
-                    String linkPrefix = MessagesController.getInstance(currentAccount).linkPrefix;
-                    if (!TextUtils.isEmpty(linkPrefix) && hostLower.equals(linkPrefix.toLowerCase(java.util.Locale.US))) {
+                    String linkHost = MessagesController.getLinkHost(MessagesController.getInstance(currentAccount).linkPrefix);
+                    if (!TextUtils.isEmpty(linkHost) && hostLower.equals(linkHost.toLowerCase(java.util.Locale.US))) {
                         return true;
                     }
                     String pubBase = org.telegram.messenger.FdbConfig.getPublicBaseUrl();
@@ -402,7 +403,7 @@ public class QrShareActivity extends BaseFragment {
                         return true;
                     }
                     String path = uri.getPath();
-                    if (path != null && (path.startsWith("/contact/") || path.startsWith("/+"))) {
+                    if (path != null && (path.startsWith("/u/") || path.startsWith("/join/") || path.startsWith("/contact/") || path.startsWith("/+"))) {
                         return true;
                     }
                 }

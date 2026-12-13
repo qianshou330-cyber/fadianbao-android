@@ -145,6 +145,7 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
     // Step 2: 6-Box OTP verification
     private RLottieImageView otpLottieView;
     private RLottieDrawable otpLottieDrawable;
+    private boolean otpLottieIsLaptop = false;
     private TextView otpSubtitleView;
     private LinearLayout otpBoxesRow;
     private final OtpDigitEditText[] otpBoxes = new OtpDigitEditText[OTP_LENGTH];
@@ -155,6 +156,7 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
     private String lastOtpCodeForInviteRetry = "";
     private TextView resendOtpBtn;
     private TextView fallbackSmsBtn;
+    private TextView otpSwitchToPasswordBtn;
 
     // Secondary: Account & Password login
     private RLottieImageView passwordLogoView;
@@ -513,7 +515,9 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         touchRow.setOrientation(LinearLayout.HORIZONTAL);
         touchRow.setGravity(Gravity.CENTER_VERTICAL);
         touchRow.setContentDescription("返回");
-        touchRow.setPadding(AndroidUtilities.dp(2), AndroidUtilities.dp(8), AndroidUtilities.dp(14), AndroidUtilities.dp(8));
+        touchRow.setMinimumWidth(AndroidUtilities.dp(48));
+        touchRow.setMinimumHeight(AndroidUtilities.dp(48));
+        touchRow.setPadding(AndroidUtilities.dp(4), AndroidUtilities.dp(10), AndroidUtilities.dp(16), AndroidUtilities.dp(10));
         touchRow.setOnClickListener(onClick);
 
         ImageView arrow = new ImageView(context);
@@ -532,7 +536,7 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
             touchRow.addView(tv, tvLp);
         }
 
-        bar.addView(touchRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, AndroidUtilities.dp(44)));
+        bar.addView(touchRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, AndroidUtilities.dp(48)));
         return bar;
     }
 
@@ -605,6 +609,42 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         } else {
             view.setImageResource(R.drawable.fdb_logo);
         }
+    }
+
+    private void updateOtpLottieAnimation(boolean viaApp) {
+        if (otpLottieView == null) {
+            return;
+        }
+        if (otpLottieDrawable != null && otpLottieIsLaptop == viaApp) {
+            return;
+        }
+        otpLottieView.stopAnimation();
+        otpLottieView.clearAnimationDrawable();
+        if (otpLottieDrawable != null) {
+            otpLottieDrawable.recycle(true);
+            otpLottieDrawable = null;
+        }
+        otpLottieIsLaptop = viaApp;
+        int sizePx = AndroidUtilities.dp(92);
+        try {
+            if (viaApp) {
+                RLottieDrawable laptop = new RLottieDrawable(R.raw.code_laptop, sizePx, sizePx, true, null);
+                if (laptop.getFramesCount() > 0) {
+                    laptop.setAutoRepeat(1);
+                    laptop.setAllowDecodeSingleFrame(true);
+                    otpLottieDrawable = laptop;
+                } else {
+                    laptop.recycle(true);
+                }
+            }
+            if (otpLottieDrawable == null) {
+                otpLottieDrawable = createLoginLogoDrawable(sizePx);
+            }
+        } catch (Throwable e) {
+            FileLog.e(e);
+            otpLottieDrawable = null;
+        }
+        bindLoginLogo(otpLottieView, otpLottieDrawable, currentPage == PAGE_OTP);
     }
 
     // ── Page 0: Minimalist +86 Phone Entry ───────────────────────────────────
@@ -813,27 +853,11 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         LinearLayout topBar = makeBackBar(context, null, v -> navigateBackFromOtp());
         root.addView(topBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // Official animated Lottie header (sms_incoming_info.json)
+        // Branded animated Lottie header (R.raw.fdb_logo_anim for SMS, R.raw.code_laptop when sent via app)
         otpLottieView = new RLottieImageView(context);
         otpLottieView.setScaleType(ImageView.ScaleType.FIT_CENTER);
         otpLottieView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        try {
-            otpLottieDrawable = new RLottieDrawable(
-                    R.raw.sms_incoming_info,
-                    AndroidUtilities.dp(92),
-                    AndroidUtilities.dp(92),
-                    true,
-                    null
-            );
-            otpLottieDrawable.setAutoRepeat(1);
-            otpLottieDrawable.setLayerColor("Bubble", colorPrimaryBtn);
-            otpLottieDrawable.setLayerColor("Phone", colorText);
-            otpLottieView.setAutoRepeat(true);
-            otpLottieView.setAnimation(otpLottieDrawable);
-        } catch (Throwable e) {
-            FileLog.e(e);
-            otpLottieView.setImageResource(R.drawable.fdb_logo);
-        }
+        updateOtpLottieAnimation(false);
         LinearLayout.LayoutParams animLp = new LinearLayout.LayoutParams(AndroidUtilities.dp(92), AndroidUtilities.dp(92));
         animLp.topMargin = AndroidUtilities.dp(20);
         root.addView(otpLottieView, animLp);
@@ -1045,6 +1069,26 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         LinearLayout.LayoutParams fbLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         fbLp.topMargin = AndroidUtilities.dp(4);
         root.addView(fallbackSmsBtn, fbLp);
+
+        otpSwitchToPasswordBtn = new TextView(context);
+        otpSwitchToPasswordBtn.setText("改用密码登录");
+        otpSwitchToPasswordBtn.setContentDescription("改用密码登录");
+        otpSwitchToPasswordBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f);
+        otpSwitchToPasswordBtn.setTextColor(colorSubText);
+        otpSwitchToPasswordBtn.setGravity(Gravity.CENTER);
+        otpSwitchToPasswordBtn.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(12), AndroidUtilities.dp(18), AndroidUtilities.dp(12));
+        otpSwitchToPasswordBtn.setOnClickListener(v -> {
+            cancelAuthRequest();
+            cancelOtpErrorClear();
+            setOtpSubmitting(false);
+            showOtpError(null);
+            showPasswordError(null);
+            AndroidUtilities.hideKeyboard(fragmentView);
+            navigateToPage(PAGE_PASSWORD, true);
+        });
+        LinearLayout.LayoutParams otpPwLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        otpPwLp.topMargin = AndroidUtilities.dp(8);
+        root.addView(otpSwitchToPasswordBtn, otpPwLp);
 
         return scroll;
     }
@@ -1748,6 +1792,7 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
 
         int cooldown = sent.timeout > 0 ? sent.timeout : DEFAULT_SMS_COOLDOWN_SEC;
         startSmsCountdown(cooldown);
+        updateOtpLottieAnimation(otpSentViaApp);
         if (otpSubtitleView != null) {
             if (otpSentViaApp) {
                 otpSubtitleView.setText("验证码已发送至您已登录设备的「发电报」服务通知，请打开原设备查看");
@@ -2180,6 +2225,7 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         if (afterSignup) {
             MessagesController.getInstance(currentAccount).putDialogsEndReachedAfterRegistration();
         }
+        MediaDataController.getInstance(currentAccount).checkStickers(MediaDataController.TYPE_IMAGE);
         MediaDataController.getInstance(currentAccount).loadStickersByEmojiOrName(
                 AndroidUtilities.STICKERS_PLACEHOLDER_PACK_NAME, false, true);
         MediaDataController.getInstance(currentAccount).loadAttachMenuBots(false, true);

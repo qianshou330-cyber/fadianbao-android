@@ -7472,7 +7472,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 if (ChatObject.isPublic(chat)) {
                     link = "https://" + getMessagesController().linkPrefix + "/" + ChatObject.getPublicUsername(chat) + (topicId != 0 ? "/" + topicId : "");
                 } else {
-                    link = "https://" + getMessagesController().linkPrefix + "/c/" + chat.id + (topicId != 0 ? "/" + topicId : "");
+                    link = "https://" + MessagesController.getLinkHost(getMessagesController().linkPrefix) + "/c/" + chat.id + (topicId != 0 ? "/" + topicId : "");
                 }
                 ShareAlert shareAlert = new ShareAlert(getParentActivity(), null, link, false, link, false) {
                     @Override
@@ -13055,6 +13055,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                         TLRPC.VideoSize videoSize = photos_photo.photo.video_sizes.isEmpty() ? null : FileLoader.getClosestVideoSizeWithSize(photos_photo.photo.video_sizes, 1000);
                         user.photo = new TLRPC.TL_userProfilePhoto();
                         user.photo.photo_id = photos_photo.photo.id;
+                        user.photo.has_video = videoSize != null;
                         if (small != null) {
                             user.photo.photo_small = small.location;
                         }
@@ -13792,7 +13793,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                                 text = getMessagesController().linkPrefix + "/" + username + (topicId != 0 ? "/" + topicId : "");
                                 value = LocaleController.getString(R.string.InviteLink);
                             } else {
-                                text = getMessagesController().linkPrefix + "/c/" + chatId + (topicId != 0 ? "/" + topicId : "");
+                                text = MessagesController.getLinkHost(getMessagesController().linkPrefix) + "/c/" + chatId + (topicId != 0 ? "/" + topicId : "");
                                 value = LocaleController.getString(R.string.InviteLinkPrivate);
                             }
                         } else {
@@ -14758,19 +14759,13 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                         int num = data.readInt32(false);
                         int type = data.readInt32(false);
                         if (type == 0) {
-                            String title = data.readString(false);
+                            // FaDianBao: external Telegram FAQ results disabled; skip cached FAQ entries
+                            data.readString(false);
                             int count = data.readInt32(false);
-                            String[] path = null;
-                            if (count > 0) {
-                                path = new String[count];
-                                for (int a = 0; a < count; a++) {
-                                    path[a] = data.readString(false);
-                                }
+                            for (int a = 0; a < count; a++) {
+                                data.readString(false);
                             }
-                            String url = data.readString(false);
-                            MessagesController.FaqSearchResult result = new MessagesController.FaqSearchResult(title, path, url);
-                            result.num = num;
-                            recentSearches.add(result);
+                            data.readString(false);
                         } else if (type == 1) {
                             SearchResult result = resultHashMap.get(data.readInt32(false));
                             if (result != null && isSearchResultAvailable(currentAccount, result.guid)) {
@@ -14863,16 +14858,10 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     new SearchResult(122, getString(R.string.PrivacyP2P), getString(R.string.PrivacySettings), R.drawable.msg_secret, () -> f.presentFragment(new PrivacyControlActivity(ContactsController.PRIVACY_RULES_TYPE_P2P, true))).withLink("tg://settings/privacy/calls/p2p"),
                     new SearchResult(106, getString(R.string.Calls), getString(R.string.PrivacySettings), R.drawable.msg_secret, () -> f.presentFragment(new PrivacyControlActivity(ContactsController.PRIVACY_RULES_TYPE_CALLS, true))).withLink("tg://settings/privacy/calls"),
                     new SearchResult(107, getString(R.string.PrivacyInvites), getString(R.string.PrivacySettings), R.drawable.msg_secret, () -> f.presentFragment(new PrivacyControlActivity(ContactsController.PRIVACY_RULES_TYPE_INVITE, true))).withLink("tg://settings/privacy/invites"),
-                    new SearchResult(123, getString(R.string.PrivacyVoiceMessages), getString(R.string.PrivacySettings), R.drawable.msg_secret, () -> {
-                        if (!UserConfig.getInstance(currentAccount).isPremium()) {
-                            BulletinFactory.of(f).createRestrictVoiceMessagesPremiumBulletin().show();
-                            return;
-                        }
-                        f.presentFragment(new PrivacyControlActivity(ContactsController.PRIVACY_RULES_TYPE_VOICE_MESSAGES, true));
-                    }).withLink("tg://settings/privacy/voice"),
+                    new SearchResult(123, getString(R.string.PrivacyVoiceMessages), getString(R.string.PrivacySettings), R.drawable.msg_secret, () -> f.presentFragment(new PrivacyControlActivity(ContactsController.PRIVACY_RULES_TYPE_VOICE_MESSAGES, true))).withLink("tg://settings/privacy/voice"),
                     MessagesController.getInstance(currentAccount).config.autoarchiveAvailable.get() ? new SearchResult(121, getString(R.string.ArchiveAndMute), "newChatsRow", getString(R.string.PrivacySettings), R.drawable.msg2_secret, () -> f.presentFragment(new PrivacySettingsActivity())).withLink("tg://settings/privacy/archive-and-mute") : null,
                     new SearchResult(112, getString(R.string.DeleteAccountIfAwayFor2), "deleteAccountRow", getString(R.string.PrivacySettings), R.drawable.msg2_secret, () -> f.presentFragment(new PrivacySettingsActivity())).withLink("tg://settings/privacy/self-destruct"),
-                    new SearchResult(113, getString(R.string.PrivacyPaymentsClear), "paymentsClearRow", getString(R.string.PrivacySettings), R.drawable.msg2_secret, () -> f.presentFragment(new PrivacySettingsActivity())).withLink("tg://settings/privacy/data-settings/clear-payment-info"),
+                    null,
                     new SearchResult(114, getString(R.string.WebSessionsTitle), getString(R.string.PrivacySettings), R.drawable.msg2_secret, () -> f.presentFragment(new SessionsActivity(1))).withLink("tg://settings/privacy/active-websites"),
                     new SearchResult(115, getString(R.string.SyncContactsDelete), "contactsDeleteRow", getString(R.string.PrivacySettings), R.drawable.msg2_secret, () -> f.presentFragment(new PrivacySettingsActivity())).withLink("tg://settings/privacy/data-settings/delete-synced"),
                     new SearchResult(116, getString(R.string.SyncContacts), "contactsSyncRow", getString(R.string.PrivacySettings), R.drawable.msg2_secret, () -> f.presentFragment(new PrivacySettingsActivity())).withLink("tg://settings/privacy/data-settings/sync-contacts"),
@@ -15085,13 +15074,18 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         }
 
         private static boolean isSearchResultAvailable(int currentAccount, int guid) {
-            if (guid >= 1000 && guid <= 1009) {
-                if (!DictationAsr.isLocalTranscriptionAvailable(currentAccount)) {
+            // FaDianBao: disable unsupported Premium, Stars/Payments, and Voice-to-Text settings search entries
+            if (guid == 113 || (guid >= 800 && guid <= 813) || (guid >= 1000 && guid <= 1009)) {
+                return false;
+            }
+            if (guid == 106 || guid == 122 || guid == 5 || guid == 217 || guid == 218 || guid == 219 || guid == 913) {
+                org.telegram.messenger.FdbConfig fdb = org.telegram.messenger.FdbConfig.getInstance(currentAccount);
+                if (!fdb.allowVoiceCall() && !fdb.allowVideoCall()) {
                     return false;
                 }
-                if (guid == 1006 && !DictationAsr.anyDownloaded()) {
-                    return false;
-                }
+            }
+            if (guid == 220 && !org.telegram.messenger.FdbConfig.getInstance(currentAccount).isAdmin()) {
+                return false;
             }
             return true;
         }
@@ -15102,6 +15096,11 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         }
 
         public void loadFaqWebPage() {
+            // FaDianBao: external Telegram FAQ search disabled
+        }
+
+        @SuppressWarnings("unused")
+        private void loadFaqWebPageLegacy() {
             faqWebPage = MessagesController.getInstance(currentAccount).faqWebPage;
             if (faqWebPage != null) {
                 faqSearchArray.addAll(MessagesController.getInstance(currentAccount).faqSearchArray);

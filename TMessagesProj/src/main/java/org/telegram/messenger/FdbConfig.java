@@ -87,6 +87,7 @@ public class FdbConfig {
     private static final String KEY_LOGIN_LOGO_CACHED_URL = "login_logo_cached_url";
     private static final String KEY_MINIAPP_INSECURE_HOSTS = "fdb_miniapp_insecure_hosts";
     private static final String KEY_MINIAPP_ROUTES = "fdb_miniapp_routes";
+    private static final String KEY_MEDIA_CDN_BASE_URL = "fdb_media_cdn_base_url";
     private static final String LOGIN_LOGO_CACHE_FILENAME = "fdb_login_logo.tgs";
     private static final int LOGIN_LOGO_MAX_BYTES = 2 * 1024 * 1024;
 
@@ -199,6 +200,8 @@ public class FdbConfig {
     private final Set<String> miniAppInsecureHosts = new HashSet<>();
     // Round 11: enterprise_first Mini-App route failover configs synced from appConfig fdb_miniapp_routes
     private final List<MiniAppRouteConfig> miniAppRoutes = new ArrayList<>();
+    // Round 12: ESA CDN base URL for >64KB HTTPS media download acceleration (from appConfig fdb_media_cdn_base_url)
+    private String mediaCdnBaseUrl = "";
 
     public static FdbConfig getInstance(int account) {
         int idx = Math.max(0, Math.min(account, UserConfig.MAX_ACCOUNT_COUNT - 1));
@@ -292,6 +295,7 @@ public class FdbConfig {
             if (!TextUtils.isEmpty(savedRoutes)) {
                 parseMiniAppRoutesJsonString(savedRoutes, miniAppRoutes);
             }
+            mediaCdnBaseUrl = normalizeHttpsBaseUrl(prefs.getString(KEY_MEDIA_CDN_BASE_URL, ""));
         }
     }
 
@@ -314,6 +318,7 @@ public class FdbConfig {
             contactNoteLengthLimit = 256;
             miniAppInsecureHosts.clear();
             miniAppRoutes.clear();
+            mediaCdnBaseUrl = "";
         }
         Utilities.globalQueue.postRunnable(() -> {
             try {
@@ -428,6 +433,16 @@ public class FdbConfig {
                     miniAppRoutes.addAll(parsedRoutes);
                     toSaveStr.put(KEY_MINIAPP_ROUTES, serializeMiniAppRoutes(parsedRoutes));
                     foundAny = true;
+                } else if (KEY_MEDIA_CDN_BASE_URL.equals(k)) {
+                    if (kv.value instanceof TLRPC.TL_jsonString) {
+                        mediaCdnBaseUrl = normalizeHttpsBaseUrl(((TLRPC.TL_jsonString) kv.value).value);
+                        toSaveStr.put(KEY_MEDIA_CDN_BASE_URL, mediaCdnBaseUrl);
+                        foundAny = true;
+                    } else if (kv.value instanceof TLRPC.TL_jsonNull) {
+                        mediaCdnBaseUrl = "";
+                        toSaveStr.put(KEY_MEDIA_CDN_BASE_URL, "");
+                        foundAny = true;
+                    }
                 } else if ("fdb_username_locked".equals(k) && kv.value instanceof TLRPC.TL_jsonBool) {
                     usernameLocked = ((TLRPC.TL_jsonBool) kv.value).value;
                     toSaveBool.put("fdb_username_locked", usernameLocked);
@@ -561,6 +576,32 @@ public class FdbConfig {
 
     public synchronized int getContactNoteLengthLimit() {
         return contactNoteLengthLimit > 0 ? contactNoteLengthLimit : 256;
+    }
+
+    private static String normalizeHttpsBaseUrl(String raw) {
+        if (TextUtils.isEmpty(raw)) {
+            return "";
+        }
+        String s = raw.trim();
+        while (s.endsWith("/")) {
+            s = s.substring(0, s.length() - 1);
+        }
+        if (!s.toLowerCase(Locale.US).startsWith("https://")) {
+            return "";
+        }
+        try {
+            Uri uri = Uri.parse(s);
+            if (uri == null || TextUtils.isEmpty(uri.getHost())) {
+                return "";
+            }
+        } catch (Throwable ignored) {
+            return "";
+        }
+        return s;
+    }
+
+    public synchronized String getMediaCdnBaseUrl() {
+        return mediaCdnBaseUrl != null ? mediaCdnBaseUrl : "";
     }
 
     private static String normalizeHost(String raw) {

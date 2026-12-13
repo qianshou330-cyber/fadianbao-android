@@ -1176,18 +1176,7 @@ public class TranscribeButton {
     }
 
     public static boolean canTranscribeTrial(MessageObject messageObject) {
-        if (messageObject == null || messageObject.messageOwner == null) {
-            return false;
-        }
-        ConnectionsManager cc = ConnectionsManager.getInstance(messageObject.currentAccount);
-        MessagesController mc = MessagesController.getInstance(messageObject.currentAccount);
-        if (isFreeTranscribeInChat(messageObject)) {
-            return true;
-        }
-        if (mc.transcribeAudioTrialWeeklyNumber <= 0 || messageObject.getDuration() > mc.config.transcribeAudioTrialDurationMax.get()) {
-            return false;
-        }
-        return mc.transcribeAudioTrialCooldownUntil == 0 || cc.getCurrentTime() > mc.transcribeAudioTrialCooldownUntil || mc.transcribeAudioTrialCurrentNumber > 0;
+        return false;
     }
 
     public static boolean isFreeTranscribeInChat(MessageObject messageObject) {

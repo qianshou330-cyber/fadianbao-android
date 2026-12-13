@@ -753,19 +753,19 @@ public class PrivacySettingsActivity extends BaseFragment implements Notificatio
         lastSeenRow = rowCount++;
         profilePhotoRow = rowCount++;
         forwardsRow = rowCount++;
-        callsRow = rowCount++;
-        groupsDetailRow = -1;
-        if (!getMessagesController().premiumFeaturesBlocked() || getUserConfig().isPremium()) {
-            voicesRow = rowCount++;
-            noncontactsRow = rowCount++;
+        org.telegram.messenger.FdbConfig fdbConfig = org.telegram.messenger.FdbConfig.getInstance(currentAccount);
+        if (fdbConfig.allowVoiceCall() || fdbConfig.allowVideoCall()) {
+            callsRow = rowCount++;
         } else {
-            voicesRow = -1;
-            noncontactsRow = -1;
+            callsRow = -1;
         }
+        groupsDetailRow = -1;
+        voicesRow = rowCount++;
+        noncontactsRow = rowCount++;
         birthdayRow = rowCount++;
-        giftsRow = rowCount++;
+        giftsRow = -1;
         bioRow = rowCount++;
-        musicRow = rowCount++;
+        musicRow = -1;
         groupsRow = rowCount++;
         privacyShadowRow = rowCount++;
 
@@ -781,26 +781,30 @@ public class PrivacySettingsActivity extends BaseFragment implements Notificatio
         advancedSectionRow = rowCount++;
         deleteAccountRow = rowCount++;
         deleteAccountDetailRow = rowCount++;
-        botsSectionRow = rowCount++;
-        if (getUserConfig().hasSecureData) {
-            passportRow = rowCount++;
+        boolean hasPassport = getUserConfig().hasSecureData;
+        boolean hasBiometryBots = !biometryBots.isEmpty();
+        boolean hasWebSessions = webSessionsActivityPreload != null && webSessionsActivityPreload.getSessionsCount() > 0;
+        paymentsClearRow = -1;
+        if (hasPassport || hasBiometryBots || hasWebSessions) {
+            botsSectionRow = rowCount++;
+            passportRow = hasPassport ? rowCount++ : -1;
+            botsBiometryRow = hasBiometryBots ? rowCount++ : -1;
+            if (hasWebSessions) {
+                webSessionsRow = rowCount++;
+                botsDetailRow = rowCount++;
+                botsAndWebsitesShadowRow = -1;
+            } else {
+                webSessionsRow = -1;
+                botsDetailRow = -1;
+                botsAndWebsitesShadowRow = rowCount++;
+            }
         } else {
+            botsSectionRow = -1;
             passportRow = -1;
-        }
-        paymentsClearRow = rowCount++;
-        if (!biometryBots.isEmpty()) {
-            botsBiometryRow = rowCount++;
-        } else {
             botsBiometryRow = -1;
-        }
-        if (webSessionsActivityPreload != null && webSessionsActivityPreload.getSessionsCount() > 0) {
-            webSessionsRow = rowCount++;
-            botsDetailRow = rowCount++;
-            botsAndWebsitesShadowRow = -1;
-        } else {
             webSessionsRow = -1;
             botsDetailRow = -1;
-            botsAndWebsitesShadowRow = rowCount++;
+            botsAndWebsitesShadowRow = -1;
         }
         contactsSectionRow = rowCount++;
         contactsDeleteRow = rowCount++;
@@ -1185,8 +1189,6 @@ public class PrivacySettingsActivity extends BaseFragment implements Notificatio
                         if (getContactsController().getLoadingPrivacyInfo(ContactsController.PRIVACY_RULES_TYPE_VOICE_MESSAGES)) {
                             showLoading = true;
                             loadingLen = 30;
-                        } else if (!getUserConfig().isPremium()) {
-                            value = getString(R.string.P2PEverybody);
                         } else {
                             value = formatRulesString(getAccountInstance(), ContactsController.PRIVACY_RULES_TYPE_VOICE_MESSAGES);
                         }
@@ -1194,8 +1196,8 @@ public class PrivacySettingsActivity extends BaseFragment implements Notificatio
                         ImageView imageView = textCell.getValueImageView();
                         ThemeBind.colorFilter(imageView, Theme.key_windowBackgroundWhiteGrayIcon, PorterDuff.Mode.MULTIPLY);
                     } else if (position == noncontactsRow) {
-                        value = getString(feeValue ? R.string.ContactsAndFee : noncontactsValue ? R.string.ContactsAndPremium : R.string.P2PEverybody);
-                        textCell.setTextAndValue(getMessagesController().config.newNoncontactPeersRequirePremiumWithoutOwnpremium.get() && !getMessagesController().config.starsPaidMessagesAvailable.get() ? getString(R.string.PrivacyMessages) : addPremiumStar(getString(R.string.PrivacyMessages)), value, musicRow != -1);
+                        value = getString(noncontactsValue ? R.string.ContactsAndPremium : R.string.P2PEverybody);
+                        textCell.setTextAndValue(addPremiumStar(getString(R.string.PrivacyMessages)), value, birthdayRow != -1 || bioRow != -1 || groupsRow != -1);
                     } else if (position == passportRow) {
                         textCell.setText(getString("TelegramPassport", R.string.TelegramPassport), true);
                     } else if (position == deleteAccountRow) {
@@ -1426,16 +1428,8 @@ public class PrivacySettingsActivity extends BaseFragment implements Notificatio
 
     private SpannableString premiumStar;
     private CharSequence addPremiumStar(String text) {
-//        if (getUserConfig().isPremium()) {
-//            return text;
-//        }
-        if (premiumStar == null) {
-            premiumStar = new SpannableString("★");
-            Drawable drawable = new AnimatedEmojiDrawable.WrapSizeDrawable(PremiumGradient.getInstance().premiumStarMenuDrawable, dp(18), dp(18));
-            drawable.setBounds(0, 0, dp(18), dp(18));
-            premiumStar.setSpan(new ImageSpan(drawable, DynamicDrawableSpan.ALIGN_CENTER), 0, premiumStar.length(), Spanned.SPAN_INCLUSIVE_EXCLUSIVE);
-        }
-        return new SpannableStringBuilder(text).append("  ").append(premiumStar);
+        // FaDianBao: never append purple Premium star badge on Voice Messages / Messages rows
+        return text;
     }
 
     @Override

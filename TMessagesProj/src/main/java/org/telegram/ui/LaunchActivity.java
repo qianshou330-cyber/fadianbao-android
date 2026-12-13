@@ -2224,10 +2224,75 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                         boolean liveStory = false;
                         int storyAlbumId = 0;
                         int giftCollectionId = 0;
-                        if (data != null && "fdb".equalsIgnoreCase(data.getScheme())) {
-                            String rawFdb = data.toString();
-                            if (rawFdb.length() >= 3) {
-                                data = Uri.parse("tg" + rawFdb.substring(3));
+                        if (data != null) {
+                            String rawScheme = data.getScheme();
+                            if ("fdb".equalsIgnoreCase(rawScheme)) {
+                                String fdbHost = data.getHost() != null ? data.getHost().toLowerCase(java.util.Locale.US) : "";
+                                List<String> fdbSegs = data.getPathSegments();
+                                String rawQuery = data.getEncodedQuery();
+                                if ("u".equals(fdbHost) && fdbSegs != null && !fdbSegs.isEmpty() && !TextUtils.isEmpty(fdbSegs.get(0))) {
+                                    StringBuilder sb = new StringBuilder("tg://resolve?domain=").append(Uri.encode(fdbSegs.get(0)));
+                                    if (fdbSegs.size() >= 2 && AndroidUtilities.isNumeric(fdbSegs.get(1))) {
+                                        sb.append("&post=").append(Uri.encode(fdbSegs.get(1)));
+                                    }
+                                    if (!TextUtils.isEmpty(rawQuery)) {
+                                        sb.append('&').append(rawQuery);
+                                    }
+                                    data = Uri.parse(sb.toString());
+                                } else if (("join".equals(fdbHost) || "joinchat".equals(fdbHost)) && fdbSegs != null && !fdbSegs.isEmpty() && !TextUtils.isEmpty(fdbSegs.get(0))) {
+                                    data = Uri.parse("tg://join?invite=" + Uri.encode(fdbSegs.get(0)));
+                                } else if ("contact".equals(fdbHost) && fdbSegs != null && !fdbSegs.isEmpty() && !TextUtils.isEmpty(fdbSegs.get(0))) {
+                                    StringBuilder sb = new StringBuilder("tg://contact?token=").append(Uri.encode(fdbSegs.get(0)));
+                                    if (!TextUtils.isEmpty(rawQuery)) {
+                                        sb.append('&').append(rawQuery);
+                                    }
+                                    data = Uri.parse(sb.toString());
+                                } else if (fdbHost.startsWith("+") && fdbHost.length() > 1) {
+                                    String afterPlus = fdbHost.substring(1);
+                                    if (AndroidUtilities.isNumeric(afterPlus)) {
+                                        data = Uri.parse("tg://resolve?phone=" + Uri.encode(afterPlus));
+                                    } else {
+                                        data = Uri.parse("tg://join?invite=" + Uri.encode(afterPlus));
+                                    }
+                                } else {
+                                    String rawFdb = data.toString();
+                                    if (rawFdb.length() >= 3) {
+                                        data = Uri.parse("tg" + rawFdb.substring(3));
+                                    }
+                                }
+                            } else if ("http".equalsIgnoreCase(rawScheme) || "https".equalsIgnoreCase(rawScheme)) {
+                                String hLower = data.getHost() != null ? data.getHost().toLowerCase(java.util.Locale.US) : "";
+                                String configuredHost = MessagesController.getLinkHost(MessagesController.getInstance(currentAccount).linkPrefix).toLowerCase(java.util.Locale.US);
+                                String pubBase = org.telegram.messenger.FdbConfig.getPublicBaseUrl();
+                                String pubHost = !TextUtils.isEmpty(pubBase) ? Uri.parse(pubBase).getHost() : null;
+                                String srvHost = org.telegram.messenger.FdbConfig.getServerHost();
+                                boolean isFdbDomain = "aiwl2027.com".equals(hLower) || "www.aiwl2027.com".equals(hLower)
+                                        || "fdb.im".equals(hLower) || "fadianbao.im".equals(hLower)
+                                        || (!TextUtils.isEmpty(configuredHost) && hLower.equals(configuredHost))
+                                        || (!TextUtils.isEmpty(pubHost) && hLower.equalsIgnoreCase(pubHost))
+                                        || (!TextUtils.isEmpty(srvHost) && hLower.equalsIgnoreCase(srvHost));
+                                if (isFdbDomain) {
+                                    List<String> segs = data.getPathSegments();
+                                    String rawQuery = data.getEncodedQuery();
+                                    if (segs != null && segs.size() >= 2 && "u".equalsIgnoreCase(segs.get(0)) && !TextUtils.isEmpty(segs.get(1))) {
+                                        StringBuilder sb = new StringBuilder("tg://resolve?domain=").append(Uri.encode(segs.get(1)));
+                                        if (segs.size() >= 3 && AndroidUtilities.isNumeric(segs.get(2))) {
+                                            sb.append("&post=").append(Uri.encode(segs.get(2)));
+                                        }
+                                        if (!TextUtils.isEmpty(rawQuery)) {
+                                            sb.append('&').append(rawQuery);
+                                        }
+                                        data = Uri.parse(sb.toString());
+                                    } else if (segs != null && segs.size() >= 2 && ("join".equalsIgnoreCase(segs.get(0)) || "joinchat".equalsIgnoreCase(segs.get(0))) && !TextUtils.isEmpty(segs.get(1))) {
+                                        data = Uri.parse("tg://join?invite=" + Uri.encode(segs.get(1)));
+                                    } else if (segs != null && segs.size() >= 2 && "contact".equalsIgnoreCase(segs.get(0)) && !TextUtils.isEmpty(segs.get(1))) {
+                                        StringBuilder sb = new StringBuilder("tg://contact?token=").append(Uri.encode(segs.get(1)));
+                                        if (!TextUtils.isEmpty(rawQuery)) {
+                                            sb.append('&').append(rawQuery);
+                                        }
+                                        data = Uri.parse(sb.toString());
+                                    }
+                                }
                             }
                         }
                         final String scheme = data.getScheme();
@@ -2247,23 +2312,23 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                                     boolean isPrefix = prefixMatcher.find();
                                     boolean isFdbLinkHost = host.equals("fdb.im") || host.equals("fadianbao.im");
                                     if (!isFdbLinkHost && !TextUtils.isEmpty(host)) {
-                                        String configuredPrefix = MessagesController.getInstance(currentAccount).linkPrefix;
-                                        if (!TextUtils.isEmpty(configuredPrefix) && host.equalsIgnoreCase(configuredPrefix)) {
-                                            isFdbLinkHost = true;
-                                        } else {
-                                            String pathLower = data.getPath() != null ? data.getPath().toLowerCase() : "";
-                                            boolean isKnownImPath = pathLower.startsWith("/contact/") || pathLower.startsWith("/+")
-                                                    || pathLower.startsWith("/joinchat/") || pathLower.startsWith("/addlist/")
-                                                    || pathLower.startsWith("/folder/") || pathLower.startsWith("/addstickers/")
-                                                    || pathLower.startsWith("/addemoji/");
-                                            if (isKnownImPath) {
-                                                String pubBase = org.telegram.messenger.FdbConfig.getPublicBaseUrl();
-                                                String pubHost = !TextUtils.isEmpty(pubBase) ? Uri.parse(pubBase).getHost() : null;
-                                                String srvHost = org.telegram.messenger.FdbConfig.getServerHost();
-                                                if ((!TextUtils.isEmpty(pubHost) && host.equalsIgnoreCase(pubHost))
-                                                        || (!TextUtils.isEmpty(srvHost) && host.equalsIgnoreCase(srvHost))) {
-                                                    isFdbLinkHost = true;
-                                                }
+                                        String pathLower = data.getPath() != null ? data.getPath().toLowerCase() : "";
+                                        boolean isKnownImPath = pathLower.startsWith("/u/") || pathLower.startsWith("/join/")
+                                                || pathLower.startsWith("/contact/") || pathLower.startsWith("/+")
+                                                || pathLower.startsWith("/joinchat/") || pathLower.startsWith("/addlist/")
+                                                || pathLower.startsWith("/folder/") || pathLower.startsWith("/addstickers/")
+                                                || pathLower.startsWith("/addemoji/") || pathLower.startsWith("/addtheme/")
+                                                || pathLower.startsWith("/bg/") || pathLower.startsWith("/c/");
+                                        if (isKnownImPath) {
+                                            String configuredHost = MessagesController.getLinkHost(MessagesController.getInstance(currentAccount).linkPrefix);
+                                            String pubBase = org.telegram.messenger.FdbConfig.getPublicBaseUrl();
+                                            String pubHost = !TextUtils.isEmpty(pubBase) ? Uri.parse(pubBase).getHost() : null;
+                                            String srvHost = org.telegram.messenger.FdbConfig.getServerHost();
+                                            if (host.equals("aiwl2027.com") || host.equals("www.aiwl2027.com")
+                                                    || (!TextUtils.isEmpty(configuredHost) && host.equalsIgnoreCase(configuredHost))
+                                                    || (!TextUtils.isEmpty(pubHost) && host.equalsIgnoreCase(pubHost))
+                                                    || (!TextUtils.isEmpty(srvHost) && host.equalsIgnoreCase(srvHost))) {
+                                                isFdbLinkHost = true;
                                             }
                                         }
                                     }

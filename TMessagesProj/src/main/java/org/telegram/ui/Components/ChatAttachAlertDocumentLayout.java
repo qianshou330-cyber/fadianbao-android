@@ -845,10 +845,10 @@ public class ChatAttachAlertDocumentLayout extends ChatAttachAlert.AttachAlertLa
                     showErrorBox(LocaleController.formatString("PassportUploadNotImage", R.string.PassportUploadNotImage));
                     return false;
                 }
-                if ((item.file.length() > FileLoader.DEFAULT_MAX_FILE_SIZE && !UserConfig.getInstance(UserConfig.selectedAccount).isPremium()) || item.file.length() > FileLoader.DEFAULT_MAX_FILE_SIZE_PREMIUM) {
-                    LimitReachedBottomSheet limitReachedBottomSheet = new LimitReachedBottomSheet(parentAlert.baseFragment, parentAlert.getContainer().getContext(), LimitReachedBottomSheet.TYPE_LARGE_FILE, UserConfig.selectedAccount, null);
-                    limitReachedBottomSheet.setVeryLargeFile(true);
-                    limitReachedBottomSheet.show();
+                long maxUploadSize = FileLoader.getMaxUploadFileSize(UserConfig.selectedAccount);
+                if (item.file.length() > maxUploadSize) {
+                    long maxMb = Math.max(1L, Math.round(maxUploadSize / (1024.0 * 1024.0)));
+                    org.telegram.messenger.FdbConfig.showRestrictedToast(parentAlert.getContainer().getContext(), "单个文件最大支持 " + maxMb + " MB");
                     return false;
                 }
                 if (maxSelectedFiles >= 0 && selectedFiles.size() >= maxSelectedFiles) {

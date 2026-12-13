@@ -210,14 +210,32 @@ public class Browser {
         if (link.startsWith("@")) {
             return link.substring(1);
         }
-        if (link.startsWith("t.me/")) {
-            return link.substring(5);
-        }
-        if (link.startsWith("http://t.me/")) {
-            return link.substring(12);
-        }
-        if (link.startsWith("https://t.me/")) {
-            return link.substring(13);
+        String lower = link.toLowerCase(java.util.Locale.US);
+        String[] prefixes = new String[]{
+                "https://aiwl2027.com/u/",
+                "http://aiwl2027.com/u/",
+                "aiwl2027.com/u/",
+                "https://www.aiwl2027.com/u/",
+                "https://fdb.im/u/",
+                "http://fdb.im/u/",
+                "fdb.im/u/",
+                "https://fdb.im/",
+                "http://fdb.im/",
+                "fdb.im/",
+                "fdb://u/",
+                "t.me/",
+                "http://t.me/",
+                "https://t.me/"
+        };
+        for (String prefix : prefixes) {
+            if (lower.startsWith(prefix)) {
+                String rest = link.substring(prefix.length());
+                int q = rest.indexOf('?');
+                if (q >= 0) rest = rest.substring(0, q);
+                int s = rest.indexOf('/');
+                if (s >= 0) rest = rest.substring(0, s);
+                return TextUtils.isEmpty(rest) ? null : rest;
+            }
         }
         Matcher prefixMatcher = LaunchActivity.PREFIX_T_ME_PATTERN.matcher(link);
         if (prefixMatcher.find()) {
@@ -752,8 +770,8 @@ public class Browser {
         try {
             final String host = AndroidUtilities.getHostAuthority(url);
             if (TextUtils.isEmpty(host)) return false;
-            final String linkPrefix = MessagesController.getInstance(UserConfig.selectedAccount).linkPrefix;
-            return TextUtils.equals(host, linkPrefix) || "t.me".equalsIgnoreCase(host) || "fdb.im".equalsIgnoreCase(host);
+            final String linkHost = MessagesController.getLinkHost(MessagesController.getInstance(UserConfig.selectedAccount).linkPrefix);
+            return TextUtils.equals(host, linkHost) || "t.me".equalsIgnoreCase(host) || "fdb.im".equalsIgnoreCase(host) || "aiwl2027.com".equalsIgnoreCase(host);
         } catch (Exception e) {
             FileLog.e(e);
         }
@@ -831,19 +849,21 @@ public class Browser {
         } else if (!TextUtils.isEmpty(host)) {
             String path = uri != null ? uri.getPath() : null;
             if (path != null && path.length() > 1) {
-                String linkPrefix = MessagesController.getInstance(UserConfig.selectedAccount).linkPrefix;
-                if (!TextUtils.isEmpty(linkPrefix) && host.equalsIgnoreCase(linkPrefix)) {
-                    return true;
-                }
                 String pathLower = path.toLowerCase();
-                if (pathLower.startsWith("/contact/") || pathLower.startsWith("/+")
+                boolean isKnownImPath = pathLower.startsWith("/u/") || pathLower.startsWith("/join/")
+                        || pathLower.startsWith("/contact/") || pathLower.startsWith("/+")
                         || pathLower.startsWith("/joinchat/") || pathLower.startsWith("/addlist/")
                         || pathLower.startsWith("/folder/") || pathLower.startsWith("/addstickers/")
-                        || pathLower.startsWith("/addemoji/")) {
+                        || pathLower.startsWith("/addemoji/") || pathLower.startsWith("/addtheme/")
+                        || pathLower.startsWith("/bg/") || pathLower.startsWith("/c/");
+                if (isKnownImPath) {
+                    String linkHost = MessagesController.getLinkHost(MessagesController.getInstance(UserConfig.selectedAccount).linkPrefix);
                     String pubBase = org.telegram.messenger.FdbConfig.getPublicBaseUrl();
                     String pubHost = !TextUtils.isEmpty(pubBase) ? Uri.parse(pubBase).getHost() : null;
                     String srvHost = org.telegram.messenger.FdbConfig.getServerHost();
-                    if ((!TextUtils.isEmpty(pubHost) && host.equalsIgnoreCase(pubHost))
+                    if ("aiwl2027.com".equals(host) || "www.aiwl2027.com".equals(host)
+                            || (!TextUtils.isEmpty(linkHost) && host.equalsIgnoreCase(linkHost))
+                            || (!TextUtils.isEmpty(pubHost) && host.equalsIgnoreCase(pubHost))
                             || (!TextUtils.isEmpty(srvHost) && host.equalsIgnoreCase(srvHost))) {
                         return true;
                     }

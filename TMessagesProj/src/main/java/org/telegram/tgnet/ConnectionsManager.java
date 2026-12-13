@@ -230,7 +230,19 @@ public class ConnectionsManager extends BaseController {
         try {
             systemLangCode = LocaleController.getSystemLocaleStringIso639().toLowerCase();
             langCode = LocaleController.getLocaleStringIso639().toLowerCase();
-            deviceModel = Build.MANUFACTURER + Build.MODEL;
+            String manufacturer = Build.MANUFACTURER != null ? Build.MANUFACTURER.trim() : "";
+            String model = Build.MODEL != null ? Build.MODEL.trim() : "";
+            if (!manufacturer.isEmpty() && !model.isEmpty()) {
+                if (model.toLowerCase(java.util.Locale.US).startsWith(manufacturer.toLowerCase(java.util.Locale.US))) {
+                    deviceModel = model;
+                } else {
+                    deviceModel = manufacturer + " " + model;
+                }
+            } else if (!model.isEmpty()) {
+                deviceModel = model;
+            } else {
+                deviceModel = manufacturer;
+            }
             PackageInfo pInfo = ApplicationLoader.applicationContext.getPackageManager().getPackageInfo(ApplicationLoader.applicationContext.getPackageName(), 0);
             appVersion = pInfo.versionName + " (" + pInfo.versionCode + ")";
             if (BuildVars.DEBUG_PRIVATE_VERSION) {

@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       version_name:
-        description: "Release version name (e.g. 4.0.10)"
+        description: "Release version name (e.g. 4.0.11)"
         required: false
-        default: "4.0.10"
+        default: "4.0.11"
       version_code:
-        description: "Numeric version code for Gradle & updater API (e.g. 4000010)"
+        description: "Numeric version code for Gradle & updater API (e.g. 4000011)"
         required: false
-        default: "4000010"
+        default: "4000011"
       publish_release:
         description: "Publish GitHub Release tag v<version_name>"
         required: false
@@ -64,8 +64,8 @@ jobs:
           FDB_MTPROTO_PORT: ${{ secrets.FDB_MTPROTO_PORT }}
           FDB_PUBLIC_BASE_URL: ${{ secrets.FDB_PUBLIC_BASE_URL }}
           FDB_RSA_PUBKEY_PEM: ${{ secrets.FDB_RSA_PUBKEY_PEM }}
-          FDB_VERSION_NAME: ${{ inputs.version_name || '4.0.10' }}
-          FDB_VERSION_CODE: ${{ inputs.version_code || '4000010' }}
+          FDB_VERSION_NAME: ${{ inputs.version_name || '4.0.11' }}
+          FDB_VERSION_CODE: ${{ inputs.version_code || '4000011' }}
         run: |
           python3 scripts/gen_fdb_config.py
           # Compute deterministic JNI + submodule tree hash (avoids hashFiles() failing on submodule symlinks)
@@ -201,8 +201,8 @@ jobs:
           FDB_STORE_PASS: ${{ secrets.FDB_ANDROID_KEYSTORE_PASS }}
           FDB_KEY_ALIAS: ${{ secrets.FDB_ANDROID_KEY_ALIAS }}
           FDB_KEY_PASS: ${{ secrets.FDB_ANDROID_KEY_PASS }}
-          VER_NAME: ${{ inputs.version_name || '4.0.10' }}
-          VER_CODE: ${{ inputs.version_code || '4000010' }}
+          VER_NAME: ${{ inputs.version_name || '4.0.11' }}
+          VER_CODE: ${{ inputs.version_code || '4000011' }}
         run: |
           chmod +x ./gradlew
           EXTRA_FLAGS=""
@@ -257,8 +257,8 @@ jobs:
 
       - name: Verify APK (aapt2 badging + apksigner + SHA-256)
         env:
-          VER_NAME: ${{ inputs.version_name || '4.0.10' }}
-          VER_CODE: ${{ inputs.version_code || '4000010' }}
+          VER_NAME: ${{ inputs.version_name || '4.0.11' }}
+          VER_CODE: ${{ inputs.version_code || '4000011' }}
         run: |
           set -e
           APK_RAW=$(find TMessagesProj_AppStandalone/build/outputs/apk -name "*.apk" | head -n 1)
@@ -293,7 +293,7 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: fadianbao-android-${{ inputs.version_name || '4.0.10' }}
+          name: fadianbao-android-${{ inputs.version_name || '4.0.11' }}
           path: release_out/*
           retention-days: 30
 
@@ -301,7 +301,7 @@ jobs:
         if: ${{ inputs.publish_release != false }}
         env:
           GH_TOKEN: ${{ github.token }}
-          VER_NAME: ${{ inputs.version_name || '4.0.10' }}
+          VER_NAME: ${{ inputs.version_name || '4.0.11' }}
         run: |
           TAG="v${VER_NAME}"
           printf '%s\n' \
@@ -336,14 +336,14 @@ jobs:
         if: ${{ inputs.skip_apk_build != true }}
         uses: actions/download-artifact@v4
         with:
-          name: fadianbao-android-${{ inputs.version_name || '4.0.10' }}
+          name: fadianbao-android-${{ inputs.version_name || '4.0.11' }}
           path: release_out
 
       - name: Download published Release APK (when skip_apk_build=true)
         if: ${{ inputs.skip_apk_build == true }}
         env:
           GH_TOKEN: ${{ github.token }}
-          VER_NAME: ${{ inputs.version_name || '4.0.10' }}
+          VER_NAME: ${{ inputs.version_name || '4.0.11' }}
         run: |
           mkdir -p release_out
           gh release download "v${VER_NAME}" \
@@ -363,7 +363,7 @@ jobs:
       - name: Run Android 14 Emulator & Capture 30+ Screenshots
         uses: reactivecircus/android-emulator-runner@v2
         env:
-          FDB_APK_PATH: release_out/FaDianBao-Android-${{ inputs.version_name || '4.0.10' }}.apk
+          FDB_APK_PATH: release_out/FaDianBao-Android-${{ inputs.version_name || '4.0.11' }}.apk
           FDB_SCREENSHOT_DIR: emulator_screenshots
           FDB_CI_TEST_USER: ${{ secrets.FDB_CI_TEST_USER }}
           FDB_CI_TEST_PASS: ${{ secrets.FDB_CI_TEST_PASS }}
@@ -387,7 +387,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: android-v${{ inputs.version_name || '4.0.10' }}-screenshots
+          name: android-v${{ inputs.version_name || '4.0.11' }}-screenshots
           path: emulator_screenshots/*
           retention-days: 30
           if-no-files-found: warn

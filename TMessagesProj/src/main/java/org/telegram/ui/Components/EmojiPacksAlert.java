@@ -1468,10 +1468,11 @@ public class EmojiPacksAlert extends BottomSheet implements NotificationCenter.N
         }
         TLRPC.TL_messages_stickerSet stickerSet = customEmojiPacks.stickerSets.get(0);
         String stickersUrl;
+        String linkHost = MessagesController.getLinkHost(MessagesController.getInstance(currentAccount).linkPrefix);
         if (stickerSet.set != null && stickerSet.set.emojis) {
-            stickersUrl = "https://" + MessagesController.getInstance(currentAccount).linkPrefix + "/addemoji/" + stickerSet.set.short_name;
+            stickersUrl = "https://" + linkHost + "/addemoji/" + stickerSet.set.short_name;
         } else {
-            stickersUrl = "https://" + MessagesController.getInstance(currentAccount).linkPrefix + "/addstickers/" + stickerSet.set.short_name;
+            stickersUrl = "https://" + linkHost + "/addstickers/" + stickerSet.set.short_name;
         }
         if (id == 1) {
             Context context = null;

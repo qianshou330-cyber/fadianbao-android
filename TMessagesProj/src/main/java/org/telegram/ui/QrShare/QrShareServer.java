@@ -125,7 +125,8 @@ final class QrShareServer implements NotificationCenter.NotificationCenterDelega
         }
         if (user != null && user.phone != null && isPhonePublic(account)) {
             final String phone = user.phone.startsWith("+") ? user.phone : "+" + user.phone;
-            return new Link(prefix + phone, phone, false, false, true, userId, true);
+            final String hostPrefix = "https://" + MessagesController.getLinkHost(controller.linkPrefix) + "/";
+            return new Link(hostPrefix + phone, phone, false, false, true, userId, true);
         }
         final TLRPC.TL_exportedContactToken cached = controller.getCachedContactToken();
         // until a token comes, there is no code

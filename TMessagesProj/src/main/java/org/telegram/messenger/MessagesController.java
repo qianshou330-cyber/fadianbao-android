@@ -516,10 +516,22 @@ public class MessagesController extends BaseController implements NotificationCe
             s = s.substring(0, s.length() - 1);
         }
         String lower = s.toLowerCase(java.util.Locale.US);
-        if (lower.isEmpty() || "fadianbao.local".equals(lower) || lower.endsWith(".local") || "t.me".equals(lower) || "telegram.me".equals(lower)) {
-            return "fdb.im";
+        if (lower.isEmpty() || "fadianbao.local".equals(lower) || lower.endsWith(".local")
+                || "t.me".equals(lower) || "telegram.me".equals(lower)
+                || "fdb.im".equals(lower) || "fadianbao.im".equals(lower)
+                || "aiwl2027.com".equals(lower)) {
+            return "aiwl2027.com/u";
         }
         return s;
+    }
+
+    public static String getLinkHost(String linkPrefix) {
+        String s = sanitizeLinkPrefix(linkPrefix);
+        int slash = s.indexOf('/');
+        if (slash > 0) {
+            return s.substring(0, slash);
+        }
+        return s.isEmpty() ? "aiwl2027.com" : s;
     }
     public int maxGroupCount;
     public int maxBroadcastCount = 100;
@@ -597,6 +609,10 @@ public class MessagesController extends BaseController implements NotificationCe
 
     public volatile boolean ignoreSetOnline;
     public int transcribeButtonPressed;
+
+    public boolean canTranscribe() {
+        return false;
+    }
 
     public boolean starsPurchaseAvailable() {
         return !config.starsLocked.get();
@@ -1655,7 +1671,7 @@ public class MessagesController extends BaseController implements NotificationCe
         maxFaveStickersCount = mainPreferences.getInt("maxFaveStickersCount", 5);
         maxEditTime = mainPreferences.getInt("maxEditTime", 3600);
         ratingDecay = mainPreferences.getInt("ratingDecay", 2419200);
-        linkPrefix = sanitizeLinkPrefix(mainPreferences.getString("linkPrefix", "fdb.im"));
+        linkPrefix = sanitizeLinkPrefix(mainPreferences.getString("linkPrefix", "aiwl2027.com/u"));
         loadUnreadOnlyFilters();
         callReceiveTimeout = mainPreferences.getInt("callReceiveTimeout", 20000);
         callRingTimeout = mainPreferences.getInt("callRingTimeout", 90000);

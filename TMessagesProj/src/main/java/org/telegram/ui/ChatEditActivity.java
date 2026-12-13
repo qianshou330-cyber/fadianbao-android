@@ -1374,20 +1374,20 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
             editIntroCell = new TextCell(context);
             ThemeBind.selectorBackground(editIntroCell, Theme.getSelectorDrawable(false), null, ThemeBind.of(Theme.key_listSelector));
             editIntroCell.setTextAndIcon(getString(R.string.BotEditIntro), R.drawable.msg_log, true);
+            editIntroCell.setVisibility(View.GONE);
             infoContainer.addView(editIntroCell, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
-            editIntroCell.setOnClickListener(v -> Browser.openUrl(v.getContext(), "https://t.me/BotFather?start=" + getActiveUsername(currentUser) + "-intro"));
 
             editCommandsCell = new TextCell(context);
             ThemeBind.selectorBackground(editCommandsCell, Theme.getSelectorDrawable(false), null, ThemeBind.of(Theme.key_listSelector));
             editCommandsCell.setTextAndIcon(getString(R.string.BotEditCommands), R.drawable.msg_media, true);
+            editCommandsCell.setVisibility(View.GONE);
             infoContainer.addView(editCommandsCell, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
-            editCommandsCell.setOnClickListener(v -> Browser.openUrl(v.getContext(), "https://t.me/BotFather?start=" + getActiveUsername(currentUser) + "-commands"));
 
             changeBotSettingsCell = new TextCell(context);
             ThemeBind.selectorBackground(changeBotSettingsCell, Theme.getSelectorDrawable(false), null, ThemeBind.of(Theme.key_listSelector));
             changeBotSettingsCell.setTextAndIcon(getString(R.string.BotChangeSettings), R.drawable.msg_bot, true);
+            changeBotSettingsCell.setVisibility(View.GONE);
             infoContainer.addView(changeBotSettingsCell, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
-            changeBotSettingsCell.setOnClickListener(v -> Browser.openUrl(v.getContext(), "https://t.me/BotFather?start=" + getActiveUsername(currentUser)));
         }
 
         if (currentChat != null) {
@@ -1402,24 +1402,7 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
             }
         } else if (currentUser != null) {
             botInfoCell = new TextInfoPrivacyCell(context, 12, resourceProvider);
-            String str = getString(R.string.BotManageInfo);
-            SpannableString span = SpannableString.valueOf(str);
-            int index = str.indexOf("@BotFather");
-            if (index != -1) {
-                span.setSpan(new ClickableSpan() {
-                    @Override
-                    public void onClick(@NonNull View widget) {
-                        Browser.openUrl(widget.getContext(), "https://t.me/BotFather");
-                    }
-
-                    @Override
-                    public void updateDrawState(TextPaint ds) {
-                        super.updateDrawState(ds);
-                        ds.setUnderlineText(false);
-                    }
-                }, index, index + 10, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            }
-            botInfoCell.setText(span);
+            botInfoCell.setText(getString(R.string.BotManageInfo));
             linearLayout1.addView(botInfoCell, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
             verifyCell = new TextCell(context);
@@ -1657,7 +1640,7 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
 
             publicLinkCell.setTextAndValueAndIcon(getString(R.string.BotPublicLinks), LocaleController.formatString(R.string.BotPublicLinksCount, usernamesActive, currentUser.usernames.size()), R.drawable.msg_link2, true);
         } else {
-            publicLinkCell.setTextAndValueAndIcon(getString(R.string.BotPublicLink), "t.me/" + currentUser.username, R.drawable.msg_link2, true);
+            publicLinkCell.setTextAndValueAndIcon(getString(R.string.BotPublicLink), getMessagesController().linkPrefix + "/" + currentUser.username, R.drawable.msg_link2, true);
         }
     }
 
