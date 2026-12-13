@@ -4395,7 +4395,7 @@ public class AndroidUtilities {
             if (realMimeType != null && realMimeType.equals("application/vnd.android.package-archive")) {
                 if (restrict) return true;
                 try {
-                    Toast.makeText(activity, "出于安全合规保护，不支持在应用内直接安装安装包，请前往官网获取更新", Toast.LENGTH_LONG).show();
+                    android.widget.Toast.makeText(activity, "出于安全合规保护，不支持在应用内直接安装安装包，请前往官网获取更新", android.widget.Toast.LENGTH_LONG).show();
                 } catch (Throwable ignored) {
                 }
                 return true;
