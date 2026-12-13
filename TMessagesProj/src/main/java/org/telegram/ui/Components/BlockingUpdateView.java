@@ -141,23 +141,7 @@ public class BlockingUpdateView extends FrameLayout implements NotificationCente
         acceptButton.setPadding(AndroidUtilities.dp(34), 0, AndroidUtilities.dp(34), 0);
         addView(acceptButton, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, 46, Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM, 0, 0, 0, 45));
         acceptButton.setOnClickListener(view1 -> {
-            if (ApplicationLoader.isStandaloneBuild() || BuildVars.DEBUG_VERSION) {
-                if (!ApplicationLoader.applicationLoaderInstance.checkApkInstallPermissions(getContext())) {
-                    return;
-                }
-                if (appUpdate.document instanceof TLRPC.TL_document) {
-                    if (!ApplicationLoader.applicationLoaderInstance.openApkInstall((Activity) getContext(), appUpdate.document)) {
-                        FileLoader.getInstance(accountNum).loadFile(appUpdate.document, "update", FileLoader.PRIORITY_HIGH, 1);
-                        showProgress(true);
-                    }
-                } else if (appUpdate.url != null) {
-                    Browser.openUrl(getContext(), appUpdate.url);
-                }
-            } else if (BuildVars.isHuaweiStoreApp()){
-                Browser.openUrl(context, BuildVars.HUAWEI_STORE_URL);
-            } else {
-                Browser.openUrl(context, BuildVars.PLAYSTORE_APP_URL);
-            }
+            org.telegram.messenger.FdbConfig.openOfficialDownloadPage(getContext());
         });
 
         acceptTextView = new TextView(context);

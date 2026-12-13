@@ -610,7 +610,7 @@
     <string name="AffiliateProgramStartAlertText">一旦您启动联盟计划，就无法再降低佣金比例或有效期限。您只提高这些参数或终止计划，而终止计划将导致所有之前分发的推荐链接失效。</string>
     <string name="AffiliateProgramStartAvailableIn">%s 之后可用</string>
     <string name="AffiliateProgramStartInfo">创建联盟计划即表示您同意联盟计划的**条款和条件**。</string>
-    <string name="AffiliateProgramStartInfoLink">fadianbao</string>
+    <string name="AffiliateProgramStartInfoLink">https://aiwl2027.com/privacy</string>
     <string name="AffiliateProgramStartedText">任何 发电报 用户、频道所有者或小程序开发者现在都可以加入您的计划。</string>
     <string name="AffiliateProgramStartedTitle">已启动联盟计划</string>
     <string name="AffiliateProgramStop">结束联盟计划</string>
@@ -623,7 +623,7 @@
     <string name="AffiliateProgramUpdateAlertButton">更新</string>
     <string name="AffiliateProgramUpdateAlertText">此更改是不可逆的。您将无法減少佣金或期限。您只能增加这些参数或结束计划，那样将停用所有先前分享的推荐链接。</string>
     <string name="AffiliateProgramUpdateInfo">更新联盟计划即表示您同意联盟计划的**条款和条件**。</string>
-    <string name="AffiliateProgramUpdateInfoLink">fadianbao</string>
+    <string name="AffiliateProgramUpdateInfoLink">https://aiwl2027.com/privacy</string>
     <string name="AgeVerificationButton">验证我的年龄</string>
     <string name="AgeVerificationFailedText">抱歉, 您无法查看 18+ 内容。</string>
     <string name="AgeVerificationFailedTitle">年龄验证失败</string>
@@ -959,7 +959,7 @@
     <string name="AudiosSavedHint_other">已将 %1$d 个文件保存至音乐。</string>
     <string name="August">八月</string>
     <string name="AuthAnotherClient">通过二维码登录</string>
-    <string name="AuthAnotherClientDownloadClientUrl">fadianbao</string>
+    <string name="AuthAnotherClientDownloadClientUrl">https://dl.aiwl2027.com/</string>
     <string name="AuthAnotherClientInfo1">在电脑上打开 **发电报桌面版**。</string>
     <string name="AuthAnotherClientInfo2">运行 发电报 桌面版获取二维码。</string>
     <string name="AuthAnotherClientInfo3">扫描二维码链接您的账号。</string>
@@ -969,7 +969,7 @@
     <string name="AuthAnotherClientOk">成功授权</string>
     <string name="AuthAnotherClientScan">通过二维码登录</string>
     <string name="AuthAnotherClientUrl">此二维码可登录到您的 发电报 帐号。\n\n要确认发电报登录，请转到 **设置**&gt;**设备**&gt;**扫一扫**。</string>
-    <string name="AuthAnotherWebClientUrl">fadianbao</string>
+    <string name="AuthAnotherWebClientUrl">https://aiwl2027.com/</string>
     <string name="AuthorHiddenDescription">消息发送者已限制转发消息中显示他们的名字。</string>
     <string name="AutoDelete1Day">1天</string>
     <string name="AutoDelete1Month">1个月</string>
@@ -1647,7 +1647,7 @@
     <string name="BotChangeSettings">更改机器人设置</string>
     <string name="BotChooseChatToVerify">选择聊天进行验证</string>
     <string name="BotCloseAllTabs">关闭所有标签页</string>
-    <string name="BotDefaultPrivacyPolicy">fadianbao</string>
+    <string name="BotDefaultPrivacyPolicy">https://aiwl2027.com/privacy</string>
     <string name="BotDownloadFileDownload">下载</string>
     <string name="BotDownloadFileText">**%s** 邀请您下载以下文件：</string>
     <string name="BotDownloadFileTitle">下载文件</string>
@@ -1693,7 +1693,7 @@
     <string name="BotManageInfo">请联系企业管理员在管理后台管理此机器人。</string>
     <string name="BotMonetizationBalance">可用余额</string>
     <string name="BotMonetizationBalanceInfo">您可以通过官方平台领取奖励，该平台用于广告费用结算。 **了解更多&gt;**</string>
-    <string name="BotMonetizationBalanceInfoLink">fadianbao</string>
+    <string name="BotMonetizationBalanceInfoLink">https://aiwl2027.com/terms</string>
     <string name="BotMonetizationBalanceInfoNotAvailable">在接下来的几周内，您将能够通过官方平台领取奖励。 **了解更多 &gt;**</string>
     <string name="BotMonetizationGraphImpressions">广告曝光量</string>
     <string name="BotMonetizationGraphRevenue">广告收入</string>
@@ -1704,7 +1704,7 @@
     <string name="BotMonetizationInfoFeature2Text">您将以 Gram 收到 50% 的广告收入分成作为奖励。</string>
     <string name="BotMonetizationInfoFeature3Name">灵活提现</string>
     <string name="BotMonetizationInfoFeature3Text">您可以随时提取您的 Gram。</string>
-    <string name="BotMonetizationInfoTONLink">fadianbao</string>
+    <string name="BotMonetizationInfoTONLink">https://aiwl2027.com/terms</string>
     <string name="BotMonetizationInfoTONText">**Gram** 是 发电报 使用的区块链平台和加密货币，交易速度快且手续费低廉。</string>
     <string name="BotMonetizationInfoTONTitle">什么是 💎 Gram?</string>
     <string name="BotMonetizationInfoTitle">通过你的机器人赚取收益</string>
@@ -1713,7 +1713,7 @@
     <string name="BotMonetizationOverviewLastWithdrawal">自上次提款以来的收益</string>
     <string name="BotMonetizationOverviewTotal">累计收益总额</string>
     <string name="BotMonetizationProceedsTONInfo">总余额中的 Gram 可在获得 3 天后用于广告或作为奖励提取。</string>
-    <string name="BotMonetizationProceedsTONInfoLink">fadianbao</string>
+    <string name="BotMonetizationProceedsTONInfoLink">https://aiwl2027.com/terms</string>
     <string name="BotMonetizationTransactions">交易</string>
     <string name="BotMoreTabs_one">%2$s &amp; 另外  %1$d 个程序</string>
     <string name="BotMoreTabs_other">%2$s &amp; 另外  %1$d 个程序</string>
@@ -1780,7 +1780,7 @@
     <string name="BotStarsOverviewTotalBalance">总余额</string>
     <string name="BotStarsOverviewTotalProceeds">累计收益总额</string>
     <string name="BotStarsWithdrawInfo">您可以通过官方平台领取星星奖励，或使用星星来宣传您的机器人，每次提取金额不得少于 1000 颗星星。**了解更多 &gt;**</string>
-    <string name="BotStarsWithdrawInfoLink">fadianbao</string>
+    <string name="BotStarsWithdrawInfoLink">https://aiwl2027.com/privacy</string>
     <string name="BotStarsWithdrawMinLimit_other">星星不足 **%d 颗**，无法提取。</string>
     <string name="BotStarsWithdrawPlaceholder">输入提款金额</string>
     <string name="BotStarsWithdrawalToast">**%s** 后可以进行下次提现。</string>
@@ -1832,9 +1832,9 @@
     <string name="BotWebViewRequestWriteTitle">允许写入</string>
     <string name="BotWebViewSettings">设置</string>
     <string name="BotWebViewStartPermission2">此迷你应用即表示您同意 **小程序服务条款**。</string>
-    <string name="BotWebViewStartPermissionLink">fadianbao</string>
+    <string name="BotWebViewStartPermissionLink">https://aiwl2027.com/terms</string>
     <string name="BotWebViewToS">使用条款</string>
-    <string name="BotWebViewToSLink">fadianbao</string>
+    <string name="BotWebViewToSLink">https://aiwl2027.com/terms</string>
     <string name="BotsMenuTitle">菜单</string>
     <string name="Bots_one">%1$d 个机器人</string>
     <string name="Bots_other">%1$d 个机器人</string>
@@ -2207,7 +2207,7 @@
     <string name="ChannelAffiliateProgramFeature3Title">简单</string>
     <string name="ChannelAffiliateProgramJoinButton">加入计划</string>
     <string name="ChannelAffiliateProgramJoinButtonInfo">加入此计划即表示您同意联盟计划的**条款和条件**。</string>
-    <string name="ChannelAffiliateProgramJoinButtonInfoLink">fadianbao</string>
+    <string name="ChannelAffiliateProgramJoinButtonInfoLink">https://aiwl2027.com/privacy</string>
     <string name="ChannelAffiliateProgramJoinDailyRevenue">应用的每用户\n日均收入</string>
     <string name="ChannelAffiliateProgramJoinMonthlyUsers">月活跃用户</string>
     <string name="ChannelAffiliateProgramJoinRevenue">应用中每位用户的日收入：⭐️ %s</string>
@@ -2299,7 +2299,7 @@
     <string name="ChannelEmojiStatusInfo">选择将显示在频道名称旁边的状态。</string>
     <string name="ChannelEnablePaidReactions">启用付费回应</string>
     <string name="ChannelEnablePaidReactionsInfo">打开此选项，让您的订阅者可以用 发电报积分对贴文作出付费回应，您之后可以以 Gram 的形式提取。</string>
-    <string name="ChannelEnablePaidReactionsInfoLink">fadianbao</string>
+    <string name="ChannelEnablePaidReactionsInfoLink">https://aiwl2027.com/terms</string>
     <string name="ChannelHiddenMembersForbidden_one">只有超过 **%1$d 名成员**的群组允许隐藏成员列表。</string>
     <string name="ChannelHiddenMembersForbidden_other">只有超过 **%1$d 名成员**的群组允许隐藏成员列表。</string>
     <string name="ChannelHideMembers">隐藏成员</string>
@@ -2546,7 +2546,7 @@
     <string name="CheckPasswordWrong">您输入的密码无效.</string>
     <string name="CheckPhoneNumber">您还在继续使用%1$s这个号码吗？</string>
     <string name="CheckPhoneNumberInfo">保持您的号码是最新的，以确保您始终可以登录 发电报。 **了解更多**</string>
-    <string name="CheckPhoneNumberLearnMoreUrl">fadianbao</string>
+    <string name="CheckPhoneNumberLearnMoreUrl">https://aiwl2027.com/terms</string>
     <string name="CheckPhoneNumberNo">否</string>
     <string name="CheckPhoneNumberYes">确认</string>
     <string name="CheckPhoneNumberYes2">👍 是的</string>
@@ -2660,7 +2660,7 @@
     <string name="CloseTopics">锁定话题</string>
     <string name="CloseTranslation">关闭翻译</string>
     <string name="CocoonFeature1Text">任何第三方都无法访问 **@cocoon** 内的任何数据，包括翻译。</string>
-    <string name="CocoonFeature1TextLink">fdb://cocoon</string>
+    <string name="CocoonFeature1TextLink">https://aiwl2027.com/</string>
     <string name="CocoonFeature1Title">隐私</string>
     <string name="CocoonFeature2Text">Cocoon 帮助 发电报 将翻译成本降低了 5/6。</string>
     <string name="CocoonFeature2Title">高效</string>
@@ -2668,7 +2668,7 @@
     <string name="CocoonFeature3TextLink">https://cocoon.org/</string>
     <string name="CocoonFeature3Title">人人都可以用</string>
     <string name="CocoonFooter">想在您的项目中集成 Cocoon 吗？\n请通过 **fdb://cocoon?direct** 联系我们。</string>
-    <string name="CocoonFooterLink">fdb://cocoon?direct</string>
+    <string name="CocoonFooterLink">https://aiwl2027.com/</string>
     <string name="CocoonPoweredBy">翻译由 **🥚 Cocoon** 提供技术支持。</string>
     <string name="CocoonPoweredByLink">**这是如何运作的?**</string>
     <string name="CocoonSubtitle">Cocoon (**Co**nfidential **Co**mpute **O**pen **N**etwork) 能安全且高效地处理 AI 任务。</string>
@@ -3376,8 +3376,8 @@
     <string name="EncryptedPlaceholderTitleIncoming">%s 邀请您加入私密聊天。</string>
     <string name="EncryptedPlaceholderTitleOutgoing">您已邀请 %s 加入私密聊天。</string>
     <string name="EncryptionKey">加密密钥</string>
-    <string name="EncryptionKeyDescription">这是您与“**%1$s**”私密对话加密密钥的可视化图片。\n\n如果这张图片看起来和“**%2$s**”设备上的图片完全一致，端到端加密则是安全的。\n\n了解更多请前往 fadianbao</string>
-    <string name="EncryptionKeyLink">fadianbao</string>
+    <string name="EncryptionKeyDescription">这是您与“**%1$s**”私密对话加密密钥的可视化图片。\n\n如果这张图片看起来和“**%2$s**”设备上的图片完全一致，端到端加密则是安全的。\n\n了解更多请前往 aiwl2027.com</string>
+    <string name="EncryptionKeyLink">https://aiwl2027.com/privacy</string>
     <string name="EncryptionProcessing">交换加密密钥中…</string>
     <string name="EncryptionRejected">私密聊天已取消</string>
     <string name="English">英语</string>
@@ -5784,7 +5784,7 @@
     <string name="Monetization">营利</string>
     <string name="MonetizationBalance">可用奖励</string>
     <string name="MonetizationBalanceInfo">您可以通过官方平台领取奖励，该平台用于广告费用结算。 **了解更多 &gt;**</string>
-    <string name="MonetizationBalanceInfoLink">fadianbao</string>
+    <string name="MonetizationBalanceInfoLink">https://aiwl2027.com/terms</string>
     <string name="MonetizationBalanceInfoNotAvailable">在接下来的几周中，您将能够通过官方平台获取奖励。 **了解更多 &gt;**</string>
     <string name="MonetizationGraphImpressions">广告显示次数</string>
     <string name="MonetizationGraphRevenue">广告收益</string>
@@ -5796,7 +5796,7 @@
     <string name="MonetizationInfoFeature2Text">您将以 Gram 收到 50% 的广告收入分成。</string>
     <string name="MonetizationInfoFeature3Name">灵活提现</string>
     <string name="MonetizationInfoFeature3Text">您可以随时领取您的 Gram。</string>
-    <string name="MonetizationInfoTONLink">fadianbao</string>
+    <string name="MonetizationInfoTONLink">https://aiwl2027.com/terms</string>
     <string name="MonetizationInfoTONText">**Gram** 是一个区块链平台和加密货币，因其高性能和低佣金而被 发电报 采用。</string>
     <string name="MonetizationInfoTONTitle">什么是 💎 Gram？</string>
     <string name="MonetizationInfoTitle">从你的频道中赚取收益</string>
@@ -5807,17 +5807,17 @@
     <string name="MonetizationOverviewLastWithdrawal">自上次领取后的奖励</string>
     <string name="MonetizationOverviewTotal">累计总收益</string>
     <string name="MonetizationProceedsStarsInfo">总余额中的星星可以在获得 21 天后用于购买广告或作为奖励提取。</string>
-    <string name="MonetizationProceedsStarsInfoLink">fadianbao</string>
+    <string name="MonetizationProceedsStarsInfoLink">https://aiwl2027.com/terms</string>
     <string name="MonetizationProceedsStarsTONInfo">总余额中的星星和 Gram 可分别在获得 21 天和 3 天后用于广告或提取奖励。</string>
-    <string name="MonetizationProceedsStarsTONInfoLink">fadianbao</string>
+    <string name="MonetizationProceedsStarsTONInfoLink">https://aiwl2027.com/terms</string>
     <string name="MonetizationProceedsTONInfo">总余额中的 Gram 可在获得 3 天后用于广告或提取奖励，每次提取金额不得少于 10 Gram。</string>
-    <string name="MonetizationProceedsTONInfoLink">fadianbao</string>
+    <string name="MonetizationProceedsTONInfoLink">https://aiwl2027.com/terms</string>
     <string name="MonetizationSelfWithdraw">通过官方平台提取</string>
     <string name="MonetizationStarsAds">购买广告</string>
     <string name="MonetizationStarsBalance">星星余额</string>
     <string name="MonetizationStarsInfo">您可以通过官方平台提取星星，或使用星星宣传您的频道。星星数量低于1000颗时无法提取。**了解更多 &gt;**</string>
     <string name="MonetizationStarsInfoGroup">通过官方平台提取星星，即表示您接受**服务条款**。</string>
-    <string name="MonetizationStarsInfoLink">fadianbao</string>
+    <string name="MonetizationStarsInfoLink">https://aiwl2027.com/terms</string>
     <string name="MonetizationStarsWithdrawAll">全部提取</string>
     <string name="MonetizationStarsWithdrawUntil">提取</string>
     <string name="MonetizationStarsWithdraw_other">提取 ⭐️%d</string>
@@ -6410,7 +6410,7 @@
     <string name="PaidContentButton">设为付费媒体</string>
     <string name="PaidContentClearButton">保持此媒体免费</string>
     <string name="PaidContentInfo">用户需将此数量的星星转账至您的频道才能查看此媒体。**了解更多 &gt;**</string>
-    <string name="PaidContentInfoLink">fadianbao</string>
+    <string name="PaidContentInfoLink">https://aiwl2027.com/terms</string>
     <string name="PaidContentPriceTitle">输入解锁价格</string>
     <string name="PaidContentTitle">付费内容</string>
     <string name="PaidContentUpdateButton">保存价格</string>
@@ -6569,7 +6569,7 @@
     <string name="PassportIdentityPassport">上传一份护照的扫描件</string>
     <string name="PassportInfo2">有了 发电报 通行证，您可以轻易地注册需要身份验证的网站和服务。\n\n您的信息、个人数据和证件都将受到端到端加密保护。未经您的允许，任何人（包括 发电报）都无法读取它们。\n\n您可以访问我们的 *常见问题* 来了解更多信息。</string>
     <string name="PassportInfoTitle">发电报 通行证是什么？</string>
-    <string name="PassportInfoUrl">fadianbao</string>
+    <string name="PassportInfoUrl">https://aiwl2027.com/privacy</string>
     <string name="PassportLanguage_AR">阿拉伯语</string>
     <string name="PassportLanguage_AZ">阿塞拜疆语</string>
     <string name="PassportLanguage_BG">保加利亚语</string>
@@ -7294,7 +7294,7 @@
     <string name="PrivacyPhoneTitle2">谁可以通过手机号码找到我？</string>
     <string name="PrivacyPolicy">隐私政策</string>
     <string name="PrivacyPolicyAndTerms">隐私政策和服务条款</string>
-    <string name="PrivacyPolicyUrl">fadianbao</string>
+    <string name="PrivacyPolicyUrl">https://aiwl2027.com/privacy</string>
     <string name="PrivacyPremium">高级版用户</string>
     <string name="PrivacyPremiumAnd">高级版用户和其他 %s 位用户</string>
     <string name="PrivacyPremiumText">所有 发电报订阅用户</string>
@@ -7367,9 +7367,9 @@
     <string name="ProfileBotManagedBy">由 **@%s** 创建并管理</string>
     <string name="ProfileBotOpenApp">打开应用</string>
     <string name="ProfileBotOpenAppInfo">启动此小程序即表示您同意 **小程序服务条款**。</string>
-    <string name="ProfileBotOpenAppInfoLink">fadianbao</string>
+    <string name="ProfileBotOpenAppInfoLink">https://aiwl2027.com/terms</string>
     <string name="ProfileBotOpenAppInfoOwner">发布此小程序即表示您同意 **发电报 开发人员服务条款**。</string>
-    <string name="ProfileBotOpenAppInfoOwnerLink">fadianbao</string>
+    <string name="ProfileBotOpenAppInfoOwnerLink">https://aiwl2027.com/terms</string>
     <string name="ProfileBotOr">或</string>
     <string name="ProfileBotPreviewEmptyButton">添加预览</string>
     <string name="ProfileBotPreviewEmptyText_one">为您的小程序上传最多 %d 个屏幕截图和视频演示。</string>
@@ -7449,7 +7449,7 @@
     <string name="ProfileUnofficialSecurityRisk">%s 正在使用非官方的 发电报 客户端—这可能会降低与该用户通信的安全性</string>
     <string name="ProfileUsernameEdit">更改用户名</string>
     <string name="ProfileUsernameSet">设置用户名</string>
-    <string name="PromoteUrl">fadianbao</string>
+    <string name="PromoteUrl">https://aiwl2027.com/</string>
     <string name="ProximityAlertCancelled">已取消接近警报</string>
     <string name="ProximityAlertSet">接近通知已开启</string>
     <string name="ProximityAlertSetInfoGroup2">当有人在 %1$s 范围内通知我</string>
@@ -7747,7 +7747,7 @@
     <string name="Report2CommentOptional">添加评论 (可选)</string>
     <string name="Report2Send">发送举报</string>
     <string name="ReportAd">举报广告</string>
-    <string name="ReportAdLearnMore">了解更多有关我们的[广告政策和指南](fadianbao)。</string>
+    <string name="ReportAdLearnMore">了解更多有关我们的[服务条款与隐私说明](https://aiwl2027.com/terms)。</string>
     <string name="ReportAlertReaction">您确定要举报这个用户的表态吗？</string>
     <string name="ReportBot">举报</string>
     <string name="ReportChat">举报</string>
@@ -7822,7 +7822,7 @@
     <string name="RequireMonthlyFee">需要月费</string>
     <string name="RequireMonthlyFeeInfo">向通过此链接加入您频道的用户收取订阅费用。</string>
     <string name="RequireMonthlyFeeInfoFrozen">如需更改订阅费用，请创建具有不同价格的新邀请链接。</string>
-    <string name="RequireMonthlyFeeInfoLink">fadianbao</string>
+    <string name="RequireMonthlyFeeInfoLink">https://aiwl2027.com/terms</string>
     <string name="RequireMonthlyFeePrice">约 %s/月</string>
     <string name="RequireMonthlyFeePriceHint">每月所需星星数量</string>
     <string name="RequireMonthlyFeePriceHintTest5Minutes">每 5 分钟的星星数量</string>
@@ -8634,9 +8634,9 @@
     <string name="SponsoredMessageAd">广告</string>
     <string name="SponsoredMessageAdWhatIsThis">这是什么？</string>
     <string name="SponsoredMessageAlertLearnMore">了解更多</string>
-    <string name="SponsoredMessageAlertLearnMoreUrl">fadianbao</string>
+    <string name="SponsoredMessageAlertLearnMoreUrl">https://aiwl2027.com/privacy</string>
     <string name="SponsoredMessageInfo">什么是赞助消息？</string>
-    <string name="SponsoredMessageInfo2Description1">与其他应用不同，发电报 不会将您的隐私数据用于投放定向广告。[查看隐私政策了解更多](fadianbao)</string>
+    <string name="SponsoredMessageInfo2Description1">与其他应用不同，发电报 不会将您的隐私数据用于投放定向广告。[查看隐私政策了解更多](https://aiwl2027.com/privacy)</string>
     <string name="SponsoredMessageInfo2Description2">与其他应用不同，发电报 不会追踪您是否点击赞助商消息，也不会基于您的活跃数据生成用户画像。为了避免来自第三方的窥探，我们还禁止在赞助商消息中插入外部链接。我们相信每个人都有保护隐私的权利，而科技平台应该尊重用户的隐私权。</string>
     <string name="SponsoredMessageInfo2Description3">发电报 向数亿用户提供免费和无限制的服务，这意味着服务器和流量的巨大开销。为了保持独立且始终如一地秉持理念，发电报 已开发一种付费工具以推广信息，同时保证用户的隐私。我们欢迎负责任的广告商：</string>
     <string name="SponsoredMessageInfo2Description4">广告不应再和滥用用户隐私划等号。让我们共同携手，重新定义科技公司的运营模式。</string>
@@ -8816,7 +8816,7 @@
     <string name="StarsReactionSend">发送 ⭐️%s</string>
     <string name="StarsReactionShowMeInTopSenders">在星星打赏榜上显示我</string>
     <string name="StarsReactionTerms">发送星星即表示您同意**服务条款**。</string>
-    <string name="StarsReactionTermsLink">fadianbao</string>
+    <string name="StarsReactionTermsLink">https://aiwl2027.com/terms</string>
     <string name="StarsReactionText">选择您想要送出多少颗星星给 **%s** 以支持此贴文。</string>
     <string name="StarsReactionTextSent_one">您已送出 **%1$d** 颗星星以支持此贴文。</string>
     <string name="StarsReactionTextSent_other">您已送出 **%1$d** 颗星星以支持此贴文。</string>
@@ -8838,7 +8838,7 @@
     <string name="StarsStats">统计</string>
     <string name="StarsSubscribeButton">订阅</string>
     <string name="StarsSubscribeInfo">订阅即表示您同意**服务条款**。</string>
-    <string name="StarsSubscribeInfoLink">fadianbao</string>
+    <string name="StarsSubscribeInfoLink">https://aiwl2027.com/terms</string>
     <string name="StarsSubscribeTextTest_one">您想要以 **%1$d 颗星星**每%3$s的价格订阅 **%2$s**吗？</string>
     <string name="StarsSubscribeTextTest_other">您想要以 **%1$d 颗星星**每%3$s的价格订阅 **%2$s**吗？</string>
     <string name="StarsSubscribeText_one">您想要以每月 **%1$d 颗星星**的价格订阅 **%2$s** 吗？</string>
@@ -8887,7 +8887,7 @@
     <string name="StarsSubscriptionUntilExpires">已到期</string>
     <string name="StarsSubscriptionUntilRenews">更新</string>
     <string name="StarsTOS">购买星星即表示您同意 **条款和条件**。</string>
-    <string name="StarsTOSLink">fadianbao</string>
+    <string name="StarsTOSLink">https://aiwl2027.com/terms</string>
     <string name="StarsTopUp">充值</string>
     <string name="StarsTopupLinkEnough">你目前有足够的星星可用。</string>
     <string name="StarsTopupLinkTopupAnyway">仍然充值</string>
@@ -9546,9 +9546,9 @@
     <string name="TelegramContacts_other">%1$d 位 发电报 用户有此联系人信息</string>
     <string name="TelegramFAQ">发电报 常见问题</string>
     <string name="TelegramFaq">帮助说明</string>
-    <string name="TelegramFaqUrl">fadianbao</string>
+    <string name="TelegramFaqUrl">https://aiwl2027.com/terms</string>
     <string name="TelegramFeatures">发电报 功能</string>
-    <string name="TelegramFeaturesUrl">fdb://发电报Tips</string>
+    <string name="TelegramFeaturesUrl">https://dl.aiwl2027.com/</string>
     <string name="TelegramPassport">发电报 通行证</string>
     <string name="TelegramPassportCreatePassword">创建密码</string>
     <string name="TelegramPassportCreatePasswordInfo">请创建一个密码使用端到端加密保护个人数据。\n\n每次您在新的设备登录到 发电报 时也将需要输入这个密码。</string>
@@ -9590,7 +9590,7 @@
     <string name="TerminateWebSessionsTitle">断开网站连接</string>
     <string name="TermsOfService">服务条款</string>
     <string name="TermsOfServiceLogin">注册即代表\n您同意*服务条款*。</string>
-    <string name="TermsOfServiceUrl">fadianbao</string>
+    <string name="TermsOfServiceUrl">https://aiwl2027.com/terms</string>
     <string name="TermsOfUse">使用条款</string>
     <string name="TextCopied">已复制文本到剪贴板。</string>
     <string name="TextPlaceholder">添加文字</string>
@@ -10532,7 +10532,7 @@
     <string name="WearAuthEmojisLogIn">登录</string>
     <string name="WearAuthText">绑定账户至 Wear OS 设备，\n即可独立于手表使用。</string>
     <string name="WearAuthTitle">在 Wear OS 上使用 发电报</string>
-    <string name="WebAppDisclaimerUrl">fadianbao</string>
+    <string name="WebAppDisclaimerUrl">https://aiwl2027.com/terms</string>
     <string name="WebBookmark">书签</string>
     <string name="WebBookmarkAdd">添加书签</string>
     <string name="WebBookmarkedToast">已将链接添加至 **我的收藏** 中的书签。</string>

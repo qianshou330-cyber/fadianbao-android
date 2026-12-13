@@ -66,6 +66,47 @@ public class FileLog {
     private final static String tag = "tmessages";
     private final static String mtproto_tag = "MTProto";
 
+    private static final int MAX_RECENT_DIAGNOSTIC_ERRORS = 50;
+    private static final java.util.ArrayDeque<String> RECENT_REDACTED_ERRORS = new java.util.ArrayDeque<>(MAX_RECENT_DIAGNOSTIC_ERRORS);
+    private static final java.util.regex.Pattern SENSITIVE_PARAM_PATTERN = java.util.regex.Pattern.compile(
+            "(?i)([?&#;\\s]|^)(sig|token|access_token|refresh_token|auth_token|tgWebAppData|password|passwd|secret|phone|phone_number)=([^&\\s#\"',;]+)"
+    );
+    private static final java.util.regex.Pattern BEARER_PATTERN = java.util.regex.Pattern.compile(
+            "(?i)(Bearer\\s+)[A-Za-z0-9._~+/=-]+"
+    );
+
+    public static String redactSensitive(String raw) {
+        if (raw == null || raw.isEmpty() || BuildVars.DEBUG_PRIVATE_VERSION) {
+            return raw;
+        }
+        String sanitized = SENSITIVE_PARAM_PATTERN.matcher(raw).replaceAll("$1$2=[REDACTED]");
+        sanitized = BEARER_PATTERN.matcher(sanitized).replaceAll("$1[REDACTED]");
+        return sanitized;
+    }
+
+    public static void recordDiagnosticError(String entry) {
+        if (entry == null || entry.isEmpty()) {
+            return;
+        }
+        String clean = redactSensitive(entry);
+        if (clean.length() > 280) {
+            clean = clean.substring(0, 280) + "...";
+        }
+        String stamped = System.currentTimeMillis() + " " + clean;
+        synchronized (RECENT_REDACTED_ERRORS) {
+            while (RECENT_REDACTED_ERRORS.size() >= MAX_RECENT_DIAGNOSTIC_ERRORS) {
+                RECENT_REDACTED_ERRORS.removeFirst();
+            }
+            RECENT_REDACTED_ERRORS.addLast(stamped);
+        }
+    }
+
+    public static java.util.List<String> getRecentRedactedErrors() {
+        synchronized (RECENT_REDACTED_ERRORS) {
+            return new java.util.ArrayList<>(RECENT_REDACTED_ERRORS);
+        }
+    }
+
     private static volatile FileLog Instance = null;
     public static FileLog getInstance() {
         FileLog localInstance = Instance;
@@ -397,19 +438,23 @@ public class FileLog {
     }
 
     public static void e(final String message, final Throwable exception) {
+        final String safeMsg = redactSensitive(message);
+        recordDiagnosticError("E: " + safeMsg + (exception != null ? " (" + exception.getClass().getSimpleName() + ")" : ""));
         if (!BuildVars.LOGS_ENABLED) {
             return;
         }
         ensureInitied();
-        Log.e(tag, message, exception);
+        Log.e(tag, safeMsg, exception);
         if (getInstance().streamWriter != null) {
             getInstance().logQueue.postRunnable(() -> {
                 try {
-                    getInstance().streamWriter.write(getInstance().dateFormat.format(System.currentTimeMillis()) + " E/tmessages: " + message + "\n");
-                    getInstance().streamWriter.write(exception.toString());
-                    StackTraceElement[] stack = exception.getStackTrace();
-                    for (int a = 0; a < stack.length; a++) {
-                        getInstance().streamWriter.write(getInstance().dateFormat.format(System.currentTimeMillis()) + " E/tmessages: \tat " + stack[a] + "\n");
+                    getInstance().streamWriter.write(getInstance().dateFormat.format(System.currentTimeMillis()) + " E/tmessages: " + safeMsg + "\n");
+                    if (exception != null) {
+                        getInstance().streamWriter.write(redactSensitive(exception.toString()));
+                        StackTraceElement[] stack = exception.getStackTrace();
+                        for (int a = 0; a < stack.length; a++) {
+                            getInstance().streamWriter.write(getInstance().dateFormat.format(System.currentTimeMillis()) + " E/tmessages: \tat " + stack[a] + "\n");
+                        }
                     }
                     getInstance().streamWriter.flush();
                 } catch (Exception e) {
@@ -420,15 +465,17 @@ public class FileLog {
     }
 
     public static void e(final String message) {
+        final String safeMsg = redactSensitive(message);
+        recordDiagnosticError("E: " + safeMsg);
         if (!BuildVars.LOGS_ENABLED) {
             return;
         }
         ensureInitied();
-        Log.e(tag, message);
+        Log.e(tag, safeMsg);
         if (getInstance().streamWriter != null) {
             getInstance().logQueue.postRunnable(() -> {
                 try {
-                    getInstance().streamWriter.write(getInstance().dateFormat.format(System.currentTimeMillis()) + " E/tmessages: " + message + "\n");
+                    getInstance().streamWriter.write(getInstance().dateFormat.format(System.currentTimeMillis()) + " E/tmessages: " + safeMsg + "\n");
                     getInstance().streamWriter.flush();
                 } catch (Exception e) {
                     e.printStackTrace();
@@ -442,13 +489,16 @@ public class FileLog {
     }
 
     public static void e(final Throwable e, boolean logToAppCenter) {
+        if (e != null) {
+            recordDiagnosticError("E: " + e.getClass().getSimpleName() + ": " + redactSensitive(e.getMessage()));
+        }
         if (!BuildVars.LOGS_ENABLED) {
             return;
         }
         if (BuildVars.DEBUG_VERSION && needSent(e) && logToAppCenter) {
             AndroidUtilities.appCenterLog(e);
         }
-        if (BuildVars.DEBUG_VERSION && e.getMessage() != null && e.getMessage().contains("disk image is malformed") && !databaseIsMalformed) {
+        if (BuildVars.DEBUG_PRIVATE_VERSION && e.getMessage() != null && e.getMessage().contains("disk image is malformed") && !databaseIsMalformed) {
             FileLog.d("copy malformed files");
             databaseIsMalformed = true;
             File filesDir = ApplicationLoader.getFilesDirFixed();
@@ -468,14 +518,14 @@ public class FileLog {
         if (getInstance().streamWriter != null) {
             getInstance().logQueue.postRunnable(() -> {
                 try {
-                    getInstance().streamWriter.write(getInstance().dateFormat.format(System.currentTimeMillis()) + " E/tmessages: " + e + "\n");
+                    getInstance().streamWriter.write(getInstance().dateFormat.format(System.currentTimeMillis()) + " E/tmessages: " + redactSensitive(String.valueOf(e)) + "\n");
                     StackTraceElement[] stack = e.getStackTrace();
                     for (int a = 0; a < stack.length; a++) {
                         getInstance().streamWriter.write(getInstance().dateFormat.format(System.currentTimeMillis()) + " E/tmessages: \tat " + stack[a] + "\n");
                     }
                     Throwable cause = e.getCause();
                     if (cause != null) {
-                        getInstance().streamWriter.write(getInstance().dateFormat.format(System.currentTimeMillis()) + " E/tmessages: Caused by " + cause + "\n");
+                        getInstance().streamWriter.write(getInstance().dateFormat.format(System.currentTimeMillis()) + " E/tmessages: Caused by " + redactSensitive(String.valueOf(cause)) + "\n");
                         stack = cause.getStackTrace();
                         for (int a = 0; a < stack.length; a++) {
                             getInstance().streamWriter.write(getInstance().dateFormat.format(System.currentTimeMillis()) + " E/tmessages: \tat " + stack[a] + "\n");
@@ -526,6 +576,9 @@ public class FileLog {
     }
 
     public static void fatal(final Throwable e, boolean logToAppCenter) {
+        if (e != null) {
+            recordDiagnosticError("FATAL: " + e.getClass().getSimpleName() + ": " + redactSensitive(e.getMessage()));
+        }
         if (!BuildVars.LOGS_ENABLED) {
             return;
         }
@@ -540,14 +593,14 @@ public class FileLog {
         if (getInstance().streamWriter != null) {
             getInstance().logQueue.postRunnable(() -> {
                 try {
-                    getInstance().streamWriter.write(getInstance().dateFormat.format(System.currentTimeMillis()) + " FATAL/tmessages: " + e + "\n");
+                    getInstance().streamWriter.write(getInstance().dateFormat.format(System.currentTimeMillis()) + " FATAL/tmessages: " + redactSensitive(String.valueOf(e)) + "\n");
                     StackTraceElement[] stack = e.getStackTrace();
                     for (int a = 0; a < stack.length; a++) {
                         getInstance().streamWriter.write(getInstance().dateFormat.format(System.currentTimeMillis()) + " FATAL/tmessages: \tat " + stack[a] + "\n");
                     }
                     Throwable cause = e.getCause();
                     if (cause != null) {
-                        getInstance().streamWriter.write(getInstance().dateFormat.format(System.currentTimeMillis()) + " E/tmessages: Caused by " + cause + "\n");
+                        getInstance().streamWriter.write(getInstance().dateFormat.format(System.currentTimeMillis()) + " E/tmessages: Caused by " + redactSensitive(String.valueOf(cause)) + "\n");
                         stack = cause.getStackTrace();
                         for (int a = 0; a < stack.length; a++) {
                             getInstance().streamWriter.write(getInstance().dateFormat.format(System.currentTimeMillis()) + " E/tmessages: \tat " + stack[a] + "\n");
@@ -581,12 +634,13 @@ public class FileLog {
         if (!BuildVars.LOGS_ENABLED) {
             return;
         }
+        final String safeMsg = redactSensitive(message);
         ensureInitied();
-        Log.d(tag, message);
+        Log.d(tag, safeMsg);
         if (getInstance().streamWriter != null) {
             getInstance().logQueue.postRunnable(() -> {
                 try {
-                    getInstance().streamWriter.write(getInstance().dateFormat.format(System.currentTimeMillis()) + " D/tmessages: " + message + "\n");
+                    getInstance().streamWriter.write(getInstance().dateFormat.format(System.currentTimeMillis()) + " D/tmessages: " + safeMsg + "\n");
                     getInstance().streamWriter.flush();
                 } catch (Exception e) {
                     e.printStackTrace();
@@ -599,15 +653,17 @@ public class FileLog {
     }
 
     public static void w(final String message) {
+        final String safeMsg = redactSensitive(message);
+        recordDiagnosticError("W: " + safeMsg);
         if (!BuildVars.LOGS_ENABLED) {
             return;
         }
         ensureInitied();
-        Log.w(tag, message);
+        Log.w(tag, safeMsg);
         if (getInstance().streamWriter != null) {
             getInstance().logQueue.postRunnable(() -> {
                 try {
-                    getInstance().streamWriter.write(getInstance().dateFormat.format(System.currentTimeMillis()) + " W/tmessages: " + message + "\n");
+                    getInstance().streamWriter.write(getInstance().dateFormat.format(System.currentTimeMillis()) + " W/tmessages: " + safeMsg + "\n");
                     getInstance().streamWriter.flush();
                 } catch (Exception e) {
                     e.printStackTrace();

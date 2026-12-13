@@ -58,6 +58,7 @@ import java.net.IDN;
 import java.net.URISyntaxException;
 import java.net.URLEncoder;
 import java.util.List;
+import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -385,6 +386,20 @@ public class Browser {
         if (context == null || uri == null) {
             return;
         }
+        final String rawScheme = uri.getScheme() != null ? uri.getScheme().trim().toLowerCase(Locale.US) : "";
+        if ("javascript".equals(rawScheme) || "file".equals(rawScheme) || "data".equals(rawScheme)
+                || "content".equals(rawScheme) || "vbscript".equals(rawScheme)) {
+            FileLog.w("Browser: blocked unsafe URI scheme=" + rawScheme);
+            return;
+        }
+        if ("intent".equals(rawScheme)) {
+            Uri safeFallback = extractSafeIntentFallback(uri.toString());
+            if (safeFallback == null) {
+                FileLog.w("Browser: blocked intent:// URI without safe http/https/fdb browser_fallback_url");
+                return;
+            }
+            uri = safeFallback;
+        }
         FeedReports.pendingLink.opened(uri.toString()); // a chat's open_link, sent at the open
         if (!keepWebAuthTokens) {
             uri = withoutWebAuthTokens(uri);
@@ -523,11 +538,14 @@ public class Browser {
                 if (inappBrowser) {
                     if (!openInExternalApp(context, uri.toString(), allowIntent)) {
                         if (uri != null && uri.getScheme() != null && uri.getScheme().equalsIgnoreCase("intent")) {
-                            final Intent intent = Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME);
-                            final String fallbackUrl = intent.getStringExtra("browser_fallback_url");
-                            if (!TextUtils.isEmpty(fallbackUrl)) {
-                                uri = Uri.parse(fallbackUrl);
+                            Uri safeFallback = extractSafeIntentFallback(uri.toString());
+                            if (safeFallback == null) {
+                                return;
                             }
+                            uri = safeFallback;
+                        }
+                        if (!isSafeFallbackUrl(uri != null ? uri.toString() : null)) {
+                            return;
                         }
                         openInTelegramBrowser(context, uri.toString(), inCaseLoading);
                     }
@@ -538,6 +556,48 @@ public class Browser {
         } catch (Exception e) {
             FileLog.e(e);
         }
+    }
+
+    /**
+     * Strictly validate fallback/deeplink URLs to http, https, or fdb schemes only.
+     * Blocks javascript:, file:, intent:, data:, content:, etc.
+     */
+    public static boolean isSafeFallbackUrl(String url) {
+        if (TextUtils.isEmpty(url)) {
+            return false;
+        }
+        try {
+            Uri parsed = Uri.parse(url.trim());
+            if (parsed == null) {
+                return false;
+            }
+            String scheme = parsed.getScheme();
+            if (TextUtils.isEmpty(scheme)) {
+                return false;
+            }
+            String s = scheme.trim().toLowerCase(Locale.US);
+            if ("http".equals(s) || "https".equals(s)) {
+                return !TextUtils.isEmpty(parsed.getHost());
+            }
+            return "fdb".equals(s);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    public static Uri extractSafeIntentFallback(String intentUri) {
+        if (TextUtils.isEmpty(intentUri)) {
+            return null;
+        }
+        try {
+            final Intent intent = Intent.parseUri(intentUri, Intent.URI_INTENT_SCHEME);
+            final String fallbackUrl = intent.getStringExtra("browser_fallback_url");
+            if (isSafeFallbackUrl(fallbackUrl)) {
+                return Uri.parse(fallbackUrl.trim());
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
     }
 
     public static boolean openAsInternalIntent(Context context, String url) {
@@ -697,7 +757,7 @@ public class Browser {
 
         String[] browserPackageNames = null;
         try {
-            Intent browserIntent = new Intent(Intent.ACTION_VIEW, Uri.parse("http://www.google.com"));
+            Intent browserIntent = new Intent(Intent.ACTION_VIEW, Uri.parse("https://aiwl2027.com"));
             List<ResolveInfo> list = context.getPackageManager().queryIntentActivities(browserIntent, 0);
             if (list != null && !list.isEmpty()) {
                 browserPackageNames = new String[list.size()];

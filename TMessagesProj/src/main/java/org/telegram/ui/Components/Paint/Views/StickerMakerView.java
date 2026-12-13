@@ -46,7 +46,6 @@ import com.google.mlkit.vision.segmentation.subject.SubjectSegmenterOptions;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.Emoji;
-import org.telegram.messenger.EmuDetector;
 import org.telegram.messenger.FileLoader;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.ImageReceiver;
@@ -939,12 +938,6 @@ public class StickerMakerView extends FrameLayout implements NotificationCenter.
                 )
                 .build()
         );
-        if (EmuDetector.with(getContext()).detect()) {
-            ArrayList<SubjectMock> list = new ArrayList<>();
-            list.add(SubjectMock.mock(sourceBitmap));
-            whenDone.run(list);
-            return;
-        }
         InputImage inputImage = InputImage.fromBitmap(bitmap, orientation);
         segmenter.process(inputImage)
             .addOnSuccessListener(result -> {

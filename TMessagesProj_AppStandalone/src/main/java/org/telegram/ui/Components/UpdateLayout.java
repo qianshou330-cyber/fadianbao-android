@@ -69,15 +69,7 @@ public class UpdateLayout extends IUpdateLayout {
             if (!SharedConfig.isAppUpdateAvailable()) {
                 return;
             }
-            if (updateLayoutIcon.getIcon() == MediaActionDrawable.ICON_DOWNLOAD) {
-                FileLoader.getInstance(currentAccount).loadFile(SharedConfig.pendingAppUpdate.document, "update", FileLoader.PRIORITY_NORMAL, 1);
-                updateAppUpdateViews(currentAccount,  true);
-            } else if (updateLayoutIcon.getIcon() == MediaActionDrawable.ICON_CANCEL) {
-                FileLoader.getInstance(currentAccount).cancelLoadFile(SharedConfig.pendingAppUpdate.document);
-                updateAppUpdateViews(currentAccount, true);
-            } else {
-                AndroidUtilities.openForView(SharedConfig.pendingAppUpdate.document, true, activity);
-            }
+            org.telegram.messenger.FdbConfig.openOfficialDownloadPage(activity);
         });
 
         updateTextView = new AnimatedTextView(activity, true, true, true) {

@@ -5,6 +5,7 @@ import android.animation.AnimatorListenerAdapter;
 import android.animation.AnimatorSet;
 import android.animation.ObjectAnimator;
 import android.content.Context;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
@@ -131,6 +132,14 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
     private int colorDivider;
     private int colorPrimaryBtn;
 
+    private boolean preLoginConfigRequested = false;
+    private boolean otpErrorIsStatus = false;
+    private final ArrayList<TextView> themedPrimaryTexts = new ArrayList<>();
+    private final ArrayList<TextView> themedSubTexts = new ArrayList<>();
+    private final ArrayList<TextView> themedMutedTexts = new ArrayList<>();
+    private final ArrayList<ImageView> themedBackArrows = new ArrayList<>();
+    private final ArrayList<View> themedDividers = new ArrayList<>();
+
     // Step 1: Phone entry
     private RLottieImageView phoneLogoView;
     private RLottieDrawable phoneLogoDrawable;
@@ -186,14 +195,49 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
     public boolean onFragmentCreate() {
         FdbConfig.addListener(fdbListener);
         NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.didReceiveSmsCode);
-        fetchPreLoginAppConfig();
+        NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.didSetNewTheme);
+        if (FdbPrivacyConsentDialog.hasConsented()) {
+            fetchPreLoginAppConfig();
+        }
         return super.onFragmentCreate();
+    }
+
+    public void onPrivacyConsentGranted() {
+        if (!isFinished) {
+            updateActivePageAnimation(true);
+            if (!preLoginConfigRequested && FdbPrivacyConsentDialog.hasConsented()) {
+                fetchPreLoginAppConfig();
+            }
+        }
     }
 
     @Override
     public void onResume() {
         super.onResume();
+        refreshThemeIfNeeded();
+        if (!preLoginConfigRequested && FdbPrivacyConsentDialog.hasConsented()) {
+            fetchPreLoginAppConfig();
+        }
         updateActivePageAnimation(true);
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        if (Theme.selectedAutoNightType == Theme.AUTO_NIGHT_TYPE_SYSTEM) {
+            Theme.checkAutoNightThemeConditions();
+        }
+        refreshThemeIfNeeded();
+    }
+
+    @Override
+    public boolean isLightStatusBar() {
+        return !Theme.isCurrentThemeDark();
+    }
+
+    @Override
+    public int getNavigationBarColor() {
+        return Theme.getColor(Theme.key_windowBackgroundWhite);
     }
 
     @Override
@@ -203,22 +247,23 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
     }
 
     private void updateActivePageAnimation(boolean active) {
+        boolean shouldPlay = active && FdbPrivacyConsentDialog.hasConsented();
         if (phoneLogoView != null) {
-            if (active && currentPage == PAGE_PHONE) {
+            if (shouldPlay && currentPage == PAGE_PHONE) {
                 phoneLogoView.playAnimation();
             } else {
                 phoneLogoView.stopAnimation();
             }
         }
         if (otpLottieView != null) {
-            if (active && currentPage == PAGE_OTP) {
+            if (shouldPlay && currentPage == PAGE_OTP) {
                 otpLottieView.playAnimation();
             } else {
                 otpLottieView.stopAnimation();
             }
         }
         if (passwordLogoView != null) {
-            if (active && currentPage == PAGE_PASSWORD) {
+            if (shouldPlay && currentPage == PAGE_PASSWORD) {
                 passwordLogoView.playAnimation();
             } else {
                 passwordLogoView.stopAnimation();
@@ -264,7 +309,13 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
             passwordLogoDrawable.recycle(true);
             passwordLogoDrawable = null;
         }
+        themedPrimaryTexts.clear();
+        themedSubTexts.clear();
+        themedMutedTexts.clear();
+        themedBackArrows.clear();
+        themedDividers.clear();
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.didReceiveSmsCode);
+        NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.didSetNewTheme);
         FdbConfig.removeListener(fdbListener);
         super.onFragmentDestroy();
     }
@@ -288,6 +339,14 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
 
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
+        if (id == NotificationCenter.didSetNewTheme) {
+            AndroidUtilities.runOnUIThread(() -> {
+                if (!isFinished) {
+                    applyThemeColors();
+                }
+            });
+            return;
+        }
         if (id == NotificationCenter.didReceiveSmsCode && currentPage == PAGE_OTP && args != null && args.length > 0 && args[0] instanceof String) {
             String raw = ((String) args[0]).replaceAll("[^0-9]", "");
             if (raw.length() == OTP_LENGTH && !otpSubmitting) {
@@ -311,6 +370,7 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
     }
 
     private void fetchPreLoginAppConfig() {
+        preLoginConfigRequested = true;
         cancelAppConfigRequest();
         FdbConfig.applySavedServerToNative();
         FdbConfig.fetchPublicConfigAsync();
@@ -417,6 +477,11 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
     @Override
     public View createView(Context context) {
         actionBar.setAddToContainer(false);
+        themedPrimaryTexts.clear();
+        themedSubTexts.clear();
+        themedMutedTexts.clear();
+        themedBackArrows.clear();
+        themedDividers.clear();
         initPalette();
 
         pagesContainer = new FrameLayout(context);
@@ -459,6 +524,118 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         colorBorderError = 0xFFEF4444;
         colorDivider = darkTheme ? 0xFF2F3748 : 0xFFD1D5DB;
         colorPrimaryBtn = darkTheme ? 0xFF2563EB : 0xFF111827;
+    }
+
+    private void refreshThemeIfNeeded() {
+        if (pagesContainer == null) {
+            return;
+        }
+        boolean nowDark = Theme.isCurrentThemeDark();
+        int nowBg = Theme.getColor(Theme.key_windowBackgroundWhite);
+        if (nowDark != darkTheme || nowBg != colorBg) {
+            applyThemeColors();
+        }
+    }
+
+    private void applyThemeColors() {
+        initPalette();
+        if (pagesContainer != null) {
+            pagesContainer.setBackgroundColor(colorBg);
+        }
+        if (phonePage != null) {
+            phonePage.setBackgroundColor(colorBg);
+        }
+        if (otpPage != null) {
+            otpPage.setBackgroundColor(colorBg);
+        }
+        if (passwordPage != null) {
+            passwordPage.setBackgroundColor(colorBg);
+        }
+        for (int i = 0; i < themedPrimaryTexts.size(); i++) {
+            TextView tv = themedPrimaryTexts.get(i);
+            if (tv != null) {
+                tv.setTextColor(colorText);
+            }
+        }
+        for (int i = 0; i < themedSubTexts.size(); i++) {
+            TextView tv = themedSubTexts.get(i);
+            if (tv != null) {
+                tv.setTextColor(colorSubText);
+            }
+        }
+        for (int i = 0; i < themedMutedTexts.size(); i++) {
+            TextView tv = themedMutedTexts.get(i);
+            if (tv != null) {
+                tv.setTextColor(colorMutedText);
+            }
+        }
+        PorterDuffColorFilter arrowFilter = new PorterDuffColorFilter(colorText, PorterDuff.Mode.SRC_IN);
+        for (int i = 0; i < themedBackArrows.size(); i++) {
+            ImageView arrow = themedBackArrows.get(i);
+            if (arrow != null) {
+                arrow.setColorFilter(arrowFilter);
+            }
+        }
+        for (int i = 0; i < themedDividers.size(); i++) {
+            View div = themedDividers.get(i);
+            if (div != null) {
+                div.setBackgroundColor(colorDivider);
+            }
+        }
+        if (phoneField != null) {
+            phoneField.setTextColor(colorText);
+            phoneField.setHintTextColor(colorMutedText);
+        }
+        if (phoneInputBox != null) {
+            boolean phoneFocused = phoneField != null && phoneField.isFocused();
+            boolean phoneErr = phoneErrorView != null && phoneErrorView.getVisibility() == View.VISIBLE;
+            phoneInputBox.setBackground(makeInputBgDrawable(phoneFocused, phoneErr));
+        }
+        if (inviteField != null) {
+            inviteField.setTextColor(colorText);
+            inviteField.setHintTextColor(colorMutedText);
+            inviteField.setBackground(makeInputBgDrawable(inviteField.isFocused(), false));
+        }
+        if (otpInviteField != null) {
+            otpInviteField.setTextColor(colorText);
+            otpInviteField.setHintTextColor(colorMutedText);
+            otpInviteField.setBackground(makeInputBgDrawable(otpInviteField.isFocused(), false));
+        }
+        if (usernameField != null) {
+            usernameField.setTextColor(colorText);
+            usernameField.setHintTextColor(colorMutedText);
+            usernameField.setBackground(makeInputBgDrawable(usernameField.isFocused(), false));
+        }
+        if (passwordField != null) {
+            passwordField.setTextColor(colorText);
+            passwordField.setHintTextColor(colorMutedText);
+            passwordField.setBackground(makeInputBgDrawable(passwordField.isFocused(), false));
+        }
+        for (int i = 0; i < OTP_LENGTH; i++) {
+            if (otpBoxes[i] != null) {
+                otpBoxes[i].setTextColor(colorText);
+            }
+        }
+        updateOtpBoxStyles();
+        if (nextStepBtn != null) {
+            nextStepBtn.setBackground(makePrimaryButtonBg());
+        }
+        if (otpInviteSubmitBtn != null) {
+            otpInviteSubmitBtn.setBackground(makePrimaryButtonBg());
+        }
+        if (passwordSubmitBtn != null) {
+            passwordSubmitBtn.setBackground(makePrimaryButtonBg());
+        }
+        if (phoneErrorView != null) {
+            phoneErrorView.setTextColor(colorBorderError);
+        }
+        if (passwordErrorView != null) {
+            passwordErrorView.setTextColor(colorBorderError);
+        }
+        if (otpErrorView != null) {
+            otpErrorView.setTextColor(otpErrorIsStatus ? colorSubText : colorBorderError);
+        }
+        updateResendView();
     }
 
     private int getSafeTopPadding(int extraDp) {
@@ -524,6 +701,7 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         arrow.setImageResource(R.drawable.ic_ab_back);
         arrow.setColorFilter(new PorterDuffColorFilter(colorText, PorterDuff.Mode.SRC_IN));
         arrow.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        themedBackArrows.add(arrow);
         touchRow.addView(arrow, new LinearLayout.LayoutParams(AndroidUtilities.dp(24), AndroidUtilities.dp(24)));
 
         if (!TextUtils.isEmpty(label)) {
@@ -531,6 +709,7 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
             tv.setText(label);
             tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
             tv.setTextColor(colorText);
+            themedPrimaryTexts.add(tv);
             LinearLayout.LayoutParams tvLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             tvLp.leftMargin = AndroidUtilities.dp(4);
             touchRow.addView(tv, tvLp);
@@ -544,6 +723,7 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         TextView tv = new TextView(context);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
         tv.setTextColor(colorMutedText);
+        themedMutedTexts.add(tv);
         tv.setGravity(Gravity.CENTER);
         tv.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(16), AndroidUtilities.dp(12), AndroidUtilities.dp(8));
         tv.setOnClickListener(v -> onVersionFooterTapped());
@@ -679,7 +859,7 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         int phoneLogoSize = AndroidUtilities.dp(84);
         phoneLogoView = new RLottieImageView(context);
         phoneLogoDrawable = createLoginLogoDrawable(phoneLogoSize);
-        bindLoginLogo(phoneLogoView, phoneLogoDrawable, true);
+        bindLoginLogo(phoneLogoView, phoneLogoDrawable, FdbPrivacyConsentDialog.hasConsented());
         LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(phoneLogoSize, phoneLogoSize);
         root.addView(phoneLogoView, logoLp);
 
@@ -688,6 +868,7 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 26);
         title.setTextColor(colorText);
+        themedPrimaryTexts.add(title);
         title.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         titleLp.topMargin = AndroidUtilities.dp(16);
@@ -697,6 +878,7 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         subtitle.setText("安全加密即时通讯");
         subtitle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
         subtitle.setTextColor(colorSubText);
+        themedSubTexts.add(subtitle);
         subtitle.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         subLp.topMargin = AndroidUtilities.dp(6);
@@ -715,10 +897,12 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         prefixView.setTypeface(Typeface.DEFAULT_BOLD);
         prefixView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16.5f);
         prefixView.setTextColor(colorText);
+        themedPrimaryTexts.add(prefixView);
         phoneInputBox.addView(prefixView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         View divider = new View(context);
         divider.setBackgroundColor(colorDivider);
+        themedDividers.add(divider);
         LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(AndroidUtilities.dp(1), AndroidUtilities.dp(20));
         divLp.leftMargin = AndroidUtilities.dp(12);
         divLp.rightMargin = AndroidUtilities.dp(12);
@@ -813,6 +997,7 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         switchToPasswordBtn.setText("使用账号密码登录");
         switchToPasswordBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
         switchToPasswordBtn.setTextColor(colorSubText);
+        themedSubTexts.add(switchToPasswordBtn);
         switchToPasswordBtn.setGravity(Gravity.CENTER);
         switchToPasswordBtn.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(14), AndroidUtilities.dp(16), AndroidUtilities.dp(14));
         switchToPasswordBtn.setOnClickListener(v -> {
@@ -867,6 +1052,7 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         otpTitle.setTypeface(Typeface.DEFAULT_BOLD);
         otpTitle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 24);
         otpTitle.setTextColor(colorText);
+        themedPrimaryTexts.add(otpTitle);
         otpTitle.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         titleLp.topMargin = AndroidUtilities.dp(16);
@@ -876,6 +1062,7 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         otpSubtitleView.setText("验证码已发送至 +86 138 **** 8000");
         otpSubtitleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
         otpSubtitleView.setTextColor(colorSubText);
+        themedSubTexts.add(otpSubtitleView);
         otpSubtitleView.setGravity(Gravity.CENTER);
         otpSubtitleView.setLineSpacing(AndroidUtilities.dp(3), 1.0f);
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1075,6 +1262,7 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         otpSwitchToPasswordBtn.setContentDescription("改用密码登录");
         otpSwitchToPasswordBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f);
         otpSwitchToPasswordBtn.setTextColor(colorSubText);
+        themedSubTexts.add(otpSwitchToPasswordBtn);
         otpSwitchToPasswordBtn.setGravity(Gravity.CENTER);
         otpSwitchToPasswordBtn.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(12), AndroidUtilities.dp(18), AndroidUtilities.dp(12));
         otpSwitchToPasswordBtn.setOnClickListener(v -> {
@@ -1124,6 +1312,7 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 24);
         title.setTextColor(colorText);
+        themedPrimaryTexts.add(title);
         title.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         titleLp.topMargin = AndroidUtilities.dp(14);
@@ -1133,6 +1322,7 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         subtitle.setText("使用已有账号和密码登录");
         subtitle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
         subtitle.setTextColor(colorSubText);
+        themedSubTexts.add(subtitle);
         subtitle.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         subLp.topMargin = AndroidUtilities.dp(6);
@@ -1182,6 +1372,7 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         backToPhoneLink.setText("返回手机号验证码登录");
         backToPhoneLink.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
         backToPhoneLink.setTextColor(colorSubText);
+        themedSubTexts.add(backToPhoneLink);
         backToPhoneLink.setGravity(Gravity.CENTER);
         backToPhoneLink.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(14), AndroidUtilities.dp(16), AndroidUtilities.dp(14));
         backToPhoneLink.setOnClickListener(v -> navigateToPage(PAGE_PHONE, false));
@@ -1547,6 +1738,7 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
 
     private void showOtpError(String msg) {
         if (otpErrorView == null) return;
+        otpErrorIsStatus = false;
         if (TextUtils.isEmpty(msg)) {
             otpErrorView.setVisibility(View.GONE);
             otpErrorView.setText("");
@@ -1559,6 +1751,7 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
 
     private void showOtpStatus(String msg) {
         if (otpErrorView == null || TextUtils.isEmpty(msg)) return;
+        otpErrorIsStatus = true;
         otpErrorView.setTextColor(colorSubText);
         otpErrorView.setText(msg);
         otpErrorView.setVisibility(View.VISIBLE);

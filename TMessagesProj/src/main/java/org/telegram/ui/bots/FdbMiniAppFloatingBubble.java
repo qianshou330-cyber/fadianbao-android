@@ -25,9 +25,11 @@ import androidx.annotation.NonNull;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ImageLocation;
 import org.telegram.messenger.MessagesController;
+import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.UserObject;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.BottomSheetTabs;
+import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.AvatarDrawable;
 import org.telegram.ui.Components.BackupImageView;
 import org.telegram.ui.Components.CubicBezierInterpolator;
@@ -36,11 +38,12 @@ import org.telegram.ui.Components.LayoutHelper;
 import java.util.ArrayList;
 
 /**
- * FDB Round 9: WeChat/Douyin-style sleek draggable edge-snapping Floating Pill
+ * FDB Round 9/13: WeChat/Douyin-style sleek draggable edge-snapping Floating Pill
  * for live minimized Mini Apps. Keeps the minimized WebView alive in LaunchActivity's
- * offscreen keep-alive host and restores fullscreen immediately on tap without reloading.
+ * offscreen keep-alive host, dynamically adapts to Light/Dark theme, and restores
+ * fullscreen immediately on tap without reloading.
  */
-public class FdbMiniAppFloatingBubble extends FrameLayout {
+public class FdbMiniAppFloatingBubble extends FrameLayout implements NotificationCenter.NotificationCenterDelegate {
 
     public interface Callback {
         void onRestoreTab(BottomSheetTabs.WebTabData tab);
@@ -51,6 +54,10 @@ public class FdbMiniAppFloatingBubble extends FrameLayout {
     private final AvatarDrawable avatarDrawable = new AvatarDrawable();
     private final TextView titleView;
     private final View closeButton;
+    private final GradientDrawable pillBg;
+    private final GradientDrawable dotBg;
+    private final Paint closeBgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint closeCrossPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     private BottomSheetTabs.WebTabData activeTab;
     private int miniAppCount = 0;
@@ -78,11 +85,9 @@ public class FdbMiniAppFloatingBubble extends FrameLayout {
         setClipChildren(false);
         setClipToPadding(false);
 
-        GradientDrawable pillBg = new GradientDrawable();
+        pillBg = new GradientDrawable();
         pillBg.setShape(GradientDrawable.RECTANGLE);
         pillBg.setCornerRadius(dp(22));
-        pillBg.setColor(0xE8181C24);
-        pillBg.setStroke(Math.max(1, dp(0.75f)), 0x3DFFFFFF);
         setBackground(pillBg);
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
@@ -102,17 +107,15 @@ public class FdbMiniAppFloatingBubble extends FrameLayout {
         avatarWrap.addView(avatarView, LayoutHelper.createFrame(28, 28, Gravity.CENTER));
 
         View liveDot = new View(context);
-        GradientDrawable dotBg = new GradientDrawable();
+        dotBg = new GradientDrawable();
         dotBg.setShape(GradientDrawable.OVAL);
         dotBg.setColor(0xFF22C55E);
-        dotBg.setStroke(dp(1.5f), 0xFF181C24);
         liveDot.setBackground(dotBg);
         avatarWrap.addView(liveDot, LayoutHelper.createFrame(9, 9, Gravity.BOTTOM | Gravity.RIGHT));
         row.addView(avatarWrap, LayoutHelper.createLinear(28, 28, Gravity.CENTER_VERTICAL));
 
         // Middle: short Mini App name
         titleView = new TextView(context);
-        titleView.setTextColor(Color.WHITE);
         titleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
         titleView.setTypeface(Typeface.DEFAULT_BOLD);
         titleView.setSingleLine(true);
@@ -122,29 +125,65 @@ public class FdbMiniAppFloatingBubble extends FrameLayout {
         row.addView(titleView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_VERTICAL, 7, 0, 7, 0));
 
         // Right: tiny translucent × close button
+        closeCrossPaint.setStyle(Paint.Style.STROKE);
+        closeCrossPaint.setStrokeCap(Paint.Cap.ROUND);
+        closeCrossPaint.setStrokeWidth(dp(1.6f));
         closeButton = new View(context) {
-            private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-            private final Paint crossPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-            {
-                bgPaint.setColor(0x28FFFFFF);
-                crossPaint.setColor(0xE6FFFFFF);
-                crossPaint.setStyle(Paint.Style.STROKE);
-                crossPaint.setStrokeCap(Paint.Cap.ROUND);
-                crossPaint.setStrokeWidth(dp(1.6f));
-            }
-
             @Override
             protected void onDraw(@NonNull Canvas canvas) {
                 float cx = getWidth() / 2f;
                 float cy = getHeight() / 2f;
                 float radius = Math.min(cx, cy);
-                canvas.drawCircle(cx, cy, radius, bgPaint);
+                canvas.drawCircle(cx, cy, radius, closeBgPaint);
                 float r = dp(3.6f);
-                canvas.drawLine(cx - r, cy - r, cx + r, cy + r, crossPaint);
-                canvas.drawLine(cx - r, cy + r, cx + r, cy - r, crossPaint);
+                canvas.drawLine(cx - r, cy - r, cx + r, cy + r, closeCrossPaint);
+                canvas.drawLine(cx - r, cy + r, cx + r, cy - r, closeCrossPaint);
             }
         };
         row.addView(closeButton, LayoutHelper.createLinear(22, 22, Gravity.CENTER_VERTICAL));
+
+        updateColors();
+    }
+
+    public void updateColors() {
+        final boolean dark = Theme.isCurrentThemeDark();
+        if (dark) {
+            pillBg.setColor(0xE8181C24);
+            pillBg.setStroke(Math.max(1, dp(0.75f)), 0x3DFFFFFF);
+            dotBg.setStroke(dp(1.5f), 0xFF181C24);
+            titleView.setTextColor(Color.WHITE);
+            closeBgPaint.setColor(0x28FFFFFF);
+            closeCrossPaint.setColor(0xE6FFFFFF);
+        } else {
+            pillBg.setColor(0xF5FFFFFF);
+            pillBg.setStroke(Math.max(1, dp(0.75f)), 0x240F172A);
+            dotBg.setStroke(dp(1.5f), 0xFFFFFFFF);
+            titleView.setTextColor(0xFF111827);
+            closeBgPaint.setColor(0x160F172A);
+            closeCrossPaint.setColor(0xCC111827);
+        }
+        invalidate();
+        closeButton.invalidate();
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.didSetNewTheme);
+        updateColors();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.didSetNewTheme);
+        super.onDetachedFromWindow();
+    }
+
+    @Override
+    public void didReceivedNotification(int id, int account, Object... args) {
+        if (id == NotificationCenter.didSetNewTheme) {
+            updateColors();
+        }
     }
 
     public void setCallback(Callback callback) {

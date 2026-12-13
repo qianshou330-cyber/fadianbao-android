@@ -8,9 +8,11 @@ IP addresses or secrets are ever committed to Git.
 import base64
 import hashlib
 import os
+import re
 import struct
 import sys
 from pathlib import Path
+from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -104,14 +106,42 @@ def write_if_changed(path: Path, content: str) -> bool:
     return True
 
 
+def build_network_security_config(base_url: str) -> str:
+    domains = ["localhost", "127.0.0.1"]
+    try:
+        parsed = urlparse(base_url)
+        if parsed.scheme.lower() == "http" and parsed.hostname:
+            h = parsed.hostname.strip()
+            if h not in domains and re.fullmatch(r"[A-Za-z0-9._-]{1,253}", h):
+                domains.append(h)
+    except Exception:
+        pass
+    domain_lines = "\n".join(
+        f'        <domain includeSubdomains="false">{d}</domain>' for d in domains
+    )
+    return (
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        "<network-security-config>\n"
+        '    <base-config cleartextTrafficPermitted="false">\n'
+        "        <trust-anchors>\n"
+        '            <certificates src="system" />\n'
+        "        </trust-anchors>\n"
+        "    </base-config>\n"
+        '    <domain-config cleartextTrafficPermitted="true">\n'
+        f"{domain_lines}\n"
+        "    </domain-config>\n"
+        "</network-security-config>\n"
+    )
+
+
 def main() -> int:
     host = os.environ.get("FDB_MTPROTO_HOST", "").strip() or "127.0.0.1"
     port_raw = os.environ.get("FDB_MTPROTO_PORT", "").strip() or "18802"
     port = int(port_raw)
     base_url = os.environ.get("FDB_PUBLIC_BASE_URL", "").strip() or "http://127.0.0.1:18800"
     pem = os.environ.get("FDB_RSA_PUBKEY_PEM", "").strip() or PLACEHOLDER_RSA_PEM
-    version_name = os.environ.get("FDB_VERSION_NAME", "").strip() or "4.0.11"
-    version_code = int(os.environ.get("FDB_VERSION_CODE", "").strip() or "4000011")
+    version_name = os.environ.get("FDB_VERSION_NAME", "").strip() or "4.0.12"
+    version_code = int(os.environ.get("FDB_VERSION_CODE", "").strip() or "4000012")
 
     # Normalize SPKI or PKCS#1 PEM into PKCS#1 PEM + compute MTProto 64-bit fingerprint
     pem, fingerprint = normalize_to_pkcs1_and_fingerprint(pem)
@@ -158,10 +188,14 @@ public final class FdbBuildConfig {{
 '''
     java_written = write_if_changed(java_file, java_content)
 
+    # 3. Scoped Network Security Config (HTTPS by default; allow cleartext only for localhost + explicit HTTP fallback host if configured)
+    nsc_file = ROOT / "TMessagesProj" / "src" / "main" / "res" / "xml" / "network_security_config.xml"
+    nsc_written = write_if_changed(nsc_file, build_network_security_config(base_url))
+
     print(
         f"[gen_fdb_config] host_len={len(host)} port={port} "
         f"fingerprint=0x{fingerprint:016x} version={version_name} ({version_code}) "
-        f"cpp_changed={cpp_written} java_changed={java_written}"
+        f"cpp_changed={cpp_written} java_changed={java_written} nsc_changed={nsc_written}"
     )
     return 0
 

@@ -790,12 +790,12 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
                         Toast.makeText(act, "已允许后台保活，锁屏可稳定接收消息", Toast.LENGTH_SHORT).show();
                     } else {
                         try {
-                            Intent intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
-                            intent.setData(Uri.parse("package:" + act.getPackageName()));
-                            act.startActivity(intent);
+                            act.startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
                         } catch (Throwable e) {
                             try {
-                                act.startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+                                Intent details = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                                details.setData(Uri.parse("package:" + act.getPackageName()));
+                                act.startActivity(details);
                             } catch (Throwable e2) {
                                 FileLog.e(e2);
                             }

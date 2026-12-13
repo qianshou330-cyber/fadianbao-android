@@ -264,18 +264,42 @@ public class ApplicationLoader extends Application {
             }
         }
 
-        ApplicationLoader app = (ApplicationLoader) ApplicationLoader.applicationContext;
-        app.initPushServices();
-        if (BuildVars.LOGS_ENABLED) {
-            FileLog.d("app initied");
-        }
-
         MediaController.getInstance();
         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) { //TODO improve account
             ContactsController.getInstance(a).checkAppAccount();
             DownloadController.getInstance(a);
         }
-        BillingController.getInstance().startConnection();
+        if (org.telegram.ui.FdbPrivacyConsentDialog.hasConsented()) {
+            initNonEssentialServicesAfterConsent();
+        }
+    }
+
+    private static volatile boolean nonEssentialServicesInitialized = false;
+
+    public static void onPrivacyConsentGranted() {
+        AndroidUtilities.runOnUIThread(() -> {
+            startPushService();
+            ProxyRotationController.init();
+            initNonEssentialServicesAfterConsent();
+        });
+    }
+
+    private static void initNonEssentialServicesAfterConsent() {
+        if (nonEssentialServicesInitialized) {
+            return;
+        }
+        nonEssentialServicesInitialized = true;
+        if (ApplicationLoader.applicationContext instanceof ApplicationLoader) {
+            ApplicationLoader app = (ApplicationLoader) ApplicationLoader.applicationContext;
+            app.initPushServices();
+        }
+        if (BuildVars.LOGS_ENABLED) {
+            FileLog.d("app initied (post-consent)");
+        }
+        try {
+            BillingController.getInstance().startConnection();
+        } catch (Throwable ignored) {
+        }
         // HTML widgets: the isolated engine's process up front, after the app's own start, so that a widget's first
         // frame does not wait for it.
         AndroidUtilities.runOnUIThread(() -> Utilities.globalQueue.postRunnable(() -> {
@@ -364,10 +388,12 @@ public class ApplicationLoader extends Application {
 
         applicationHandler = new Handler(applicationContext.getMainLooper());
 
-        AndroidUtilities.runOnUIThread(ApplicationLoader::startPushService);
+        if (org.telegram.ui.FdbPrivacyConsentDialog.hasConsented()) {
+            AndroidUtilities.runOnUIThread(ApplicationLoader::startPushService);
+            ProxyRotationController.init();
+        }
 
         LauncherIconController.tryFixLauncherIconIfNeeded();
-        ProxyRotationController.init();
 
         //if (BuildConfig.DEBUG_PRIVATE_VERSION) {
         //    Choreographer60FpsContent.getInstance().addFrameCallback(debugEverySecondChecks, 1);
@@ -379,6 +405,9 @@ public class ApplicationLoader extends Application {
     });
 
     public static void startPushService() {
+        if (!org.telegram.ui.FdbPrivacyConsentDialog.hasConsented()) {
+            return;
+        }
         SharedPreferences preferences = MessagesController.getGlobalNotificationsSettings();
         boolean enabled;
         if (preferences.contains("pushService")) {

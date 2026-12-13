@@ -781,9 +781,10 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
             chatListRow = rowCount++;
             chatListInfoRow = rowCount++;
 
-            appIconHeaderRow = rowCount++;
-            appIconSelectorRow = rowCount++;
-            appIconShadowRow = rowCount++;
+            // FaDianBao v4.0.12: single main launcher icon enforced (redundant aliases removed)
+            appIconHeaderRow = -1;
+            appIconSelectorRow = -1;
+            appIconShadowRow = -1;
 
             swipeGestureHeaderRow = rowCount++;
             swipeGestureRow = rowCount++;

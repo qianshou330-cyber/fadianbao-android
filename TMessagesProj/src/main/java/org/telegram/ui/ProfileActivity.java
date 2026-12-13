@@ -13194,6 +13194,10 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         if (activity == null) {
             return;
         }
+        if (!BuildVars.DEBUG_PRIVATE_VERSION) {
+            org.telegram.messenger.FdbConfig.exportDiagnosticLog(activity);
+            return;
+        }
         AlertDialog progressDialog = new AlertDialog(activity, AlertDialog.ALERT_TYPE_SPINNER);
         progressDialog.setCanCancel(false);
         progressDialog.show();
@@ -15074,8 +15078,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         }
 
         private static boolean isSearchResultAvailable(int currentAccount, int guid) {
-            // FaDianBao: disable unsupported Premium, Stars/Payments, and Voice-to-Text settings search entries
-            if (guid == 113 || (guid >= 800 && guid <= 813) || (guid >= 1000 && guid <= 1009)) {
+            // FaDianBao: disable unsupported Premium, Stars/Payments, Voice-to-Text, and removed AppIcon switcher entries
+            if (guid == 113 || guid == 324 || (guid >= 800 && guid <= 813) || (guid >= 1000 && guid <= 1009)) {
                 return false;
             }
             if (guid == 106 || guid == 122 || guid == 5 || guid == 217 || guid == 218 || guid == 219 || guid == 913) {

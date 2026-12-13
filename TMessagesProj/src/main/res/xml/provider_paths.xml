@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
-    <external-path name="media" path="."/>
-    <files-path name="logs" path="/logs/"/>
-    <files-path name="cache" path="/cache/"/>
-    <cache-path name="fdb_updates" path="updates/"/>
-    <external-cache-path name="fdb_ext_updates" path="updates/"/>
-    <root-path name="external_files" path="/storage/" />
+    <files-path name="files" path="."/>
+    <files-path name="logs" path="logs/"/>
+    <files-path name="cache" path="cache/"/>
+    <cache-path name="app_cache" path="."/>
+    <external-files-path name="external_app_files" path="."/>
+    <external-cache-path name="external_app_cache" path="."/>
 </paths>

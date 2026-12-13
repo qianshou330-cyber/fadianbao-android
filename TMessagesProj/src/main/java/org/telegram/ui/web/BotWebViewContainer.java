@@ -1293,7 +1293,40 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
     }
 
     public void notifyThemeChanged() {
-        notifyEvent("theme_changed", buildThemeParams());
+        JSONObject payload = buildThemeParams();
+        notifyEvent("theme_changed", payload);
+        if (webView != null) {
+            try {
+                final boolean dark = Theme.isCurrentThemeDark();
+                if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.ALGORITHMIC_DARKENING)) {
+                    androidx.webkit.WebSettingsCompat.setAlgorithmicDarkeningAllowed(webView.getSettings(), dark);
+                }
+                JSONObject tp = payload != null ? payload.optJSONObject("theme_params") : null;
+                String bg = tp != null ? tp.optString("bg_color", formatColor(Theme.key_windowBackgroundWhite)) : formatColor(Theme.key_windowBackgroundWhite);
+                String text = tp != null ? tp.optString("text_color", formatColor(Theme.key_windowBackgroundWhiteBlackText)) : formatColor(Theme.key_windowBackgroundWhiteBlackText);
+                String hint = tp != null ? tp.optString("hint_color", formatColor(Theme.key_windowBackgroundWhiteHintText)) : formatColor(Theme.key_windowBackgroundWhiteHintText);
+                String link = tp != null ? tp.optString("link_color", formatColor(Theme.key_windowBackgroundWhiteLinkText)) : formatColor(Theme.key_windowBackgroundWhiteLinkText);
+                String btn = tp != null ? tp.optString("button_color", formatColor(Theme.key_featuredStickers_addButton)) : formatColor(Theme.key_featuredStickers_addButton);
+                String btnText = tp != null ? tp.optString("button_text_color", formatColor(Theme.key_featuredStickers_buttonText)) : formatColor(Theme.key_featuredStickers_buttonText);
+                String secBg = tp != null ? tp.optString("secondary_bg_color", formatColor(Theme.key_windowBackgroundGray)) : formatColor(Theme.key_windowBackgroundGray);
+                String scheme = dark ? "dark" : "light";
+                String js = "(function(){try{"
+                        + "var r=document.documentElement;if(!r)return;"
+                        + "r.style.colorScheme='" + scheme + "';"
+                        + "r.setAttribute('data-theme','" + scheme + "');"
+                        + "r.style.setProperty('--tg-color-scheme','" + scheme + "');"
+                        + "r.style.setProperty('--tg-theme-bg-color','" + bg + "');"
+                        + "r.style.setProperty('--tg-theme-text-color','" + text + "');"
+                        + "r.style.setProperty('--tg-theme-hint-color','" + hint + "');"
+                        + "r.style.setProperty('--tg-theme-link-color','" + link + "');"
+                        + "r.style.setProperty('--tg-theme-button-color','" + btn + "');"
+                        + "r.style.setProperty('--tg-theme-button-text-color','" + btnText + "');"
+                        + "r.style.setProperty('--tg-theme-secondary-bg-color','" + secBg + "');"
+                        + "}catch(e){}})();";
+                evaluateJs(js, false);
+            } catch (Throwable ignored) {
+            }
+        }
     }
 
     public void notifyEvent(String event, JSONObject eventData) {
@@ -4366,6 +4399,23 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                         return true;
                     }
                     Uri uriNew = Uri.parse(url);
+                    final String lowerScheme = uriNew != null && uriNew.getScheme() != null ? uriNew.getScheme().trim().toLowerCase(java.util.Locale.US) : "";
+                    if ("javascript".equals(lowerScheme) || "file".equals(lowerScheme) || "data".equals(lowerScheme) || "content".equals(lowerScheme) || "vbscript".equals(lowerScheme)) {
+                        d("shouldOverrideUrlLoading: blocked unsafe scheme=" + lowerScheme);
+                        return true;
+                    }
+                    if (url.startsWith("intent://") || "intent".equals(lowerScheme)) {
+                        Uri safeFallback = Browser.extractSafeIntentFallback(uriNew != null ? uriNew.toString() : url);
+                        if (safeFallback != null) {
+                            String fbScheme = safeFallback.getScheme() != null ? safeFallback.getScheme().toLowerCase(java.util.Locale.US) : "";
+                            if ("fdb".equals(fbScheme)) {
+                                Browser.openUrl(getContext(), safeFallback);
+                            } else if ("http".equals(fbScheme) || "https".equals(fbScheme)) {
+                                loadUrl(safeFallback.toString());
+                            }
+                        }
+                        return true;
+                    }
                     if (!bot) {
                         if (Browser.openInExternalApp(context, url, true)) {
                             d("shouldOverrideUrlLoading("+url+") = true (openInExternalBrowser)");
@@ -4379,21 +4429,11 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                             }
                             return true;
                         }
-                        if (url.startsWith("intent://") || uriNew != null && uriNew.getScheme() != null && uriNew.getScheme().equalsIgnoreCase("intent")) {
-                            try {
-                                final Intent intent = Intent.parseUri(uriNew.toString(), Intent.URI_INTENT_SCHEME);
-                                final String fallbackUrl = intent.getStringExtra("browser_fallback_url");
-                                if (!TextUtils.isEmpty(fallbackUrl)) {
-                                    loadUrl(fallbackUrl);
-                                    return true;
-                                }
-                            } catch (Exception e) {
-                                FileLog.e(e);
+                        if (uriNew != null && uriNew.getScheme() != null && !("https".equals(lowerScheme) || "http".equals(lowerScheme))) {
+                            if ("fdb".equals(lowerScheme)) {
+                                d("shouldOverrideUrlLoading(fdb) = true (browser open)");
+                                Browser.openUrl(getContext(), uriNew);
                             }
-                        }
-                        if (uriNew != null && uriNew.getScheme() != null && !("https".equals(uriNew.getScheme()) || "http".equals(uriNew.getScheme()) || "tonsite".equals(uriNew.getScheme()))) {
-                            d("shouldOverrideUrlLoading("+url+") = true (browser open)");
-                            Browser.openUrl(getContext(), uriNew);
                             return true;
                         }
                     }
@@ -4576,37 +4616,20 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                 @Override
                 public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
                     final String errorUrl = error == null ? null : error.getUrl();
-                    d("onReceivedSslError: error=" + error + " url=" + errorUrl);
-                    String host = null;
-                    if (!TextUtils.isEmpty(errorUrl)) {
-                        try {
-                            host = Uri.parse(errorUrl).getHost();
-                        } catch (Exception ignored) {
-                        }
-                    }
-                    if (TextUtils.isEmpty(host)) {
-                        String fallbackUrl = view != null ? view.getUrl() : null;
-                        if (TextUtils.isEmpty(fallbackUrl)) {
-                            fallbackUrl = currentUrl;
-                        }
-                        if (!TextUtils.isEmpty(fallbackUrl)) {
-                            try {
-                                host = Uri.parse(fallbackUrl).getHost();
-                            } catch (Exception ignored) {
-                            }
-                        }
-                    }
-                    final int account = botWebViewContainer != null ? botWebViewContainer.currentAccount : UserConfig.selectedAccount;
-                    if (bot && !TextUtils.isEmpty(host) && FdbConfig.isMiniAppInsecureSslAllowed(account, host)) {
-                        d("onReceivedSslError: proceeding for whitelisted mini-app host=" + host);
-                        handler.proceed();
-                        return;
-                    }
+                    d("onReceivedSslError: blocked insecure SSL connection");
                     handler.cancel();
+                    if (context != null) {
+                        AndroidUtilities.runOnUIThread(() -> {
+                            try {
+                                android.widget.Toast.makeText(context, "安全证书校验失败，已阻止不安全连接", android.widget.Toast.LENGTH_LONG).show();
+                            } catch (Throwable ignored) {
+                            }
+                        });
+                    }
                     if (bot && botWebViewContainer != null && (!isPageLoaded || TextUtils.equals(errorUrl, currentUrl) || TextUtils.equals(errorUrl, getUrl()))) {
                         AndroidUtilities.cancelRunOnUIThread(resetErrorRunnable);
                         errorShownAt = !TextUtils.isEmpty(errorUrl) ? errorUrl : getUrl();
-                        botWebViewContainer.onErrorShown(errorShown = true, error != null ? error.getPrimaryError() : -1, "ERR_CERT_AUTHORITY_INVALID");
+                        botWebViewContainer.onErrorShown(errorShown = true, error != null ? error.getPrimaryError() : -1, "安全证书校验失败，已阻止不安全连接");
                     }
                 }
             });

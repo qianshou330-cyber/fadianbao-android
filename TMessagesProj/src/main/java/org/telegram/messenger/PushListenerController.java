@@ -1801,7 +1801,7 @@ public class PushListenerController {
 
         @Override
         public void onRequestPushToken() {
-            // FaDianBao: Telegram Firebase push (tmessages2) disabled; private MTProto push only
+            // FaDianBao: external Firebase push disabled; private MTProto push only
             SharedConfig.pushStringStatus = "__FDB_DISABLED__";
         }
 

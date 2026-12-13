@@ -4,30 +4,30 @@ on:
   workflow_dispatch:
     inputs:
       version_name:
-        description: "Release version name (e.g. 4.0.11)"
+        description: "Release version name (e.g. 4.0.12)"
         required: false
-        default: "4.0.11"
+        default: "4.0.12"
       version_code:
-        description: "Numeric version code for Gradle & updater API (e.g. 4000011)"
+        description: "Numeric version code for Gradle & updater API (e.g. 4000012)"
         required: false
-        default: "4000011"
+        default: "4000012"
       publish_release:
-        description: "Publish GitHub Release tag v<version_name>"
+        description: "Publish GitHub Release tag v<version_name> (slim arm64-v8a APK only)"
         required: false
         type: boolean
         default: true
       run_emulator_screenshots:
-        description: "Run KVM Android 14 emulator smoke test & capture 30+ screenshots"
+        description: "Run KVM Android 14 x86_64 emulator smoke test & capture 45+ screenshots"
         required: false
         type: boolean
         default: true
       skip_apk_build:
-        description: "Skip APK build and download published v<version_name> APK for emulator screenshots"
+        description: "Skip APK build (requires pre-existing x86_64 test artifact if emulator runs)"
         required: false
         type: boolean
         default: false
       use_prebuilt_jni:
-        description: "Reuse hash-verified prebuilt 3-ABI .so from private HK OSS when C++ JNI is unchanged (~5-8 min build)"
+        description: "Reuse hash-verified prebuilt 2-ABI (arm64-v8a + x86_64) .so from private HK OSS when C++ JNI is unchanged"
         required: false
         type: boolean
         default: true
@@ -64,8 +64,8 @@ jobs:
           FDB_MTPROTO_PORT: ${{ secrets.FDB_MTPROTO_PORT }}
           FDB_PUBLIC_BASE_URL: ${{ secrets.FDB_PUBLIC_BASE_URL }}
           FDB_RSA_PUBKEY_PEM: ${{ secrets.FDB_RSA_PUBKEY_PEM }}
-          FDB_VERSION_NAME: ${{ inputs.version_name || '4.0.11' }}
-          FDB_VERSION_CODE: ${{ inputs.version_code || '4000011' }}
+          FDB_VERSION_NAME: ${{ inputs.version_name || '4.0.12' }}
+          FDB_VERSION_CODE: ${{ inputs.version_code || '4000012' }}
         run: |
           python3 scripts/gen_fdb_config.py
           # Compute deterministic JNI + submodule tree hash (avoids hashFiles() failing on submodule symlinks)
@@ -75,7 +75,7 @@ jobs:
           # Normalize JNI source timestamps so exact NDK .cxx cache hits skip recompilation cleanly
           find TMessagesProj/jni -path '*/.git' -prune -o -type f -exec touch -d '2025-01-01T00:00:00Z' {} +
 
-      - name: Restore hash-verified prebuilt 3-ABI JNI .so bundle from private HK OSS
+      - name: Restore hash-verified prebuilt 2-ABI JNI .so bundle from private HK OSS
         env:
           USE_PREBUILT_JNI: ${{ inputs.use_prebuilt_jni }}
           OSS_CACHE_BUCKET: ${{ secrets.OSS_CACHE_BUCKET }}
@@ -101,14 +101,13 @@ jobs:
             tar -xzf /tmp/prebuilt-jni.tar.gz -C TMessagesProj/src/main/jniLibs
             rm -f /tmp/prebuilt-jni.tar.gz
             if [ -f TMessagesProj/src/main/jniLibs/arm64-v8a/libtmessages.49.so ] && \
-               [ -f TMessagesProj/src/main/jniLibs/armeabi-v7a/libtmessages.49.so ] && \
                [ -f TMessagesProj/src/main/jniLibs/x86_64/libtmessages.49.so ]; then
               echo "PREBUILT_JNI_HIT=true" >> "$GITHUB_ENV"
-              echo "[JNI] HIT! Restored prebuilt 3-ABI .so bundle for JNI_HASH=${JNI_HASH} -> skipping 44m NDK rebuild!"
+              echo "[JNI] HIT! Restored prebuilt 2-ABI (arm64-v8a + x86_64) .so bundle for JNI_HASH=${JNI_HASH}"
               ls -lh TMessagesProj/src/main/jniLibs/*/*.so
             fi
           else
-            echo "[JNI] MISS for JNI_HASH=${JNI_HASH} -> will build NDK and populate private HK OSS cache"
+            echo "[JNI] MISS for JNI_HASH=${JNI_HASH} -> will build arm64-v8a + x86_64 NDK and populate private HK OSS cache"
           fi
 
       - name: Install native build tools (nasm, ninja, ccache — only on JNI cache miss)
@@ -141,8 +140,9 @@ jobs:
             ~/.gradle/caches
             !~/.gradle/caches/build-cache-1
             ~/.gradle/wrapper
-          key: gradle-android-v2-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          key: gradle-android-v3-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
           restore-keys: |
+            gradle-android-v3-
             gradle-android-v2-
             gradle-android-
 
@@ -150,8 +150,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.gradle/caches/build-cache-1
-          key: gradle-build-cache-v1-${{ github.run_id }}
+          key: gradle-build-cache-v2-${{ github.run_id }}
           restore-keys: |
+            gradle-build-cache-v2-
             gradle-build-cache-v1-
 
       - name: Cache ccache for NDK C/C++ compilation
@@ -159,8 +160,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.ccache
-          key: ccache-ndk-v1-${{ env.JNI_HASH }}
+          key: ccache-ndk-v2-${{ env.JNI_HASH }}
           restore-keys: |
+            ccache-ndk-v2-
             ccache-ndk-v1-
 
       - name: Configure ccache
@@ -183,7 +185,7 @@ jobs:
           path: |
             TMessagesProj/.cxx
             TMessagesProj/build/intermediates/cxx
-          key: ndk-cxx-v1-3abi-${{ env.JNI_HASH }}
+          key: ndk-cxx-v2-2abi-${{ env.JNI_HASH }}
 
       - name: Decode release keystore
         env:
@@ -196,124 +198,270 @@ jobs:
           echo "$FDB_ANDROID_KEYSTORE_B64" | base64 -d > /tmp/fdb-release.jks
           chmod 600 /tmp/fdb-release.jks
 
-      - name: Build Signed Standalone Universal APK (assembleAfatStandalone)
+      - name: Build Slim arm64-v8a Commercial Release APK + Archive R8 & Native Symbols
         env:
           FDB_STORE_PASS: ${{ secrets.FDB_ANDROID_KEYSTORE_PASS }}
           FDB_KEY_ALIAS: ${{ secrets.FDB_ANDROID_KEY_ALIAS }}
           FDB_KEY_PASS: ${{ secrets.FDB_ANDROID_KEY_PASS }}
-          VER_NAME: ${{ inputs.version_name || '4.0.11' }}
-          VER_CODE: ${{ inputs.version_code || '4000011' }}
+          VER_NAME: ${{ inputs.version_name || '4.0.12' }}
+          VER_CODE: ${{ inputs.version_code || '4000012' }}
         run: |
+          set -e
           chmod +x ./gradlew
           EXTRA_FLAGS=""
           if [ "${PREBUILT_JNI_HIT}" = "true" ]; then
             EXTRA_FLAGS="-PfdbUsePrebuiltJni=true"
-            echo "[BUILD] Fast Java-only APK build with prebuilt 3-ABI JNI libs!"
+            echo "[BUILD 1/2] Fast Java-only slim arm64-v8a release APK build!"
           else
             EXTRA_FLAGS="-PUSE_CCACHE=true"
-            echo "[BUILD] Full NDK + Java APK build!"
+            echo "[BUILD 1/2] Full NDK + Java slim arm64-v8a release APK build!"
           fi
           ./gradlew :TMessagesProj_AppStandalone:assembleAfatStandalone \
             --no-daemon --stacktrace --build-cache --parallel --max-workers=4 \
             -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=768m" \
             ${EXTRA_FLAGS} \
+            -PfdbAbiFilters=arm64-v8a \
             -PAPP_VERSION_NAME="${VER_NAME}" \
             -PAPP_VERSION_CODE="${VER_CODE}" \
             -PRELEASE_KEYSTORE_FILE=/tmp/fdb-release.jks \
             -PRELEASE_STORE_PASSWORD="${FDB_STORE_PASS}" \
             -PRELEASE_KEY_ALIAS="${FDB_KEY_ALIAS}" \
             -PRELEASE_KEY_PASSWORD="${FDB_KEY_PASS}"
+
+          APK_ARM64=$(find TMessagesProj_AppStandalone/build/outputs/apk -name "*.apk" | head -n 1)
+          if [ -z "$APK_ARM64" ] || [ ! -f "$APK_ARM64" ]; then
+            echo "ERROR: No arm64-v8a APK found under TMessagesProj_AppStandalone/build/outputs/apk"
+            exit 1
+          fi
+          mkdir -p release_out symbols_out
+          cp -f "$APK_ARM64" "release_out/FaDianBao-Android-${VER_NAME}.apk"
+
+          # Archive R8/ProGuard mapping.txt and unstripped arm64-v8a .so symbols privately (never in public APK/Release)
+          MAPPING_FILE="TMessagesProj_AppStandalone/build/outputs/mapping/afatStandalone/mapping.txt"
+          if [ -f "$MAPPING_FILE" ]; then
+            cp -f "$MAPPING_FILE" "symbols_out/mapping-${VER_NAME}.txt"
+          fi
+          mkdir -p /tmp/unstripped_arm64
+          find TMessagesProj/build/intermediates/cxx TMessagesProj_AppStandalone/build/intermediates/merged_native_libs \
+            -type f -path "*/arm64-v8a/*.so" 2>/dev/null | while read -r sofile; do
+              base=$(basename "$sofile")
+              if [ ! -f "/tmp/unstripped_arm64/${base}" ] || [ "$(stat -c%s "$sofile")" -gt "$(stat -c%s "/tmp/unstripped_arm64/${base}")" ]; then
+                cp -f "$sofile" "/tmp/unstripped_arm64/${base}"
+              fi
+            done
+          if [ "$(ls -A /tmp/unstripped_arm64 2>/dev/null | wc -l)" -gt 0 ]; then
+            tar -czf "symbols_out/native-debug-symbols-arm64-v8a-${VER_NAME}.tar.gz" -C /tmp/unstripped_arm64 .
+          fi
+          rm -rf /tmp/unstripped_arm64
+          ls -lh release_out/ symbols_out/
+
+      - name: Build Separate x86_64 Emulator Test APK (NOT published to Release)
+        if: ${{ inputs.run_emulator_screenshots != false || env.PREBUILT_JNI_HIT != 'true' }}
+        env:
+          FDB_STORE_PASS: ${{ secrets.FDB_ANDROID_KEYSTORE_PASS }}
+          FDB_KEY_ALIAS: ${{ secrets.FDB_ANDROID_KEY_ALIAS }}
+          FDB_KEY_PASS: ${{ secrets.FDB_ANDROID_KEY_PASS }}
+          VER_NAME: ${{ inputs.version_name || '4.0.12' }}
+          VER_CODE: ${{ inputs.version_code || '4000012' }}
+        run: |
+          set -e
+          EXTRA_FLAGS=""
+          if [ "${PREBUILT_JNI_HIT}" = "true" ]; then
+            EXTRA_FLAGS="-PfdbUsePrebuiltJni=true"
+            echo "[BUILD 2/2] Fast Java-only x86_64 emulator test APK build!"
+          else
+            EXTRA_FLAGS="-PUSE_CCACHE=true"
+            echo "[BUILD 2/2] NDK x86_64 emulator test APK build (reusing Java/R8 cache)!"
+          fi
+          ./gradlew :TMessagesProj_AppStandalone:assembleAfatStandalone \
+            --no-daemon --stacktrace --build-cache --parallel --max-workers=4 \
+            -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=768m" \
+            ${EXTRA_FLAGS} \
+            -PfdbAbiFilters=x86_64 \
+            -PAPP_VERSION_NAME="${VER_NAME}" \
+            -PAPP_VERSION_CODE="${VER_CODE}" \
+            -PRELEASE_KEYSTORE_FILE=/tmp/fdb-release.jks \
+            -PRELEASE_STORE_PASSWORD="${FDB_STORE_PASS}" \
+            -PRELEASE_KEY_ALIAS="${FDB_KEY_ALIAS}" \
+            -PRELEASE_KEY_PASSWORD="${FDB_KEY_PASS}"
+
+          APK_X86_64=$(find TMessagesProj_AppStandalone/build/outputs/apk -name "*.apk" | head -n 1)
+          if [ -z "$APK_X86_64" ] || [ ! -f "$APK_X86_64" ]; then
+            echo "ERROR: No x86_64 test APK found"
+            exit 1
+          fi
+          mkdir -p emulator_apk_out
+          cp -f "$APK_X86_64" "emulator_apk_out/FaDianBao-Android-${VER_NAME}-x86_64-test.apk"
+          ls -lh emulator_apk_out/
           if [ "${PREBUILT_JNI_HIT}" != "true" ]; then
             ccache -s || true
           fi
 
-      - name: Upload newly built 3-ABI JNI .so bundle to private HK OSS (on JNI cache miss)
+      - name: Upload newly built 2-ABI (arm64-v8a + x86_64) JNI .so bundle to private HK OSS (on JNI cache miss)
         if: env.PREBUILT_JNI_HIT != 'true'
         env:
+          VER_NAME: ${{ inputs.version_name || '4.0.12' }}
           OSS_CACHE_BUCKET: ${{ secrets.OSS_CACHE_BUCKET }}
           OSS_CACHE_ENDPOINT: ${{ secrets.OSS_CACHE_ENDPOINT }}
           OSS_CACHE_AK: ${{ secrets.OSS_CACHE_AK }}
           OSS_CACHE_SK: ${{ secrets.OSS_CACHE_SK }}
         run: |
+          set -e
           if [ -z "${OSS_CACHE_BUCKET}" ] || [ -z "${OSS_CACHE_AK}" ]; then
             exit 0
           fi
-          APK_RAW=$(find TMessagesProj_AppStandalone/build/outputs/apk -name "*.apk" | head -n 1)
-          if [ -n "$APK_RAW" ] && [ -f "$APK_RAW" ]; then
-            rm -rf /tmp/new_jni && mkdir -p /tmp/new_jni
-            for abi in arm64-v8a armeabi-v7a x86_64; do
-              mkdir -p "/tmp/new_jni/${abi}"
-              for so in libtmessages.49.so libtwidget.so; do
-                unzip -q -j "$APK_RAW" "lib/${abi}/${so}" -d "/tmp/new_jni/${abi}"
-              done
+          APK_ARM64="release_out/FaDianBao-Android-${VER_NAME}.apk"
+          APK_X86_64="emulator_apk_out/FaDianBao-Android-${VER_NAME}-x86_64-test.apk"
+          if [ -f "$APK_ARM64" ] && [ -f "$APK_X86_64" ]; then
+            rm -rf /tmp/new_jni && mkdir -p /tmp/new_jni/arm64-v8a /tmp/new_jni/x86_64
+            for so in libtmessages.49.so libtwidget.so; do
+              unzip -q -j "$APK_ARM64" "lib/arm64-v8a/${so}" -d "/tmp/new_jni/arm64-v8a"
+              unzip -q -j "$APK_X86_64" "lib/x86_64/${so}" -d "/tmp/new_jni/x86_64"
             done
-            tar -czf /tmp/new-prebuilt-jni.tar.gz -C /tmp/new_jni arm64-v8a armeabi-v7a x86_64
+            tar -czf /tmp/new-prebuilt-jni.tar.gz -C /tmp/new_jni arm64-v8a x86_64
             ossutil cp /tmp/new-prebuilt-jni.tar.gz "oss://${OSS_CACHE_BUCKET}/android-prebuilt-jni/prebuilt-jni-${JNI_HASH}.tar.gz" \
               -e "${OSS_CACHE_ENDPOINT}" -i "${OSS_CACHE_AK}" -k "${OSS_CACHE_SK}" \
               --region cn-hongkong --sign-version v4 -f
             rm -rf /tmp/new_jni /tmp/new-prebuilt-jni.tar.gz
-            echo "[JNI] Saved new prebuilt JNI bundle for JNI_HASH=${JNI_HASH}"
+            echo "[JNI] Saved new 2-ABI prebuilt JNI bundle for JNI_HASH=${JNI_HASH}"
           fi
 
-      - name: Verify APK (aapt2 badging + apksigner + SHA-256)
+      - name: Sign V1-V4 & Run Hard Commercial Compliance Assertions on Release APK
         env:
-          VER_NAME: ${{ inputs.version_name || '4.0.11' }}
-          VER_CODE: ${{ inputs.version_code || '4000011' }}
+          FDB_STORE_PASS: ${{ secrets.FDB_ANDROID_KEYSTORE_PASS }}
+          FDB_KEY_ALIAS: ${{ secrets.FDB_ANDROID_KEY_ALIAS }}
+          FDB_KEY_PASS: ${{ secrets.FDB_ANDROID_KEY_PASS }}
+          VER_NAME: ${{ inputs.version_name || '4.0.12' }}
+          VER_CODE: ${{ inputs.version_code || '4000012' }}
         run: |
           set -e
-          APK_RAW=$(find TMessagesProj_AppStandalone/build/outputs/apk -name "*.apk" | head -n 1)
-          if [ -z "$APK_RAW" ] || [ ! -f "$APK_RAW" ]; then
-            echo "ERROR: No APK found under TMessagesProj_AppStandalone/build/outputs/apk"
+          OUT_APK="release_out/FaDianBao-Android-${VER_NAME}.apk"
+          if [ ! -f "$OUT_APK" ]; then
+            echo "ERROR: Missing release APK at $OUT_APK"
             exit 1
           fi
-          mkdir -p release_out
-          OUT_APK="release_out/FaDianBao-Android-${VER_NAME}.apk"
-          cp -f "$APK_RAW" "$OUT_APK"
-
           BUILD_TOOLS="$ANDROID_HOME/build-tools/36.0.0"
-          echo "=== aapt2 dump badging ==="
+
+          echo "=== 1. Explicit V1 + V2 + V3 + V4 APK Signing ==="
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks /tmp/fdb-release.jks \
+            --ks-pass env:FDB_STORE_PASS \
+            --ks-key-alias "$FDB_KEY_ALIAS" \
+            --key-pass env:FDB_KEY_PASS \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --v4-signing-enabled true \
+            "$OUT_APK"
+
+          if [ ! -f "${OUT_APK}.idsig" ]; then
+            echo "ERROR: V4 .idsig file was not generated!"
+            exit 1
+          fi
+
+          echo "=== 2. Verify V1 + V2 + V3 + V4 Signatures ==="
+          VERIFY_OUT=$("$BUILD_TOOLS/apksigner" verify --verbose --print-certs --v4-signature-file "${OUT_APK}.idsig" "$OUT_APK")
+          echo "$VERIFY_OUT"
+          echo "$VERIFY_OUT" | grep -q "Verified using v1 scheme (JAR signing): true"
+          echo "$VERIFY_OUT" | grep -q "Verified using v2 scheme (APK Signature Scheme v2): true"
+          echo "$VERIFY_OUT" | grep -q "Verified using v3 scheme (APK Signature Scheme v3): true"
+          echo "$VERIFY_OUT" | grep -q "Verified using v4 scheme (APK Signature Scheme v4): true"
+          mv -f "${OUT_APK}.idsig" "symbols_out/FaDianBao-Android-${VER_NAME}.apk.idsig"
+
+          echo "=== 3. Verify Badging (package/version) ==="
           BADGING=$("$BUILD_TOOLS/aapt2" dump badging "$OUT_APK")
           echo "$BADGING" | head -n 30
           echo "$BADGING" | grep -q "name='com.fadianbao.im'"
           echo "$BADGING" | grep -q "versionName='${VER_NAME}'"
           echo "$BADGING" | grep -q "versionCode='${VER_CODE}"
 
-          echo "=== apksigner verify ==="
-          "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$OUT_APK"
+          echo "=== 4. Hard Permission Gate (0 high-risk permissions) ==="
+          PERMS=$("$BUILD_TOOLS/aapt2" dump permissions "$OUT_APK")
+          echo "$PERMS"
+          FORBIDDEN_RE="SEND_SMS|READ_CALL_LOG|CALL_PHONE|READ_PHONE_STATE|READ_PHONE_NUMBERS|READ_CLIPBOARD|android\.permission\.DUMP|REQUEST_IGNORE_BATTERY_OPTIMIZATIONS|REQUEST_INSTALL_PACKAGES|INSTALL_PACKAGES"
+          if echo "$PERMS" | grep -E "$FORBIDDEN_RE"; then
+            echo "ERROR: Forbidden high-risk permission detected in release APK!"
+            exit 1
+          fi
 
+          echo "=== 5. Hard Manifest Security Gate (cleartext=false, allowBackup=false, single launcher) ==="
+          XMLTREE=$("$BUILD_TOOLS/aapt2" dump xmltree "$OUT_APK" --file AndroidManifest.xml)
+          echo "$XMLTREE" | grep -Eq "usesCleartextTraffic.*(=false|\(type 0x12\)0x0)"
+          echo "$XMLTREE" | grep -Eq "allowBackup.*(=false|\(type 0x12\)0x0)"
+          echo "$XMLTREE" | grep -q "networkSecurityConfig"
+          if echo "$XMLTREE" | grep -E "VintageIcon|AquaIcon|PremiumIcon|TurboIcon|NoxIcon"; then
+            echo "ERROR: Redundant launcher activity-alias detected in release APK!"
+            exit 1
+          fi
+
+          echo "=== 6. Hard ABI & Size Gate (arm64-v8a ONLY, < 50MB, 0 mapping.txt) ==="
+          ZIP_LIST=$(unzip -l "$OUT_APK")
+          echo "$ZIP_LIST" | grep -q "lib/arm64-v8a/libtmessages.49.so"
+          if echo "$ZIP_LIST" | grep -E "lib/(x86_64|x86|armeabi-v7a)/"; then
+            echo "ERROR: Unexpected non-arm64-v8a native libraries found in release APK!"
+            exit 1
+          fi
+          if echo "$ZIP_LIST" | grep -q "mapping\.txt"; then
+            echo "ERROR: mapping.txt leaked into public release APK!"
+            exit 1
+          fi
+          APK_BYTES=$(stat -c%s "$OUT_APK")
+          APK_MB=$((APK_BYTES / 1024 / 1024))
+          echo "Release APK size: ${APK_BYTES} bytes (~${APK_MB} MB)"
+          if [ "$APK_BYTES" -ge 52428800 ]; then
+            echo "ERROR: Release APK exceeds 50MB commercial slim limit (${APK_BYTES} bytes)!"
+            exit 1
+          fi
+
+          echo "=== 7. Compute Final SHA-256 ==="
           (cd release_out && sha256sum "FaDianBao-Android-${VER_NAME}.apk" > SHA256SUMS.txt)
           cat release_out/SHA256SUMS.txt
-          ls -lh release_out/
+          ls -lh release_out/ symbols_out/
 
       - name: Clean sensitive temporary files
         if: always()
         run: |
           rm -f /tmp/fdb-release.jks
 
-      - name: Upload APK artifact
+      - name: Upload Slim Release APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: fadianbao-android-${{ inputs.version_name || '4.0.11' }}
+          name: fadianbao-android-${{ inputs.version_name || '4.0.12' }}
           path: release_out/*
           retention-days: 30
 
-      - name: Publish GitHub Release
+      - name: Upload Private R8 Mapping & Native Debug Symbols artifact (NOT in public Release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: fadianbao-android-symbols-${{ inputs.version_name || '4.0.12' }}
+          path: symbols_out/*
+          retention-days: 30
+          if-no-files-found: warn
+
+      - name: Upload Private x86_64 Emulator Test APK artifact (NOT in public Release)
+        if: ${{ inputs.run_emulator_screenshots != false }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: fadianbao-android-x86_64-test-${{ inputs.version_name || '4.0.12' }}
+          path: emulator_apk_out/*
+          retention-days: 7
+
+      - name: Publish GitHub Release (Slim arm64-v8a APK only)
         if: ${{ inputs.publish_release != false }}
         env:
           GH_TOKEN: ${{ github.token }}
-          VER_NAME: ${{ inputs.version_name || '4.0.11' }}
+          VER_NAME: ${{ inputs.version_name || '4.0.12' }}
         run: |
           TAG="v${VER_NAME}"
           printf '%s\n' \
-            "发电报 (FaDianBao) 原生开源 Android 客户端 ${TAG}：" \
-            "- 修复抗 DDoS Ed25519 路由信标验签（优先验签规范 payload_b64 ASCII 并兼容旧版解码字节）、对齐 beacon_urls/doh_txt_hosts/revision 字段，并同时支持 v1./fdb1:/url= 与 Windows p=;s=/beacon= 双格式 DoH TXT 兜底" \
-            "- 修复退登 2.5 秒超时竞态误清重新登录密钥：引入单调递增 logoutGeneration 代次计数，断网态立即 cleanup(true)，任意新登录操作立即作废旧退登回调" \
-            "- 对齐防撤回策略：私聊允许本地删除并隐藏双向「同时为对方删除」勾选，群聊管理员/群主保留完整删除撤回权限，普通成员禁止群内撤回" \
-            "- 全面修复小程序体验：退登彻底销毁对应账号活动页与保活 WebView 杜绝跨账号残留；消除悬浮球与底部栏双条冲突与 1x1 缩框问题；移除系统全屏导航栏隐藏弹窗；新增 enterprise_first 自动灾备切换 fallback_url" \
-            "- 同步 282 枚最新 rev-11 内置贴纸并修复尺寸不匹配死循环；修复扫码联系人令牌与 fdb:// 深链、500MB 大文件分片上限、Android 12+ 来电通知直拉接听、OTP 页内联邀请码补填、语音通话策略提示、34 项简中翻译补全与品牌去杂、主题本地回退色卡、777000 禁用翻译条及普通用户隐藏代理入口" \
+            "发电报 (FaDianBao) 原生开源 Android 商业正式版 ${TAG}：" \
+            "- 【商业安全与零误报加固】彻底移除 SMSJobs/SEND_SMS、CALL_PHONE、READ_CALL_LOG、READ_PHONE_STATE、READ_CLIPBOARD、DUMP、REQUEST_INSTALL_PACKAGES 等 10 项高敏权限与 EmuDetector 探测器；全局禁用明文 HTTP（usesCleartextTraffic=false + 严格 scoped network_security_config）与允许备份（allowBackup=false）；全面清理 SslErrorHandler.proceed() 与危险深链协议；新增首次冷启动《用户协议与隐私政策》合规弹窗门禁；瘦身为单 arm64-v8a 商业包（约 30MB）并启用 V1+V2+V3+V4 全套签名验证" \
+            "- 【中国大陆阿里云 ESA CDN 极速媒体与多节点熔断容灾】图片按 m/x/orig 映射（自动跳过视频头像与缩略图）、文档按 raw 映射，CDN 加速阈值降至 16KB 并解锁视频 Range 预加载加速；支持 help.getAppConfig 下发 fdb_media_cdn_urls[] 多 CDN 60 秒单节点熔断故障切换与透明 MTProto 回源；严格拦截 text/html、0 字节及截断响应杜绝脏缓存；修复 pause() 状态复位；升级中国大陆双 DoH（dns.alidns.com/resolve + doh.pub/resolve）并支持下划线路由主机校验；移除残留 Google/Firebase 依赖与探测" \
+            "- 【深浅色动态主题与品牌体验升级】登录页、小程序悬浮球及内置 WebView 全面跟随系统深浅色模式实时动态切换；默认磁盘缓存上限调整为 5GB；Release 日志自动脱敏敏感 Token/签名并新增设置页「导出诊断日志」脱敏 JSON 与「隐私政策」入口；清理全部残留外部历史链接与多图标冗余入口" \
             > /tmp/release_notes.md
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" release_out/* --clobber
+            gh release edit "$TAG" --title "发电报 Android 原生开源版 ${TAG}" --notes-file /tmp/release_notes.md
           else
             gh release create "$TAG" release_out/* \
               --title "发电报 Android 原生开源版 ${TAG}" \
@@ -321,7 +469,7 @@ jobs:
           fi
 
   verify-emulator-screenshots:
-    name: KVM Emulator Smoke Test & Screenshots
+    name: KVM Emulator Smoke Test & Screenshots (x86_64)
     needs: build-android
     if: ${{ always() && !cancelled() && inputs.run_emulator_screenshots != false && (needs.build-android.result == 'success' || (inputs.skip_apk_build == true && needs.build-android.result == 'skipped')) }}
     runs-on: ubuntu-latest
@@ -332,24 +480,12 @@ jobs:
         with:
           fetch-depth: 1
 
-      - name: Download built APK artifact
+      - name: Download x86_64 emulator test APK artifact
         if: ${{ inputs.skip_apk_build != true }}
         uses: actions/download-artifact@v4
         with:
-          name: fadianbao-android-${{ inputs.version_name || '4.0.11' }}
-          path: release_out
-
-      - name: Download published Release APK (when skip_apk_build=true)
-        if: ${{ inputs.skip_apk_build == true }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VER_NAME: ${{ inputs.version_name || '4.0.11' }}
-        run: |
-          mkdir -p release_out
-          gh release download "v${VER_NAME}" \
-            -p "FaDianBao-Android-${VER_NAME}.apk" \
-            -D release_out --clobber
-          ls -lh release_out/
+          name: fadianbao-android-x86_64-test-${{ inputs.version_name || '4.0.12' }}
+          path: emulator_apk_out
 
       - name: Enable KVM access if available
         run: |
@@ -360,10 +496,10 @@ jobs:
             echo "WARNING: /dev/kvm not present on runner"
           fi
 
-      - name: Run Android 14 Emulator & Capture 30+ Screenshots
+      - name: Run Android 14 Emulator & Capture 45+ Screenshots
         uses: reactivecircus/android-emulator-runner@v2
         env:
-          FDB_APK_PATH: release_out/FaDianBao-Android-${{ inputs.version_name || '4.0.11' }}.apk
+          FDB_APK_PATH: emulator_apk_out/FaDianBao-Android-${{ inputs.version_name || '4.0.12' }}-x86_64-test.apk
           FDB_SCREENSHOT_DIR: emulator_screenshots
           FDB_CI_TEST_USER: ${{ secrets.FDB_CI_TEST_USER }}
           FDB_CI_TEST_PASS: ${{ secrets.FDB_CI_TEST_PASS }}
@@ -387,7 +523,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: android-v${{ inputs.version_name || '4.0.11' }}-screenshots
+          name: android-v${{ inputs.version_name || '4.0.12' }}-screenshots
           path: emulator_screenshots/*
           retention-days: 30
           if-no-files-found: warn

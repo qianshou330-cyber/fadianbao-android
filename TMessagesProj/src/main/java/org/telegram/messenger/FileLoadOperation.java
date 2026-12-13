@@ -226,7 +226,7 @@ public class FileLoadOperation {
     protected TLRPC.InputFileLocation location;
     private TLRPC.InputWebFileLocation webLocation;
     private WebFile webFile;
-    private static final long FDB_CDN_MIN_BYTES = 65536L;
+    private static final long FDB_CDN_MIN_BYTES = 16384L;
     private static final int FDB_CDN_CONNECT_TIMEOUT_MS = 8000;
     private static final int FDB_CDN_READ_TIMEOUT_MS = 15000;
     private static final ExecutorService FDB_CDN_EXECUTOR = Executors.newFixedThreadPool(4);
@@ -234,6 +234,7 @@ public class FileLoadOperation {
     private boolean fdbCdnActive;
     private volatile boolean fdbCdnCancelled;
     private volatile HttpURLConnection fdbCdnConnection;
+    private volatile int fdbCdnGeneration;
 
     private volatile int state = stateIdle;
     private volatile boolean paused;
@@ -853,7 +854,16 @@ public class FileLoadOperation {
         speedStartTime = 0;
         Utilities.stageQueue.postRunnable(() -> {
             if (fdbCdnActive) {
+                fdbCdnGeneration++;
                 abortFdbCdnDownload();
+                fdbCdnActive = false;
+                fdbCdnAttempted = false;
+                if (isPreloadVideoOperation) {
+                    reopenPreloadFileForMtproto(true);
+                } else {
+                    reopenTempFileForMtproto(true);
+                    updateProgress();
+                }
             }
             if (isStory) {
                 if (BuildVars.LOGS_ENABLED) {
@@ -1558,6 +1568,7 @@ public class FileLoadOperation {
         if (state != stateFinished && state != stateFailed) {
             state = stateCancelling;
             if (fdbCdnActive) {
+                fdbCdnGeneration++;
                 abortFdbCdnDownload();
                 fdbCdnActive = false;
                 onFail(false, 1);
@@ -2479,15 +2490,11 @@ public class FileLoadOperation {
         return true;
     }
 
-    private String buildFdbCdnUrl() {
+    private String buildFdbCdnPath() {
         if (location == null || location.file_reference == null || location.file_reference.length <= 5) {
             return null;
         }
-        if (totalBytesCount <= FDB_CDN_MIN_BYTES || encryptFile || key != null || isPreloadVideoOperation || preloadPrefixSize != 0 || webLocation != null) {
-            return null;
-        }
-        String cdnBase = FdbConfig.getInstance(currentAccount).getMediaCdnBaseUrl();
-        if (TextUtils.isEmpty(cdnBase) || !cdnBase.toLowerCase(Locale.US).startsWith("https://")) {
+        if (totalBytesCount < FDB_CDN_MIN_BYTES || encryptFile || key != null || webLocation != null) {
             return null;
         }
         String ref = new String(location.file_reference, StandardCharsets.UTF_8);
@@ -2499,16 +2506,76 @@ public class FileLoadOperation {
             return null;
         }
         String fid = parts[1];
-        String variant = parts[2];
+        String refVariant = parts[2];
         String exp = parts[3];
         String sig = parts[4];
-        if (!isSafeCdnToken(fid, false) || !isSafeCdnToken(variant, true) || !isSafeCdnToken(sig, false) || !isAsciiDigits(exp)) {
+        if (!isSafeCdnToken(fid, false) || !isSafeCdnToken(refVariant, true) || !isSafeCdnToken(sig, false) || !isAsciiDigits(exp)) {
             return null;
         }
-        if (TextUtils.isEmpty(variant)) {
-            return cdnBase + "/api/v1/media/" + fid + "?exp=" + exp + "&sig=" + sig;
+
+        final String targetVariant;
+        if (location instanceof TLRPC.TL_inputDocumentFileLocation) {
+            // Skip document thumbnails (video posters, sticker thumbs, etc.) — keep them on MTProto
+            if (!TextUtils.isEmpty(location.thumb_size)) {
+                return null;
+            }
+            // Full document / video / voice / audio downloads match variant=raw (exact StorageKey byte length)
+            targetVariant = !TextUtils.isEmpty(refVariant) ? refVariant : "raw";
+        } else if (location instanceof TLRPC.TL_inputPhotoFileLocation) {
+            String ts = location.thumb_size != null ? location.thumb_size.trim().toLowerCase(Locale.US) : "";
+            // Skip video avatars (u/p) and inline/tiny thumbs (i/j/s/a)
+            if ("u".equals(ts) || "p".equals(ts) || "i".equals(ts) || "j".equals(ts) || "s".equals(ts) || "a".equals(ts)) {
+                return null;
+            }
+            if ("m".equals(ts)) {
+                targetVariant = "m";
+            } else if ("x".equals(ts)) {
+                targetVariant = "x";
+            } else if (ts.isEmpty() || "y".equals(ts) || "w".equals(ts) || "z".equals(ts) || "orig".equals(ts)) {
+                targetVariant = "orig";
+            } else {
+                return null;
+            }
+        } else {
+            return null;
         }
-        return cdnBase + "/api/v1/media/" + fid + "/" + variant + "?exp=" + exp + "&sig=" + sig;
+
+        if (TextUtils.isEmpty(targetVariant)) {
+            return "/api/v1/media/" + fid + "?exp=" + exp + "&sig=" + sig;
+        }
+        return "/api/v1/media/" + fid + "/" + targetVariant + "?exp=" + exp + "&sig=" + sig;
+    }
+
+    private static boolean isRejectedHtmlContentType(String contentType) {
+        if (TextUtils.isEmpty(contentType)) {
+            return false;
+        }
+        String lower = contentType.trim().toLowerCase(Locale.US);
+        return lower.contains("text/html") || lower.contains("application/xhtml+xml");
+    }
+
+    private boolean isHtmlFileExtension() {
+        if (TextUtils.isEmpty(ext)) {
+            return false;
+        }
+        String lower = ext.trim().toLowerCase(Locale.US);
+        return lower.equals(".html") || lower.equals("html") || lower.equals(".htm") || lower.equals("htm") || lower.equals(".xhtml");
+    }
+
+    private boolean looksLikeHtmlChallengePrefix(byte[] buf, int len) {
+        if (buf == null || len <= 0 || isHtmlFileExtension()) {
+            return false;
+        }
+        int start = 0;
+        while (start < len && (buf[start] == ' ' || buf[start] == '\t' || buf[start] == '\r' || buf[start] == '\n')) {
+            start++;
+        }
+        if (start >= len || buf[start] != '<') {
+            return false;
+        }
+        int checkLen = Math.min(len - start, 32);
+        String prefix = new String(buf, start, checkLen, StandardCharsets.US_ASCII).toLowerCase(Locale.US);
+        return prefix.startsWith("<!doctype html") || prefix.startsWith("<html") || prefix.startsWith("<head") || prefix.startsWith("<script");
     }
 
     private void abortFdbCdnDownload() {
@@ -2571,7 +2638,44 @@ public class FileLoadOperation {
         }
     }
 
-    private void fallbackFromFdbCdnToMtproto(boolean resetToZero) {
+    private boolean reopenPreloadFileForMtproto(boolean resetToZero) {
+        if (cacheFilePreload == null) {
+            return false;
+        }
+        try {
+            if (preloadStream != null) {
+                try {
+                    preloadStream.getChannel().close();
+                } catch (Exception ignored) {
+                }
+                preloadStream.close();
+                preloadStream = null;
+            }
+        } catch (Exception ignored) {
+            preloadStream = null;
+        }
+        try {
+            preloadStream = new RandomAccessFile(cacheFilePreload, "rws");
+            if (resetToZero) {
+                preloadStream.setLength(0);
+                preloadStream.seek(1);
+                preloadStreamFileOffset = 1;
+                totalPreloadedBytes = 0;
+                if (preloadedBytesRanges != null) {
+                    preloadedBytesRanges.clear();
+                }
+            } else {
+                preloadStream.seek(preloadStreamFileOffset);
+            }
+            return true;
+        } catch (Exception e) {
+            FileLog.e(e);
+            preloadStream = null;
+            return false;
+        }
+    }
+
+    private void fallbackFromFdbCdnToMtproto(boolean resetToZero, boolean wasPreloadVideo) {
         if (state == stateCancelling) {
             onFail(false, 1);
             return;
@@ -2579,9 +2683,17 @@ public class FileLoadOperation {
         if (state != stateDownloading) {
             return;
         }
-        if (!reopenTempFileForMtproto(resetToZero)) {
-            onFail(false, 0);
-            return;
+        FdbConfig.reportMediaCdnMtprotoFallback();
+        if (wasPreloadVideo) {
+            if (!reopenPreloadFileForMtproto(resetToZero)) {
+                onFail(false, 0);
+                return;
+            }
+        } else {
+            if (!reopenTempFileForMtproto(resetToZero)) {
+                onFail(false, 0);
+                return;
+            }
         }
         if (!paused) {
             startDownloadRequest(-1);
@@ -2589,217 +2701,453 @@ public class FileLoadOperation {
     }
 
     private boolean tryStartFdbCdnDownload() {
-        if (fdbCdnAttempted || fdbCdnActive || cacheFileTemp == null) {
+        if (fdbCdnAttempted || fdbCdnActive) {
             return false;
         }
         if ((requestInfos != null && !requestInfos.isEmpty()) || (delayedRequestInfos != null && !delayedRequestInfos.isEmpty())) {
             return false;
         }
-        final String cdnUrl = buildFdbCdnUrl();
-        if (cdnUrl == null) {
+        final String cdnPath = buildFdbCdnPath();
+        if (cdnPath == null) {
             return false;
         }
-        final long resumeOffset;
-        if (downloadedBytes == 0) {
-            resumeOffset = 0;
-        } else if (downloadedBytes > 0 && downloadedBytes < totalBytesCount
-                && (notLoadedBytesRanges == null || (notLoadedBytesRanges.size() == 1
-                && notLoadedBytesRanges.get(0).start == downloadedBytes
-                && notLoadedBytesRanges.get(0).end == totalBytesCount))) {
-            resumeOffset = downloadedBytes;
-        } else {
+        final java.util.List<String> healthyCdnBases = FdbConfig.getInstance(currentAccount).getHealthyMediaCdnBaseUrls();
+        if (healthyCdnBases == null || healthyCdnBases.isEmpty()) {
             return false;
+        }
+
+        final boolean preloadVideoMode = isPreloadVideoOperation;
+        final boolean prefixPreloadMode;
+        final long resumeOffset;
+        final long targetEnd;
+        final int chunkStep = currentDownloadChunkSize > 0 ? currentDownloadChunkSize : downloadChunkSizeBig;
+
+        if (preloadVideoMode) {
+            if (cacheFilePreload == null || totalBytesCount <= preloadMaxBytes || chunkStep <= 0) {
+                return false;
+            }
+            long desired = preloadPrefixSize >= 256 * 1024 ? Math.min(preloadPrefixSize, preloadMaxBytes) : Math.min(preloadMaxBytes, totalBytesCount);
+            long aligned = Math.max(chunkStep, (desired / chunkStep) * chunkStep);
+            targetEnd = Math.min(totalBytesCount, aligned);
+            resumeOffset = 0;
+            prefixPreloadMode = true;
+        } else {
+            if (cacheFileTemp == null) {
+                return false;
+            }
+            prefixPreloadMode = preloadPrefixSize > 0 && preloadPrefixSize < totalBytesCount && canFinishPreload();
+            targetEnd = prefixPreloadMode ? Math.min(totalBytesCount, preloadPrefixSize) : totalBytesCount;
+            if (downloadedBytes == 0) {
+                resumeOffset = 0;
+            } else if (downloadedBytes > 0 && downloadedBytes < targetEnd
+                    && (notLoadedBytesRanges == null || (notLoadedBytesRanges.size() == 1
+                    && notLoadedBytesRanges.get(0).start == downloadedBytes
+                    && notLoadedBytesRanges.get(0).end == totalBytesCount))) {
+                resumeOffset = downloadedBytes;
+            } else {
+                return false;
+            }
         }
 
         fdbCdnAttempted = true;
         fdbCdnActive = true;
         fdbCdnCancelled = false;
+        final int runGen = ++fdbCdnGeneration;
 
-        try {
-            if (fileOutputStream != null) {
-                try {
-                    fileOutputStream.getChannel().close();
-                } catch (Exception ignored) {
+        if (preloadVideoMode) {
+            try {
+                if (preloadStream != null) {
+                    try {
+                        preloadStream.getChannel().close();
+                    } catch (Exception ignored) {
+                    }
+                    preloadStream.close();
+                    preloadStream = null;
                 }
-                fileOutputStream.close();
+            } catch (Exception e) {
+                FileLog.e(e);
+                preloadStream = null;
+            }
+        } else {
+            try {
+                if (fileOutputStream != null) {
+                    try {
+                        fileOutputStream.getChannel().close();
+                    } catch (Exception ignored) {
+                    }
+                    fileOutputStream.close();
+                    fileOutputStream = null;
+                }
+            } catch (Exception e) {
+                FileLog.e(e);
                 fileOutputStream = null;
             }
-        } catch (Exception e) {
-            FileLog.e(e);
-            fileOutputStream = null;
         }
 
-        final File targetTemp = cacheFileTemp;
+        final File targetFile = preloadVideoMode ? cacheFilePreload : cacheFileTemp;
         final long expectedTotal = totalBytesCount;
+        final long expectedEnd = targetEnd;
+        final boolean isRangedPrefix = prefixPreloadMode && expectedEnd < expectedTotal;
+
         FDB_CDN_EXECUTOR.execute(() -> {
-            HttpURLConnection conn = null;
-            InputStream in = null;
-            RandomAccessFile raf = null;
             boolean abortedByState = false;
             boolean succeeded = false;
             boolean resetTempOnFallback = true;
-            try {
-                if (fdbCdnCancelled || state != stateDownloading || paused) {
+            HashMap<Long, PreloadRange> builtPreloadRanges = preloadVideoMode ? new HashMap<>() : null;
+            int builtPreloadOffset = 1;
+            int builtPreloadTotal = 0;
+
+            for (int hostIdx = 0; hostIdx < healthyCdnBases.size(); hostIdx++) {
+                if (fdbCdnCancelled || runGen != fdbCdnGeneration || state != stateDownloading || paused) {
                     abortedByState = true;
-                } else {
+                    break;
+                }
+                final String cdnBase = healthyCdnBases.get(hostIdx);
+                final String cdnUrl = cdnBase + cdnPath;
+                HttpURLConnection conn = null;
+                InputStream in = null;
+                RandomAccessFile raf = null;
+                int httpCode = 0;
+                boolean stopTryingCdn = false;
+                try {
                     conn = (HttpURLConnection) new URL(cdnUrl).openConnection();
                     conn.setRequestMethod("GET");
                     conn.setConnectTimeout(FDB_CDN_CONNECT_TIMEOUT_MS);
                     conn.setReadTimeout(FDB_CDN_READ_TIMEOUT_MS);
                     conn.setInstanceFollowRedirects(true);
                     conn.setUseCaches(false);
-                    if (resumeOffset > 0) {
+                    conn.setRequestProperty("Accept-Encoding", "identity");
+                    if (isRangedPrefix) {
+                        conn.setRequestProperty("Range", "bytes=" + resumeOffset + "-" + (expectedEnd - 1));
+                    } else if (resumeOffset > 0) {
                         conn.setRequestProperty("Range", "bytes=" + resumeOffset + "-");
                     }
                     fdbCdnConnection = conn;
 
-                    int code = conn.getResponseCode();
-                    long writeStartOffset = -1;
-                    if (code == HttpURLConnection.HTTP_OK) {
-                        writeStartOffset = 0;
-                    } else if (code == HttpURLConnection.HTTP_PARTIAL) {
+                    httpCode = conn.getResponseCode();
+                    String contentType = conn.getContentType();
+                    if (isRejectedHtmlContentType(contentType)) {
+                        FdbConfig.reportMediaCdnFailure(cdnBase, httpCode, "rejected_html_content_type");
+                        continue;
+                    }
+
+                    if (httpCode == HttpURLConnection.HTTP_FORBIDDEN) {
+                        // 403 may indicate expired/variant-scoped signature: fallback cleanly without opening host circuit
+                        stopTryingCdn = true;
+                        break;
+                    }
+
+                    long writeStartOffset = -1L;
+                    if (httpCode == HttpURLConnection.HTTP_OK) {
+                        if (!isRangedPrefix) {
+                            writeStartOffset = 0L;
+                        } else {
+                            // Server ignored bounded Range header; only accept if entire file fits expectedEnd
+                            long cl = conn.getContentLengthLong();
+                            if (cl == expectedEnd) {
+                                writeStartOffset = 0L;
+                            }
+                        }
+                    } else if (httpCode == HttpURLConnection.HTTP_PARTIAL) {
                         String contentRange = conn.getHeaderField("Content-Range");
                         if (resumeOffset > 0) {
                             if (contentRange != null && contentRange.startsWith("bytes " + resumeOffset + "-")) {
                                 writeStartOffset = resumeOffset;
                             }
                         } else {
-                            if (contentRange == null || contentRange.startsWith("bytes 0-")) {
-                                writeStartOffset = 0;
+                            if (contentRange != null && contentRange.startsWith("bytes 0-")) {
+                                writeStartOffset = 0L;
                             }
                         }
                     }
 
-                    if (writeStartOffset >= 0) {
-                        long expectedRemaining = expectedTotal - writeStartOffset;
-                        long contentLength = -1L;
-                        String clHeader = conn.getHeaderField("Content-Length");
-                        if (!TextUtils.isEmpty(clHeader)) {
-                            try {
-                                contentLength = Long.parseLong(clHeader.trim());
-                            } catch (NumberFormatException ignored) {
-                                contentLength = -1L;
-                            }
-                        }
-                        if (contentLength <= 0 || contentLength == expectedRemaining) {
-                            in = conn.getInputStream();
-                            raf = new RandomAccessFile(targetTemp, "rw");
-                            if (writeStartOffset == 0) {
-                                raf.setLength(0);
-                            }
-                            raf.seek(writeStartOffset);
+                    if (writeStartOffset < 0) {
+                        FdbConfig.reportMediaCdnFailure(cdnBase, httpCode, "unexpected_status_or_range");
+                        continue;
+                    }
 
-                            byte[] buf = new byte[32768];
-                            long writtenTotal = writeStartOffset;
-                            long lastReportedBytes = writeStartOffset;
-                            long lastReportTime = SystemClock.uptimeMillis();
-                            final long chunkBaseStart = writeStartOffset;
-                            int read;
-                            boolean sizeOverflow = false;
-                            while ((read = in.read(buf)) != -1) {
-                                if (fdbCdnCancelled || state != stateDownloading || paused) {
-                                    abortedByState = true;
-                                    break;
-                                }
-                                if (writtenTotal + read > expectedTotal) {
-                                    sizeOverflow = true;
-                                    break;
-                                }
-                                raf.write(buf, 0, read);
-                                writtenTotal += read;
-                                long now = SystemClock.uptimeMillis();
-                                if (now - lastReportTime >= 150 || writtenTotal - lastReportedBytes >= 262144) {
-                                    lastReportTime = now;
-                                    lastReportedBytes = writtenTotal;
-                                    final long progressBytes = writtenTotal;
-                                    Utilities.stageQueue.postRunnable(() -> {
-                                        if (fdbCdnActive && state == stateDownloading) {
-                                            downloadedBytes = progressBytes;
-                                            if (notLoadedBytesRanges != null) {
-                                                addPart(notLoadedBytesRanges, chunkBaseStart, progressBytes, false);
-                                                copyNotLoadedRanges();
-                                                notifyStreamListeners();
-                                            }
-                                            if (delegate != null && progressBytes < expectedTotal) {
-                                                delegate.didChangedLoadProgress(FileLoadOperation.this, progressBytes, expectedTotal);
-                                            }
-                                        }
-                                    });
-                                }
-                            }
-                            if (!abortedByState && !sizeOverflow && !fdbCdnCancelled && state == stateDownloading
-                                    && writtenTotal == expectedTotal) {
-                                raf.getFD().sync();
-                                raf.close();
-                                raf = null;
-                                if (targetTemp.length() == expectedTotal) {
-                                    succeeded = true;
-                                    resetTempOnFallback = false;
-                                }
-                            }
-                        } else if (BuildVars.LOGS_ENABLED) {
-                            FileLog.d("fdb cdn content-length mismatch (" + contentLength + " != " + expectedRemaining + "), fallback to MTProto");
+                    long expectedBytesToRead = expectedEnd - writeStartOffset;
+                    if (expectedBytesToRead <= 0) {
+                        stopTryingCdn = true;
+                        break;
+                    }
+
+                    long contentLength = -1L;
+                    String clHeader = conn.getHeaderField("Content-Length");
+                    if (!TextUtils.isEmpty(clHeader)) {
+                        try {
+                            contentLength = Long.parseLong(clHeader.trim());
+                        } catch (NumberFormatException ignored) {
+                            contentLength = -1L;
                         }
-                    } else if (BuildVars.LOGS_ENABLED) {
-                        FileLog.d("fdb cdn HTTP status " + code + ", fallback to MTProto");
                     }
-                }
-            } catch (Throwable e) {
-                if (BuildVars.LOGS_ENABLED) {
-                    FileLog.d("fdb cdn download failed (" + e.getClass().getSimpleName() + "), fallback to MTProto");
-                }
-            } finally {
-                if (in != null) {
-                    try {
-                        in.close();
-                    } catch (Throwable ignored) {
+                    // Strictly reject 0-byte or mismatched Content-Length BEFORE touching cache file
+                    if (contentLength == 0L || (contentLength > 0L && contentLength != expectedBytesToRead)) {
+                        if (httpCode == HttpURLConnection.HTTP_OK && contentLength > 0L) {
+                            // Variant size mismatch on server; fall back directly to MTProto without tripping host circuit
+                            stopTryingCdn = true;
+                            break;
+                        }
+                        FdbConfig.reportMediaCdnFailure(cdnBase, httpCode, "content_length_mismatch");
+                        continue;
                     }
-                }
-                if (raf != null) {
-                    try {
+
+                    in = conn.getInputStream();
+                    byte[] buf = new byte[32768];
+                    int firstRead = in.read(buf);
+                    if (firstRead <= 0) {
+                        // Zero-byte body rejected BEFORE writing cache
+                        FdbConfig.reportMediaCdnFailure(cdnBase, httpCode, "empty_body");
+                        continue;
+                    }
+                    if (looksLikeHtmlChallengePrefix(buf, firstRead)) {
+                        // HTML WAF challenge disguised without text/html header rejected BEFORE writing cache
+                        FdbConfig.reportMediaCdnFailure(cdnBase, httpCode, "html_body_sniffed");
+                        continue;
+                    }
+
+                    if (preloadVideoMode) {
+                        // Read bounded preload prefix in RAM first so cacheFilePreload is NEVER partially dirtied on failure
+                        byte[] preloadBytes = new byte[(int) expectedBytesToRead];
+                        int copied = 0;
+                        if (firstRead > expectedBytesToRead) {
+                            FdbConfig.reportMediaCdnFailure(cdnBase, httpCode, "preload_overflow");
+                            continue;
+                        }
+                        System.arraycopy(buf, 0, preloadBytes, 0, firstRead);
+                        copied += firstRead;
+                        boolean overflow = false;
+                        int read;
+                        while (copied < preloadBytes.length && (read = in.read(buf, 0, Math.min(buf.length, preloadBytes.length - copied))) != -1) {
+                            if (fdbCdnCancelled || runGen != fdbCdnGeneration || state != stateDownloading || paused) {
+                                abortedByState = true;
+                                break;
+                            }
+                            if (copied + read > preloadBytes.length) {
+                                overflow = true;
+                                break;
+                            }
+                            System.arraycopy(buf, 0, preloadBytes, copied, read);
+                            copied += read;
+                        }
+                        if (abortedByState) {
+                            break;
+                        }
+                        if (overflow || copied != preloadBytes.length) {
+                            FdbConfig.reportMediaCdnFailure(cdnBase, httpCode, "preload_truncated");
+                            continue;
+                        }
+
+                        raf = new RandomAccessFile(targetFile, "rw");
+                        raf.setLength(0);
+                        raf.writeByte(1); // preloaded = true
+                        int fileCursor = 1;
+                        builtPreloadRanges.clear();
+                        int pos = 0;
+                        while (pos < preloadBytes.length) {
+                            int partLen = Math.min(chunkStep, preloadBytes.length - pos);
+                            raf.writeLong(pos);
+                            raf.writeLong(partLen);
+                            fileCursor += 16;
+                            raf.write(preloadBytes, pos, partLen);
+                            builtPreloadRanges.put((long) pos, new PreloadRange(fileCursor, partLen));
+                            fileCursor += partLen;
+                            raf.writeLong(0L);  // foundMoovSize
+                            raf.writeLong(-1L); // nextPreloadDownloadOffset
+                            raf.writeLong(0L);  // nextAtomOffset
+                            fileCursor += 24;
+                            pos += partLen;
+                        }
+                        raf.getFD().sync();
                         raf.close();
-                    } catch (Throwable ignored) {
+                        raf = null;
+                        builtPreloadOffset = fileCursor;
+                        builtPreloadTotal = preloadBytes.length;
+                        FdbConfig.reportMediaCdnSuccess(cdnBase);
+                        succeeded = true;
+                        resetTempOnFallback = false;
+                        break;
+                    } else {
+                        raf = new RandomAccessFile(targetFile, "rw");
+                        if (writeStartOffset == 0L) {
+                            raf.setLength(0);
+                        }
+                        raf.seek(writeStartOffset);
+
+                        long writtenTotal = writeStartOffset;
+                        long lastReportedBytes = writeStartOffset;
+                        long lastReportTime = SystemClock.uptimeMillis();
+                        final long chunkBaseStart = writeStartOffset;
+                        boolean sizeOverflow = false;
+
+                        if (writtenTotal + firstRead > expectedEnd) {
+                            sizeOverflow = true;
+                        } else {
+                            raf.write(buf, 0, firstRead);
+                            writtenTotal += firstRead;
+                        }
+
+                        int read;
+                        while (!sizeOverflow && (read = in.read(buf)) != -1) {
+                            if (fdbCdnCancelled || runGen != fdbCdnGeneration || state != stateDownloading || paused) {
+                                abortedByState = true;
+                                break;
+                            }
+                            if (writtenTotal + read > expectedEnd) {
+                                sizeOverflow = true;
+                                break;
+                            }
+                            raf.write(buf, 0, read);
+                            writtenTotal += read;
+                            long now = SystemClock.uptimeMillis();
+                            if (now - lastReportTime >= 150 || writtenTotal - lastReportedBytes >= 262144) {
+                                lastReportTime = now;
+                                lastReportedBytes = writtenTotal;
+                                final long progressBytes = writtenTotal;
+                                Utilities.stageQueue.postRunnable(() -> {
+                                    if (fdbCdnActive && runGen == fdbCdnGeneration && state == stateDownloading && !paused) {
+                                        downloadedBytes = progressBytes;
+                                        if (notLoadedBytesRanges != null) {
+                                            addPart(notLoadedBytesRanges, chunkBaseStart, progressBytes, false);
+                                            copyNotLoadedRanges();
+                                            notifyStreamListeners();
+                                        }
+                                        if (delegate != null && progressBytes < expectedTotal) {
+                                            delegate.didChangedLoadProgress(FileLoadOperation.this, progressBytes, expectedTotal);
+                                        }
+                                    }
+                                });
+                            }
+                        }
+
+                        if (abortedByState) {
+                            break;
+                        }
+                        if (!sizeOverflow && !fdbCdnCancelled && runGen == fdbCdnGeneration && state == stateDownloading
+                                && writtenTotal == expectedEnd) {
+                            raf.getFD().sync();
+                            raf.close();
+                            raf = null;
+                            if (targetFile.length() >= expectedEnd && (isRangedPrefix || targetFile.length() == expectedTotal)) {
+                                FdbConfig.reportMediaCdnSuccess(cdnBase);
+                                succeeded = true;
+                                resetTempOnFallback = false;
+                                break;
+                            }
+                        }
+                        // Truncated or overflowed stream — truncate dirty write before rotating to next CDN host
+                        try {
+                            if (raf != null) {
+                                raf.setLength(writeStartOffset);
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                        FdbConfig.reportMediaCdnFailure(cdnBase, httpCode, sizeOverflow ? "body_overflow" : "body_truncated");
+                    }
+                } catch (Throwable e) {
+                    if (!(fdbCdnCancelled || runGen != fdbCdnGeneration || state != stateDownloading || paused)) {
+                        FdbConfig.reportMediaCdnFailure(cdnBase, httpCode, e.getClass().getSimpleName());
+                    } else {
+                        abortedByState = true;
+                    }
+                } finally {
+                    if (in != null) {
+                        try {
+                            in.close();
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                    if (raf != null) {
+                        try {
+                            raf.close();
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                    if (conn != null) {
+                        try {
+                            conn.disconnect();
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                    if (fdbCdnConnection == conn) {
+                        fdbCdnConnection = null;
                     }
                 }
-                if (conn != null) {
-                    try {
-                        conn.disconnect();
-                    } catch (Throwable ignored) {
-                    }
-                }
-                if (fdbCdnConnection == conn) {
-                    fdbCdnConnection = null;
+                if (abortedByState || stopTryingCdn) {
+                    break;
                 }
             }
 
             final boolean finalSucceeded = succeeded;
+            final boolean finalAborted = abortedByState;
             final boolean finalResetTemp = resetTempOnFallback;
+            final HashMap<Long, PreloadRange> finalPreloadRanges = builtPreloadRanges;
+            final int finalPreloadOffset = builtPreloadOffset;
+            final int finalPreloadTotal = builtPreloadTotal;
+
             Utilities.stageQueue.postRunnable(() -> {
+                if (runGen != fdbCdnGeneration) {
+                    // Operation was paused, cancelled, or restarted under a newer generation — ignore stale completion
+                    return;
+                }
                 fdbCdnActive = false;
                 if (finalSucceeded) {
                     if (state != stateDownloading) {
                         return;
                     }
-                    downloadedBytes = expectedTotal;
-                    requestedBytesCount = expectedTotal;
-                    if (notLoadedBytesRanges != null) {
-                        notLoadedBytesRanges.clear();
-                        copyNotLoadedRanges();
+                    if (preloadVideoMode) {
+                        preloadedBytesRanges = finalPreloadRanges;
+                        preloadStreamFileOffset = finalPreloadOffset;
+                        totalPreloadedBytes = finalPreloadTotal;
+                        requestedBytesCount = finalPreloadTotal;
+                        preloadFinished = true;
+                        try {
+                            onFinishLoadingFile(true, FINISH_CODE_DEFAULT, true);
+                        } catch (Exception e) {
+                            FileLog.e(e);
+                            onFail(false, 0);
+                        }
+                    } else if (isRangedPrefix) {
+                        downloadedBytes = expectedEnd;
+                        requestedBytesCount = expectedEnd;
+                        if (notLoadedBytesRanges != null) {
+                            addPart(notLoadedBytesRanges, 0, expectedEnd, false);
+                            copyNotLoadedRanges();
+                        }
+                        if (notRequestedBytesRanges != null) {
+                            addPart(notRequestedBytesRanges, 0, expectedEnd, false);
+                        }
+                        if (delegate != null) {
+                            delegate.didChangedLoadProgress(FileLoadOperation.this, expectedEnd, expectedTotal);
+                        }
+                        try {
+                            onFinishLoadingFile(true, FINISH_CODE_DEFAULT, true);
+                        } catch (Exception e) {
+                            FileLog.e(e);
+                            onFail(false, 0);
+                        }
+                    } else {
+                        downloadedBytes = expectedTotal;
+                        requestedBytesCount = expectedTotal;
+                        if (notLoadedBytesRanges != null) {
+                            notLoadedBytesRanges.clear();
+                            copyNotLoadedRanges();
+                        }
+                        if (notRequestedBytesRanges != null) {
+                            notRequestedBytesRanges.clear();
+                        }
+                        if (delegate != null) {
+                            delegate.didChangedLoadProgress(FileLoadOperation.this, expectedTotal, expectedTotal);
+                        }
+                        try {
+                            onFinishLoadingFile(true, FINISH_CODE_DEFAULT, false);
+                        } catch (Exception e) {
+                            FileLog.e(e);
+                            onFail(false, 0);
+                        }
                     }
-                    if (notRequestedBytesRanges != null) {
-                        notRequestedBytesRanges.clear();
-                    }
-                    if (delegate != null) {
-                        delegate.didChangedLoadProgress(FileLoadOperation.this, expectedTotal, expectedTotal);
-                    }
-                    try {
-                        onFinishLoadingFile(true, FINISH_CODE_DEFAULT, false);
-                    } catch (Exception e) {
-                        FileLog.e(e);
-                        onFail(false, 0);
-                    }
-                } else {
-                    fallbackFromFdbCdnToMtproto(finalResetTemp);
+                } else if (!finalAborted) {
+                    fallbackFromFdbCdnToMtproto(finalResetTemp, preloadVideoMode);
                 }
             });
         });

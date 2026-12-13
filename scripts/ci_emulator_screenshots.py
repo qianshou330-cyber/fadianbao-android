@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
 Automated KVM Android Emulator interactive screenshot & smoke verification harness
-for FaDianBao v4.0.11 (com.fadianbao.im).
+for FaDianBao v4.0.12 (com.fadianbao.im).
 
-Round 7: >= 40 screenshots covering every key button / click / back / interaction state:
-animated Lottie login logo (Style 3: Soar Flyby), login phone, OTP, password login,
+Round 13 / v4.0.12: >= 45 screenshots covering first-launch privacy consent dialog,
+dynamic Light/Dark login theme toggle, animated Lottie login logo (Style 3: Soar Flyby), login phone, OTP, password login,
 chat list, chat list more menu (calls hidden + Mini App menu item visible + Mini App WebView),
 search, 1v1 chat & header menu (voice/video calls hidden), official 777000 Service Notifications,
 sticker & emoji panels, P0 consecutive voice send & play/pause verification (voice #1 play/pause
@@ -423,6 +423,34 @@ def launch_app(clear_data: bool = False) -> None:
     dismiss_system_popups()
 
 
+def accept_privacy_consent(w: int, h: int, dp: float, *, capture_fn=None) -> bool:
+    """Capture (optionally) and accept the v4.0.12 first-launch FdbPrivacyConsentDialog."""
+    agree_node = None
+    root = None
+    for _ in range(3):
+        root = dump_ui_xml(timeout_sec=6, attempts=2)
+        agree_node = first_node(
+            find_node(root, text_exact="同意并继续"),
+            find_node(root, text_contains="同意并继续"),
+        )
+        if agree_node is not None:
+            break
+        time.sleep(1.2)
+    if capture_fn is not None:
+        capture_fn()
+    if agree_node is not None:
+        print("[INFO] Accepting FdbPrivacyConsentDialog via UI node '同意并继续'")
+        tap_node(agree_node, wait=2.0)
+        return True
+    if root is not None and find_node(root, text_contains="用户协议与隐私政策") is None:
+        print("[INFO] Privacy consent dialog already dismissed")
+        return False
+    # Safe coordinate fallback near bottom primary button of centered consent modal
+    print("[WARN] Privacy consent node not found via uiautomator; tapping fallback coords")
+    tap(w // 2, h // 2 + int(dp * 126), wait=2.0)
+    return True
+
+
 def login_coords(w: int, status_bar_h: int, dp: float) -> dict[str, tuple[int, int]]:
     """Exact dp-computed fallback coordinates matching FdbLoginActivity.java layout."""
     cx = w // 2
@@ -682,11 +710,29 @@ def main() -> int:
 
     # ── A. Login flow (logged out) ─────────────────────────────────────────
     coords = login_coords(w, status_bar_h, dp)
+    run_adb(["shell", "cmd", "uimode", "night", "no"])
     launch_app(clear_data=True)
+    # v4.0.12: capture first-launch privacy consent modal and tap '同意并继续'
+    accept_privacy_consent(
+        w,
+        h,
+        dp,
+        capture_fn=lambda: shot(
+            "privacy_consent_dialog",
+            "首次冷启动《用户协议与隐私政策》合规弹窗（服务条款/隐私政策外链 + 未同意前门禁）",
+        ),
+    )
     # Login page now plays 60fps Lottie logo (Style 3: Soar Flyby); capture two frames 1.1s apart.
-    shot("login_phone_cold_launch", "冷启动 +86 手机号登录页（动态 Lottie 徽标首帧 / 零 IP / 零技术术语）", dump=False)
+    shot("login_phone_cold_launch", "冷启动 +86 手机号登录页（动态 Lottie 徽标首帧 / 浅色模式 / 零 IP / 零技术术语）", dump=False)
     time.sleep(1.1)
     shot("login_phone_logo_anim_motion", "登录页动态 Lottie 徽标（凌空掠影·纸翼巡航 1.1s 连续动画帧）", dump=False)
+
+    # v4.0.12: verify dynamic Light <-> Dark theme switching on login screen
+    run_adb(["shell", "cmd", "uimode", "night", "yes"])
+    time.sleep(2.0)
+    shot("login_phone_dark_mode", "登录页跟随系统切换深色模式（动态响应系统夜间模式切换）", dump=False)
+    run_adb(["shell", "cmd", "uimode", "night", "no"])
+    time.sleep(1.6)
 
     root = dump_ui_xml(timeout_sec=4, attempts=1)
     phone_input = first_node(
@@ -757,10 +803,12 @@ def main() -> int:
     if test_user and test_pass:
         print("[STEP] Logging in member CI account...")
         launch_app(clear_data=True)
+        accept_privacy_consent(w, h, dp)
         logged_in = login_with_credentials(test_user, test_pass, w, h, status_bar_h, dp)
     elif admin_user and admin_pass:
         print("[STEP] No member account; logging in admin CI account...")
         launch_app(clear_data=True)
+        accept_privacy_consent(w, h, dp)
         logged_in = login_with_credentials(admin_user, admin_pass, w, h, status_bar_h, dp)
     time.sleep(3.0)
     shot("chat_list", "主界面聊天列表（24 小时制 / 777000 发电报服务通知）" if logged_in else "未登录（未配置测试账号）", check_ampm=True)
@@ -981,10 +1029,10 @@ def main() -> int:
         swipe_up(w, h, wait=0.9)
         swipe_up(w, h, wait=0.9)
         swipe_up(w, h, wait=0.9)
-        footer_root = shot("about_version_footer", "设置底部：发电报 Android 版 v4.0.11")
+        footer_root = shot("about_version_footer", "设置底部：发电报 Android 版 v4.0.12（含检查更新 / 导出脱敏诊断日志 / 隐私政策）")
         if not tap_text(["检查发电报版本更新"], wait=2.4, root=footer_root):
-            tap(int(w * 0.50), int(h * 0.87), wait=2.4)
-        shot("update_check", "点击检查更新后的结果提示（当前版本已是最新 v4.0.11）", dump=False)
+            tap(int(w * 0.50), int(h * 0.78), wait=2.4)
+        shot("update_check", "点击检查更新后的结果提示（当前版本已是最新 v4.0.12）", dump=False)
         back_to_chat_list()
 
     # ── C. Admin account ───────────────────────────────────────────────────
@@ -992,6 +1040,7 @@ def main() -> int:
     if admin_user and admin_pass and admin_user != test_user:
         print("[STEP] Relogging with CI admin account...")
         launch_app(clear_data=True)
+        accept_privacy_consent(w, h, dp)
         admin_logged_in = login_with_credentials(admin_user, admin_pass, w, h, status_bar_h, dp)
         time.sleep(2.5)
         shot("admin_chat_list", "管理员账号聊天列表" if admin_logged_in else "管理员登录失败", check_ampm=True)

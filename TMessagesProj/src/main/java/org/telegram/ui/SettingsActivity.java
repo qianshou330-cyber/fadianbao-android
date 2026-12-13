@@ -856,6 +856,8 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
 
         items.add(UItem.asHeader("关于与更新"));
         items.add(SettingCell.Factory.of(9003, IconBackgroundColors.GREEN.top, IconBackgroundColors.GREEN.bottom, R.drawable.settings_features, "检查发电报版本更新", "当前版本 v" + org.telegram.messenger.FdbBuildConfig.APP_VERSION_NAME));
+        items.add(SettingCell.Factory.of(9004, IconBackgroundColors.BLUE_ALT.top, IconBackgroundColors.BLUE_ALT.bottom, R.drawable.settings_data, "导出诊断日志", "仅导出脱敏网络与版本状态，不含聊天与账号信息"));
+        items.add(SettingCell.Factory.of(19, IconBackgroundColors.BLUE.top, IconBackgroundColors.BLUE.bottom, R.drawable.settings_privacy, getString(R.string.PrivacyPolicy), "查看《隐私政策》与个人信息保护说明"));
 
         if (BuildVars.DEBUG_PRIVATE_VERSION && SharedSettings.experimentalSettingsAllowed.get()) {
             items.add(UItem.asShadow(null));
@@ -1028,6 +1030,10 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
             }
             case 9003: {
                 org.telegram.messenger.FdbConfig.checkAppUpdate(getParentActivity(), true);
+                break;
+            }
+            case 9004: {
+                org.telegram.messenger.FdbConfig.exportDiagnosticLog(getParentActivity());
                 break;
             }
         }

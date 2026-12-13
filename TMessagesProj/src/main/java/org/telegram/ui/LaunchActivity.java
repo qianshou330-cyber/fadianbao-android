@@ -431,7 +431,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             }
         };
         org.telegram.messenger.FdbConfig.addListener(fdbConfigListener);
-        AndroidUtilities.runOnUIThread(() -> org.telegram.messenger.FdbConfig.checkAppUpdate(this, false), 4500);
+        if (org.telegram.ui.FdbPrivacyConsentDialog.hasConsented()) {
+            AndroidUtilities.runOnUIThread(() -> org.telegram.messenger.FdbConfig.checkAppUpdate(this, false), 4500);
+        }
         AndroidUtilities.checkDisplaySize(this, getResources().getConfiguration());
         if (BuildVars.DEBUG_VERSION || BuildVars.DEBUG_PRIVATE_VERSION) {
             registerDebugThemeReceiver();
@@ -753,6 +755,17 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         }
         MediaController.getInstance().setBaseActivity(this, true);
         ApplicationLoader.startAppCenter(this);
+
+        if (!org.telegram.ui.FdbPrivacyConsentDialog.hasConsented()) {
+            AndroidUtilities.runOnUIThread(() -> org.telegram.ui.FdbPrivacyConsentDialog.showIfNeeded(this, () -> {
+                org.telegram.messenger.FdbConfig.fetchPublicConfigAsync();
+                BaseFragment topFragment = getLastFragment();
+                if (topFragment instanceof FdbLoginActivity) {
+                    ((FdbLoginActivity) topFragment).onPrivacyConsentGranted();
+                }
+                AndroidUtilities.runOnUIThread(() -> org.telegram.messenger.FdbConfig.checkAppUpdate(this, false), 4500);
+            }));
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             FingerprintController.checkKeyReady();
@@ -7977,6 +7990,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         } else if (id == NotificationCenter.didSetNewTheme) {
             ThemeBind.updateAll();
             notifyThemeColorsChanged();
+            if (miniAppFloatingBubble != null) {
+                miniAppFloatingBubble.updateColors();
+            }
             Boolean nightTheme = (Boolean) args[0];
             if (!nightTheme) {
                 try {

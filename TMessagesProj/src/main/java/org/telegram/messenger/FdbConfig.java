@@ -58,12 +58,14 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TimeZone;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArraySet;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -71,9 +73,12 @@ import java.util.concurrent.atomic.AtomicReference;
  * FaDianBao (发电报) centralized enterprise feature flags (49 flags),
  * runtime server override (SharedPreferences + async fdb_server.json),
  * anti-DDoS Ed25519 signed route failover, admin 6-digit invite code,
- * screenshot protection, and real in-app APK updater.
+ * screenshot protection, multi-CDN 60s circuit-breaker failover,
+ * redacted diagnostic export, and external-browser official updater.
  */
 public class FdbConfig {
+
+    public static final String OFFICIAL_DOWNLOAD_URL = "https://dl.aiwl2027.com/";
 
     private static final String PREF_SERVER = "fdb_server_config";
     private static final String KEY_SERVER_HOST = "mtproto_host";
@@ -88,15 +93,23 @@ public class FdbConfig {
     private static final String KEY_MINIAPP_INSECURE_HOSTS = "fdb_miniapp_insecure_hosts";
     private static final String KEY_MINIAPP_ROUTES = "fdb_miniapp_routes";
     private static final String KEY_MEDIA_CDN_BASE_URL = "fdb_media_cdn_base_url";
+    private static final String KEY_MEDIA_CDN_URLS = "fdb_media_cdn_urls";
     private static final String LOGIN_LOGO_CACHE_FILENAME = "fdb_login_logo.tgs";
     private static final int LOGIN_LOGO_MAX_BYTES = 2 * 1024 * 1024;
+    private static final long MEDIA_CDN_CIRCUIT_OPEN_MS = 60_000L;
 
     private static final FdbConfig[] INSTANCES = new FdbConfig[UserConfig.MAX_ACCOUNT_COUNT];
     private static final Set<Runnable> LISTENERS = new CopyOnWriteArraySet<>();
     private static final AtomicBoolean UPDATE_CHECK_IN_FLIGHT = new AtomicBoolean(false);
-    private static final AtomicBoolean UPDATE_DOWNLOAD_IN_FLIGHT = new AtomicBoolean(false);
     private static final AtomicBoolean PUBLIC_CONFIG_FETCH_IN_FLIGHT = new AtomicBoolean(false);
     private static final AtomicBoolean LOGIN_LOGO_DOWNLOAD_IN_FLIGHT = new AtomicBoolean(false);
+
+    // Round 13: 60s per-host circuit breaker + redacted health counters for multi-CDN media failover
+    private static final ConcurrentHashMap<String, Long> MEDIA_CDN_COOLDOWN_UNTIL_MS = new ConcurrentHashMap<>();
+    private static final AtomicLong MEDIA_CDN_HIT_COUNT = new AtomicLong(0L);
+    private static final AtomicLong MEDIA_CDN_FAIL_COUNT = new AtomicLong(0L);
+    private static final AtomicLong MEDIA_CDN_MTPROTO_FALLBACK_COUNT = new AtomicLong(0L);
+    private static final AtomicInteger MEDIA_CDN_LAST_FAIL_CODE = new AtomicInteger(0);
 
     // Cached values from external fdb_server.json (loaded off main thread to avoid ANR/StrictMode)
     private static volatile boolean externalJsonLoaded = false;
@@ -200,8 +213,9 @@ public class FdbConfig {
     private final Set<String> miniAppInsecureHosts = new HashSet<>();
     // Round 11: enterprise_first Mini-App route failover configs synced from appConfig fdb_miniapp_routes
     private final List<MiniAppRouteConfig> miniAppRoutes = new ArrayList<>();
-    // Round 12: ESA CDN base URL for >64KB HTTPS media download acceleration (from appConfig fdb_media_cdn_base_url)
+    // Round 12/13: ESA CDN base URL(s) for >16KB HTTPS media download acceleration (fdb_media_cdn_urls[] + legacy fdb_media_cdn_base_url)
     private String mediaCdnBaseUrl = "";
+    private final List<String> mediaCdnUrls = new ArrayList<>();
 
     public static FdbConfig getInstance(int account) {
         int idx = Math.max(0, Math.min(account, UserConfig.MAX_ACCOUNT_COUNT - 1));
@@ -296,6 +310,8 @@ public class FdbConfig {
                 parseMiniAppRoutesJsonString(savedRoutes, miniAppRoutes);
             }
             mediaCdnBaseUrl = normalizeHttpsBaseUrl(prefs.getString(KEY_MEDIA_CDN_BASE_URL, ""));
+            mediaCdnUrls.clear();
+            parseMediaCdnUrlsJsonString(prefs.getString(KEY_MEDIA_CDN_URLS, ""), mediaCdnUrls);
         }
     }
 
@@ -319,6 +335,7 @@ public class FdbConfig {
             miniAppInsecureHosts.clear();
             miniAppRoutes.clear();
             mediaCdnBaseUrl = "";
+            mediaCdnUrls.clear();
         }
         Utilities.globalQueue.postRunnable(() -> {
             try {
@@ -383,48 +400,9 @@ public class FdbConfig {
                         hasLoginLogoTgsUrl = true;
                     }
                 } else if (KEY_MINIAPP_INSECURE_HOSTS.equals(k)) {
-                    Set<String> parsed = new HashSet<>();
-                    if (kv.value instanceof TLRPC.TL_jsonArray) {
-                        TLRPC.TL_jsonArray arr = (TLRPC.TL_jsonArray) kv.value;
-                        if (arr.value != null) {
-                            for (int j = 0, m = arr.value.size(); j < m; j++) {
-                                TLRPC.JSONValue elem = arr.value.get(j);
-                                if (elem instanceof TLRPC.TL_jsonString) {
-                                    String normalized = normalizeHost(((TLRPC.TL_jsonString) elem).value);
-                                    if (!TextUtils.isEmpty(normalized)) {
-                                        parsed.add(normalized);
-                                    }
-                                }
-                            }
-                        }
-                    } else if (kv.value instanceof TLRPC.TL_jsonString) {
-                        String raw = ((TLRPC.TL_jsonString) kv.value).value;
-                        if (!TextUtils.isEmpty(raw)) {
-                            String trimmed = raw.trim();
-                            if (trimmed.startsWith("[")) {
-                                try {
-                                    JSONArray jsonArr = new JSONArray(trimmed);
-                                    for (int j = 0; j < jsonArr.length(); j++) {
-                                        String normalized = normalizeHost(jsonArr.optString(j, ""));
-                                        if (!TextUtils.isEmpty(normalized)) {
-                                            parsed.add(normalized);
-                                        }
-                                    }
-                                } catch (Throwable ignored) {
-                                }
-                            } else {
-                                for (String part : trimmed.split(",")) {
-                                    String normalized = normalizeHost(part);
-                                    if (!TextUtils.isEmpty(normalized)) {
-                                        parsed.add(normalized);
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    // FaDianBao v4.0.12: SSL bypass disabled permanently; always clear insecure hosts
                     miniAppInsecureHosts.clear();
-                    miniAppInsecureHosts.addAll(parsed);
-                    toSaveInsecureHosts = new HashSet<>(parsed);
+                    toSaveInsecureHosts = new HashSet<>();
                     foundAny = true;
                 } else if (KEY_MINIAPP_ROUTES.equals(k)) {
                     List<MiniAppRouteConfig> parsedRoutes = new ArrayList<>();
@@ -432,6 +410,17 @@ public class FdbConfig {
                     miniAppRoutes.clear();
                     miniAppRoutes.addAll(parsedRoutes);
                     toSaveStr.put(KEY_MINIAPP_ROUTES, serializeMiniAppRoutes(parsedRoutes));
+                    foundAny = true;
+                } else if (KEY_MEDIA_CDN_URLS.equals(k)) {
+                    List<String> parsedUrls = new ArrayList<>();
+                    parseMediaCdnUrlsTLValue(kv.value, parsedUrls);
+                    mediaCdnUrls.clear();
+                    mediaCdnUrls.addAll(parsedUrls);
+                    toSaveStr.put(KEY_MEDIA_CDN_URLS, serializeStringListJson(parsedUrls));
+                    if (!parsedUrls.isEmpty() && TextUtils.isEmpty(mediaCdnBaseUrl)) {
+                        mediaCdnBaseUrl = parsedUrls.get(0);
+                        toSaveStr.put(KEY_MEDIA_CDN_BASE_URL, mediaCdnBaseUrl);
+                    }
                     foundAny = true;
                 } else if (KEY_MEDIA_CDN_BASE_URL.equals(k)) {
                     if (kv.value instanceof TLRPC.TL_jsonString) {
@@ -600,8 +589,162 @@ public class FdbConfig {
         return s;
     }
 
+    private static void parseMediaCdnUrlsTLValue(TLRPC.JSONValue val, List<String> out) {
+        if (val == null || out == null) {
+            return;
+        }
+        if (val instanceof TLRPC.TL_jsonArray) {
+            TLRPC.TL_jsonArray arr = (TLRPC.TL_jsonArray) val;
+            if (arr.value != null) {
+                for (int i = 0, n = arr.value.size(); i < n; i++) {
+                    TLRPC.JSONValue elem = arr.value.get(i);
+                    if (elem instanceof TLRPC.TL_jsonString) {
+                        String norm = normalizeHttpsBaseUrl(((TLRPC.TL_jsonString) elem).value);
+                        if (!TextUtils.isEmpty(norm) && !out.contains(norm)) {
+                            out.add(norm);
+                        }
+                    }
+                }
+            }
+        } else if (val instanceof TLRPC.TL_jsonString) {
+            parseMediaCdnUrlsJsonString(((TLRPC.TL_jsonString) val).value, out);
+        }
+    }
+
+    private static void parseMediaCdnUrlsJsonString(String raw, List<String> out) {
+        if (TextUtils.isEmpty(raw) || out == null) {
+            return;
+        }
+        String trimmed = raw.trim();
+        if (trimmed.startsWith("[")) {
+            try {
+                JSONArray arr = new JSONArray(trimmed);
+                for (int i = 0; i < arr.length(); i++) {
+                    String norm = normalizeHttpsBaseUrl(arr.optString(i, ""));
+                    if (!TextUtils.isEmpty(norm) && !out.contains(norm)) {
+                        out.add(norm);
+                    }
+                }
+                return;
+            } catch (Throwable ignored) {
+            }
+        }
+        for (String part : trimmed.split("[,\\s]+")) {
+            String norm = normalizeHttpsBaseUrl(part);
+            if (!TextUtils.isEmpty(norm) && !out.contains(norm)) {
+                out.add(norm);
+            }
+        }
+    }
+
+    private static String serializeStringListJson(List<String> list) {
+        JSONArray arr = new JSONArray();
+        if (list != null) {
+            for (String s : list) {
+                if (!TextUtils.isEmpty(s)) {
+                    arr.put(s);
+                }
+            }
+        }
+        return arr.toString();
+    }
+
     public synchronized String getMediaCdnBaseUrl() {
+        if (!mediaCdnUrls.isEmpty()) {
+            return mediaCdnUrls.get(0);
+        }
         return mediaCdnBaseUrl != null ? mediaCdnBaseUrl : "";
+    }
+
+    /**
+     * Ordered list of configured HTTPS CDN base URLs (from fdb_media_cdn_urls[] + legacy fdb_media_cdn_base_url).
+     */
+    public synchronized List<String> getMediaCdnBaseUrls() {
+        List<String> out = new ArrayList<>();
+        for (String u : mediaCdnUrls) {
+            if (!TextUtils.isEmpty(u) && !out.contains(u)) {
+                out.add(u);
+            }
+        }
+        if (!TextUtils.isEmpty(mediaCdnBaseUrl) && !out.contains(mediaCdnBaseUrl)) {
+            out.add(mediaCdnBaseUrl);
+        }
+        return out;
+    }
+
+    /**
+     * Returns ordered healthy CDN base URLs excluding hosts currently inside their 60s circuit-breaker cooldown.
+     */
+    public List<String> getHealthyMediaCdnBaseUrls() {
+        List<String> all = getMediaCdnBaseUrls();
+        if (all.isEmpty()) {
+            return all;
+        }
+        long now = SystemClock.elapsedRealtime();
+        List<String> healthy = new ArrayList<>(all.size());
+        for (String base : all) {
+            String host = normalizeHost(base);
+            Long openUntil = TextUtils.isEmpty(host) ? null : MEDIA_CDN_COOLDOWN_UNTIL_MS.get(host);
+            if (openUntil == null || openUntil <= now) {
+                if (openUntil != null && openUntil <= now) {
+                    MEDIA_CDN_COOLDOWN_UNTIL_MS.remove(host, openUntil);
+                }
+                healthy.add(base);
+            }
+        }
+        return healthy;
+    }
+
+    public static void reportMediaCdnFailure(String baseUrl, int httpCode, String reason) {
+        MEDIA_CDN_FAIL_COUNT.incrementAndGet();
+        if (httpCode > 0) {
+            MEDIA_CDN_LAST_FAIL_CODE.set(httpCode);
+        }
+        String host = normalizeHost(baseUrl);
+        if (!TextUtils.isEmpty(host)) {
+            MEDIA_CDN_COOLDOWN_UNTIL_MS.put(host, SystemClock.elapsedRealtime() + MEDIA_CDN_CIRCUIT_OPEN_MS);
+            FileLog.w("FdbMediaCDN: circuit open 60s for host=" + host + " code=" + httpCode + " reason=" + (reason != null ? reason : "error"));
+        }
+    }
+
+    public static void reportMediaCdnSuccess(String baseUrl) {
+        MEDIA_CDN_HIT_COUNT.incrementAndGet();
+        String host = normalizeHost(baseUrl);
+        if (!TextUtils.isEmpty(host)) {
+            MEDIA_CDN_COOLDOWN_UNTIL_MS.remove(host);
+        }
+    }
+
+    public static void reportMediaCdnMtprotoFallback() {
+        MEDIA_CDN_MTPROTO_FALLBACK_COUNT.incrementAndGet();
+    }
+
+    public synchronized JSONObject getMediaCdnHealthSnapshot() {
+        JSONObject obj = new JSONObject();
+        try {
+            JSONArray hosts = new JSONArray();
+            for (String u : getMediaCdnBaseUrls()) {
+                String h = normalizeHost(u);
+                if (!TextUtils.isEmpty(h)) {
+                    hosts.put(h);
+                }
+            }
+            JSONArray openCircuits = new JSONArray();
+            long now = SystemClock.elapsedRealtime();
+            for (Map.Entry<String, Long> entry : MEDIA_CDN_COOLDOWN_UNTIL_MS.entrySet()) {
+                if (entry.getValue() != null && entry.getValue() > now) {
+                    openCircuits.put(entry.getKey());
+                }
+            }
+            obj.put("configured_hosts", hosts);
+            obj.put("open_circuit_hosts", openCircuits);
+            obj.put("cdn_hits", MEDIA_CDN_HIT_COUNT.get());
+            obj.put("cdn_failures", MEDIA_CDN_FAIL_COUNT.get());
+            obj.put("mtproto_fallbacks", MEDIA_CDN_MTPROTO_FALLBACK_COUNT.get());
+            obj.put("last_failure_http_code", MEDIA_CDN_LAST_FAIL_CODE.get());
+        } catch (Throwable ignored) {
+        }
+        return obj;
     }
 
     private static String normalizeHost(String raw) {
@@ -625,15 +768,12 @@ public class FdbConfig {
     }
 
     public synchronized boolean isMiniAppInsecureSslAllowed(String host) {
-        if (miniAppInsecureHosts.isEmpty() || TextUtils.isEmpty(host)) {
-            return false;
-        }
-        String normalized = normalizeHost(host);
-        return !TextUtils.isEmpty(normalized) && miniAppInsecureHosts.contains(normalized);
+        // FaDianBao v4.0.12: SSL bypass permanently removed.
+        return false;
     }
 
     public static boolean isMiniAppInsecureSslAllowed(int account, String host) {
-        return getInstance(account).isMiniAppInsecureSslAllowed(host);
+        return false;
     }
 
     private static String stripUrlFragment(String url) {
@@ -1042,7 +1182,7 @@ public class FdbConfig {
             boolean ok = (c >= 'a' && c <= 'z')
                     || (c >= 'A' && c <= 'Z')
                     || (c >= '0' && c <= '9')
-                    || c == '.' || c == '-' || c == ':' || c == '[' || c == ']';
+                    || c == '.' || c == '-' || c == '_' || c == ':' || c == '[' || c == ']';
             if (!ok) return false;
         }
         return true;
@@ -1718,16 +1858,30 @@ public class FdbConfig {
         }
     }
 
-    // ── Real In-App Updater (/api/v1/updater/check?platform=android) ─────────
+    // ── External-Browser Updater (/api/v1/updater/check?platform=android) ────
+
+    public static void openOfficialDownloadPage(Context context) {
+        if (context == null) {
+            context = ApplicationLoader.applicationContext;
+        }
+        if (context == null) {
+            return;
+        }
+        final Context ctx = context;
+        AndroidUtilities.runOnUIThread(() -> {
+            try {
+                Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(OFFICIAL_DOWNLOAD_URL));
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                ctx.startActivity(intent);
+            } catch (Throwable e) {
+                FileLog.e(e);
+                showSafeToast("请使用系统浏览器访问 " + OFFICIAL_DOWNLOAD_URL + " 下载最新版本", Toast.LENGTH_LONG);
+            }
+        });
+    }
 
     public static void checkAppUpdate(Activity activity, boolean manual) {
         if (!isActivityAlive(activity)) return;
-        if (UPDATE_DOWNLOAD_IN_FLIGHT.get()) {
-            if (manual) {
-                showSafeToast("正在下载更新包，请稍候", Toast.LENGTH_SHORT);
-            }
-            return;
-        }
         if (!UPDATE_CHECK_IN_FLIGHT.compareAndSet(false, true)) {
             if (manual) {
                 showSafeToast("正在检查更新，请稍候", Toast.LENGTH_SHORT);
@@ -1771,29 +1925,11 @@ public class FdbConfig {
                 JSONObject rel = json.optJSONObject("release");
                 if (hasUpdate && rel != null) {
                     final String verName = rel.optString("version_name", json.optString("version_name", ""));
-                    final String dlUrl = resolveUpdateUrl(rel.optString("download_url", json.optString("download_url", "")));
-                    String fb = rel.optString("fallback_url", "");
-                    if (TextUtils.isEmpty(fb)) fb = rel.optString("mirror_url", "");
-                    if (TextUtils.isEmpty(fb)) fb = json.optString("fallback_url", "");
-                    String resolvedFb = resolveUpdateUrl(fb);
-                    final String fallbackUrl = isValidHttpUrl(resolvedFb) ? resolvedFb : "";
-                    String sha = rel.optString("sha256", "");
-                    if (TextUtils.isEmpty(sha)) sha = json.optString("sha256", "");
-                    final String expectedSha256 = sha.trim();
                     final String changelog = rel.optString("changelog", json.optString("release_notes", "修复已知问题并优化使用体验"));
                     final boolean force = rel.optBoolean("force_update", json.optBoolean("force_update", false));
-                    if (!TextUtils.isEmpty(dlUrl) && isValidHttpUrl(dlUrl)) {
-                        if (!isValidSha256(expectedSha256)) {
-                            FileLog.e("FdbUpdater: rejected update manifest with missing/invalid sha256");
-                            if (manual) {
-                                showSafeToast("更新信息暂不可用，请稍后重试", Toast.LENGTH_LONG);
-                            }
-                            return;
-                        }
-                        AndroidUtilities.runOnUIThread(() ->
-                                showUpdatePromptDialog(activity, verName, changelog, dlUrl, fallbackUrl, expectedSha256, force));
-                        return;
-                    }
+                    AndroidUtilities.runOnUIThread(() ->
+                            showUpdatePromptDialog(activity, verName, changelog, force));
+                    return;
                 }
                 if (manual) {
                     showSafeToast("当前版本已是最新 v" + FdbBuildConfig.APP_VERSION_NAME, Toast.LENGTH_LONG);
@@ -1823,17 +1959,13 @@ public class FdbConfig {
             Activity activity,
             String verName,
             String changelog,
-            String primaryUrl,
-            String fallbackUrl,
-            String expectedSha256,
             boolean force
     ) {
         if (!isActivityAlive(activity)) return;
         AlertDialog.Builder b = new AlertDialog.Builder(activity);
         b.setTitle((force ? "必须更新 · " : "发现") + "发电报新版本 v" + verName);
-        b.setMessage(changelog);
-        b.setPositiveButton("立即下载安装", (d, w) ->
-                downloadAndInstallApk(activity, primaryUrl, fallbackUrl, expectedSha256, verName, changelog, force));
+        b.setMessage(changelog + "\n\n点击下方按钮将通过系统浏览器打开官方下载页获取最新版安装包。");
+        b.setPositiveButton("前往官网下载", (d, w) -> openOfficialDownloadPage(activity));
         if (!force) {
             b.setNegativeButton("稍后再说", null);
         }
@@ -1851,350 +1983,90 @@ public class FdbConfig {
         }
     }
 
-    private static void downloadAndInstallApk(
-            Activity activity,
-            String primaryUrl,
-            String fallbackUrl,
-            String expectedSha256,
-            String verName,
-            String changelog,
-            boolean force
-    ) {
-        if (!isActivityAlive(activity)) return;
-        if (!isValidSha256(expectedSha256)) {
-            showSafeToast("安装包校验信息异常，请稍后重试", Toast.LENGTH_LONG);
-            return;
-        }
-        if (!isValidHttpUrl(primaryUrl)) {
-            showSafeToast("下载地址暂不可用，请稍后重试", Toast.LENGTH_LONG);
-            return;
-        }
-        if (!UPDATE_DOWNLOAD_IN_FLIGHT.compareAndSet(false, true)) {
-            showSafeToast("正在下载更新包，请稍候", Toast.LENGTH_SHORT);
-            return;
-        }
+    // ── Redacted Diagnostic Log Export (Zero Tokens / Phones / Chats / SQLite) ─
 
-        final AtomicBoolean cancelled = new AtomicBoolean(false);
-        final AlertDialog progressDialog = new AlertDialog(activity, AlertDialog.ALERT_TYPE_LOADING);
-        progressDialog.setTitle("正在下载发电报 v" + verName);
-        progressDialog.setMessage("正在准备下载...");
-        progressDialog.setProgress(0);
-        progressDialog.setCancelable(!force);
-        progressDialog.setCanceledOnTouchOutside(false);
-        progressDialog.setCanCancel(!force);
-        if (!force) {
-            progressDialog.setButton(DialogInterface.BUTTON_NEGATIVE, "取消", (dialog, which) -> {
-                cancelled.set(true);
-                try {
-                    progressDialog.dismiss();
-                } catch (Throwable ignored) {
-                }
-            });
-            progressDialog.setOnCancelListener(dialog -> cancelled.set(true));
-        } else {
-            progressDialog.setOnKeyListener((dialog, keyCode, event) -> keyCode == KeyEvent.KEYCODE_BACK);
-        }
-        try {
-            progressDialog.show();
-        } catch (Throwable e) {
-            FileLog.e(e);
-            UPDATE_DOWNLOAD_IN_FLIGHT.set(false);
+    public static void exportDiagnosticLog(Activity activity) {
+        if (!isActivityAlive(activity)) {
             return;
         }
-
         Utilities.globalQueue.postRunnable(() -> {
-            File cacheBase = ApplicationLoader.applicationContext != null
-                    ? ApplicationLoader.applicationContext.getCacheDir()
-                    : activity.getCacheDir();
-            File updatesDir = new File(cacheBase, "updates");
-            if (!updatesDir.exists()) {
-                updatesDir.mkdirs();
-            }
-            String safeVer = verName.replaceAll("[^0-9A-Za-z._-]", "_");
-            if (TextUtils.isEmpty(safeVer)) safeVer = "latest";
-            File apkFile = new File(updatesDir, "FaDianBao-" + safeVer + ".apk");
-
-            String lastError = null;
-            boolean success = false;
             try {
-                String[] candidates = (!TextUtils.isEmpty(fallbackUrl)
-                        && isValidHttpUrl(fallbackUrl)
-                        && !TextUtils.equals(primaryUrl, fallbackUrl))
-                        ? new String[]{primaryUrl, fallbackUrl}
-                        : new String[]{primaryUrl};
+                final int account = UserConfig.selectedAccount;
+                JSONObject report = new JSONObject();
+                report.put("schema", "fdb-android-diagnostic-v1");
+                report.put("exported_at_utc", new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US) {{
+                    setTimeZone(TimeZone.getTimeZone("UTC"));
+                }}.format(new Date()));
+                report.put("app_version", FdbBuildConfig.APP_VERSION_NAME);
+                report.put("version_code", FdbBuildConfig.APP_VERSION_CODE);
+                report.put("android_sdk", Build.VERSION.SDK_INT);
+                report.put("device_manufacturer", Build.MANUFACTURER != null ? Build.MANUFACTURER : "");
+                report.put("device_model", Build.MODEL != null ? Build.MODEL : "");
+                report.put("supported_abis", Build.SUPPORTED_ABIS != null ? TextUtils.join(",", Build.SUPPORTED_ABIS) : "");
 
-                for (int i = 0; i < candidates.length && !cancelled.get(); i++) {
-                    String urlStr = candidates[i];
-                    if (i > 0) {
-                        AndroidUtilities.runOnUIThread(() -> {
-                            if (isActivityAlive(activity) && progressDialog.isShowing()) {
-                                progressDialog.setMessage("正在切换备用线路下载...");
-                                progressDialog.setProgress(0);
-                            }
-                        });
-                    }
-                    try {
-                        String actualSha = downloadFileWithSha256(urlStr, apkFile, cancelled, (percent, doneBytes, totalBytes) ->
-                                AndroidUtilities.runOnUIThread(() -> {
-                                    if (isActivityAlive(activity) && progressDialog.isShowing()) {
-                                        progressDialog.setProgress(percent);
-                                        if (totalBytes > 0) {
-                                            progressDialog.setMessage(String.format(Locale.US,
-                                                    "正在下载 %d%%（%.1f / %.1f MB）",
-                                                    percent, doneBytes / 1048576.0, totalBytes / 1048576.0));
-                                        } else {
-                                            progressDialog.setMessage(String.format(Locale.US,
-                                                    "正在下载 %.1f MB...", doneBytes / 1048576.0));
-                                        }
-                                    }
-                                }));
-                        if (cancelled.get()) {
-                            apkFile.delete();
-                            return;
-                        }
-                        if (!expectedSha256.equalsIgnoreCase(actualSha)) {
-                            apkFile.delete();
-                            lastError = "安装包校验失败，请重新下载";
-                            continue;
-                        }
-                        success = true;
-                        break;
-                    } catch (Throwable e) {
-                        FileLog.e(e);
-                        apkFile.delete();
-                        String msg = e.getMessage();
-                        if (!TextUtils.isEmpty(msg) && msg.matches(".*[\\u4e00-\\u9fff].*")) {
-                            lastError = msg;
-                        } else {
-                            lastError = "下载失败，请检查网络连接后重试";
-                        }
-                    }
-                }
-            } finally {
-                UPDATE_DOWNLOAD_IN_FLIGHT.set(false);
-            }
+                JSONObject net = new JSONObject();
+                net.put("network_online", ApplicationLoader.isNetworkOnline());
+                net.put("wifi", ApplicationLoader.isConnectedOrConnectingToWiFi());
+                net.put("roaming", ApplicationLoader.isRoaming());
+                net.put("connection_state", ConnectionsManager.getInstance(account).getConnectionState());
+                SharedPreferences sp = getServerPrefs();
+                net.put("route_revision", sp != null ? sp.getLong(KEY_ROUTE_REVISION, 0L) : 0L);
+                net.put("api_host", normalizeHost(getPublicBaseUrl()));
+                report.put("network", net);
 
-            final boolean ok = success;
-            final String errMsg = lastError != null ? lastError : "下载失败，请检查网络连接后重试";
-            AndroidUtilities.runOnUIThread(() -> {
-                try {
-                    if (progressDialog.isShowing()) {
-                        progressDialog.dismiss();
-                    }
-                } catch (Throwable ignored) {
-                }
-                if (cancelled.get() || !isActivityAlive(activity)) {
-                    return;
-                }
-                if (ok && apkFile.exists()) {
-                    installVerifiedApk(activity, apkFile, verName, changelog, primaryUrl, fallbackUrl, expectedSha256, force);
-                } else {
-                    AlertDialog.Builder eb = new AlertDialog.Builder(activity);
-                    eb.setTitle("更新下载失败");
-                    eb.setMessage(errMsg);
-                    eb.setPositiveButton("重试", (d, w) ->
-                            downloadAndInstallApk(activity, primaryUrl, fallbackUrl, expectedSha256, verName, changelog, force));
-                    if (!force) {
-                        eb.setNegativeButton("取消", null);
-                    }
-                    AlertDialog errDlg = eb.create();
-                    errDlg.setCancelable(!force);
-                    errDlg.setCanceledOnTouchOutside(!force);
-                    errDlg.setCanCancel(!force);
-                    if (force) {
-                        errDlg.setOnKeyListener((dialog, keyCode, event) -> keyCode == KeyEvent.KEYCODE_BACK);
-                    }
-                    try {
-                        errDlg.show();
-                    } catch (Throwable e) {
-                        FileLog.e(e);
-                    }
-                }
-            });
-        });
-    }
+                report.put("cdn_health", getInstance(account).getMediaCdnHealthSnapshot());
+                report.put("cache_limit_gb", SharedConfig.getPreferences().getInt("cache_limit", 5));
 
-    private interface DownloadProgressCallback {
-        void onProgress(int percent, long doneBytes, long totalBytes);
-    }
+                JSONArray errorsArr = new JSONArray();
+                for (String line : FileLog.getRecentRedactedErrors()) {
+                    errorsArr.put(FileLog.redactSensitive(line));
+                }
+                report.put("recent_errors", errorsArr);
 
-    private static String downloadFileWithSha256(
-            String urlStr,
-            File targetFile,
-            AtomicBoolean cancelled,
-            DownloadProgressCallback callback
-    ) throws Exception {
-        if (!isValidHttpUrl(urlStr)) {
-            throw new Exception("下载地址暂不可用，请稍后重试");
-        }
-        HttpURLConnection conn = null;
-        try {
-            String currentUrl = urlStr;
-            boolean connectedOk = false;
-            for (int redirect = 0; redirect < 5; redirect++) {
-                conn = (HttpURLConnection) new URL(currentUrl).openConnection();
-                conn.setInstanceFollowRedirects(false);
-                conn.setConnectTimeout(15000);
-                conn.setReadTimeout(30000);
-                conn.setRequestMethod("GET");
-                int code = conn.getResponseCode();
-                if (code == HttpURLConnection.HTTP_MOVED_PERM
-                        || code == HttpURLConnection.HTTP_MOVED_TEMP
-                        || code == HttpURLConnection.HTTP_SEE_OTHER
-                        || code == 307 || code == 308) {
-                    String location = conn.getHeaderField("Location");
-                    conn.disconnect();
-                    conn = null;
-                    if (TextUtils.isEmpty(location)) {
-                        throw new Exception("下载地址异常，请稍后重试");
-                    }
-                    String nextUrl = new URL(new URL(currentUrl), location).toString();
-                    if (!isValidHttpUrl(nextUrl)) {
-                        throw new Exception("下载地址暂不可用，请稍后重试");
-                    }
-                    currentUrl = nextUrl;
-                    continue;
+                File cacheBase = ApplicationLoader.applicationContext != null
+                        ? ApplicationLoader.applicationContext.getCacheDir()
+                        : activity.getCacheDir();
+                File diagDir = new File(cacheBase, "diagnostics");
+                if (!diagDir.exists()) {
+                    diagDir.mkdirs();
                 }
-                if (code != 200) {
-                    throw new Exception("下载服务繁忙，请稍后重试");
-                }
-                connectedOk = true;
-                break;
-            }
-            if (!connectedOk || conn == null) {
-                throw new Exception("下载连接异常，请稍后重试");
-            }
-            long total = conn.getContentLengthLong();
-            MessageDigest md = MessageDigest.getInstance("SHA-256");
-            byte[] buf = new byte[32768];
-            long done = 0;
-            long lastNotify = 0;
-            try (InputStream is = conn.getInputStream(); FileOutputStream fos = new FileOutputStream(targetFile)) {
-                int read;
-                while ((read = is.read(buf)) != -1) {
-                    if (cancelled.get()) {
-                        return "";
-                    }
-                    fos.write(buf, 0, read);
-                    md.update(buf, 0, read);
-                    done += read;
-                    long now = System.currentTimeMillis();
-                    if (now - lastNotify >= 150 || (total > 0 && done >= total)) {
-                        lastNotify = now;
-                        int pct = total > 0 ? (int) Math.min(100, (done * 100L) / total) : 0;
-                        if (callback != null) {
-                            callback.onProgress(pct, done, total);
-                        }
+                // Keep only the latest diagnostic file
+                File[] oldFiles = diagDir.listFiles();
+                if (oldFiles != null) {
+                    for (File old : oldFiles) {
+                        old.delete();
                     }
                 }
-                fos.getFD().sync();
-            }
-            byte[] digest = md.digest();
-            StringBuilder hex = new StringBuilder(digest.length * 2);
-            for (byte b : digest) {
-                hex.append(String.format(Locale.US, "%02x", b & 0xff));
-            }
-            return hex.toString();
-        } finally {
-            if (conn != null) {
-                conn.disconnect();
-            }
-        }
-    }
+                String stamp = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
+                File outFile = new File(diagDir, "fdb_diagnostic_" + stamp + ".json");
+                byte[] bytes = report.toString(2).getBytes(StandardCharsets.UTF_8);
+                try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                    fos.write(bytes);
+                    fos.getFD().sync();
+                }
 
-    private static void installVerifiedApk(
-            Activity activity,
-            File apkFile,
-            String verName,
-            String changelog,
-            String primaryUrl,
-            String fallbackUrl,
-            String expectedSha256,
-            boolean force
-    ) {
-        if (!isActivityAlive(activity)) return;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !activity.getPackageManager().canRequestPackageInstalls()) {
-            AlertDialog.Builder pb = new AlertDialog.Builder(activity);
-            pb.setTitle("需要允许安装应用权限");
-            pb.setMessage("安装包已下载完成。请在系统设置中开启「允许来自此来源的应用」，然后返回继续安装发电报 v" + verName + "。");
-            pb.setPositiveButton("前往开启权限", (d, w) -> {
-                try {
-                    Intent permIntent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                            Uri.parse("package:" + activity.getPackageName()));
-                    activity.startActivity(permIntent);
-                } catch (Throwable e) {
-                    FileLog.e(e);
-                }
-                // Re-show ready-to-install dialog so user can tap immediately upon returning
                 AndroidUtilities.runOnUIThread(() -> {
-                    if (isActivityAlive(activity)) {
-                        try {
-                            AlertDialog.Builder rb = new AlertDialog.Builder(activity);
-                            rb.setTitle("继续安装发电报 v" + verName);
-                            rb.setMessage("开启安装权限后，点击下方按钮即可完成更新安装。");
-                            rb.setPositiveButton("立即安装", (d2, w2) ->
-                                    installVerifiedApk(activity, apkFile, verName, changelog, primaryUrl, fallbackUrl, expectedSha256, force));
-                            if (!force) {
-                                rb.setNegativeButton("稍后再说", null);
-                            }
-                            AlertDialog rd = rb.create();
-                            rd.setCancelable(!force);
-                            rd.setCanceledOnTouchOutside(!force);
-                            rd.setCanCancel(!force);
-                            if (force) {
-                                rd.setOnKeyListener((dialog, keyCode, event) -> keyCode == KeyEvent.KEYCODE_BACK);
-                            }
-                            rd.show();
-                        } catch (Throwable e) {
-                            FileLog.e(e);
-                        }
+                    if (!isActivityAlive(activity)) {
+                        return;
                     }
-                }, 600);
-            });
-            if (!force) {
-                pb.setNegativeButton("取消", null);
-            }
-            AlertDialog pd = pb.create();
-            pd.setCancelable(!force);
-            pd.setCanceledOnTouchOutside(!force);
-            pd.setCanCancel(!force);
-            if (force) {
-                pd.setOnKeyListener((dialog, keyCode, event) -> keyCode == KeyEvent.KEYCODE_BACK);
-            }
-            try {
-                pd.show();
+                    try {
+                        Uri uri = FileProvider.getUriForFile(activity, ApplicationLoader.getApplicationId() + ".provider", outFile);
+                        Intent share = new Intent(Intent.ACTION_SEND);
+                        share.setType("application/json");
+                        share.putExtra(Intent.EXTRA_SUBJECT, "发电报脱敏诊断日志 v" + FdbBuildConfig.APP_VERSION_NAME);
+                        share.putExtra(Intent.EXTRA_STREAM, uri);
+                        share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        activity.startActivity(Intent.createChooser(share, "导出脱敏诊断日志"));
+                    } catch (Throwable e) {
+                        FileLog.e(e);
+                        showSafeToast("诊断日志已生成至应用缓存目录（已脱敏）", Toast.LENGTH_LONG);
+                    }
+                });
             } catch (Throwable e) {
                 FileLog.e(e);
+                showSafeToast("导出诊断日志失败，请稍后重试", Toast.LENGTH_SHORT);
             }
-            return;
-        }
-        try {
-            Uri uri = FileProvider.getUriForFile(activity, ApplicationLoader.getApplicationId() + ".provider", apkFile);
-            Intent install = new Intent(Intent.ACTION_VIEW);
-            install.setDataAndType(uri, "application/vnd.android.package-archive");
-            install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-            activity.startActivity(install);
-        } catch (Throwable e) {
-            try {
-                Uri uri = FileProvider.getUriForFile(activity, ApplicationLoader.getApplicationId() + ".provider", apkFile);
-                Intent fallback = new Intent(Intent.ACTION_INSTALL_PACKAGE);
-                fallback.setDataAndType(uri, "application/vnd.android.package-archive");
-                fallback.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-                fallback.putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true);
-                activity.startActivity(fallback);
-            } catch (Throwable e2) {
-                FileLog.e(e2);
-                showSafeToast("无法打开安装界面，请在系统设置中检查安装权限", Toast.LENGTH_LONG);
-            }
-        }
-        if (force) {
-            // Keep force-update gate active if user backs out of system installer without completing install
-            AndroidUtilities.runOnUIThread(() -> {
-                if (isActivityAlive(activity)) {
-                    showUpdatePromptDialog(activity, verName, changelog, primaryUrl, fallbackUrl, expectedSha256, true);
-                }
-            }, 1500);
-        }
+        });
     }
 
     // ── Anti-DDoS Seamless Failover (Ed25519 Signed Beacons + China DoH TXT) ─
@@ -2207,16 +2079,18 @@ public class FdbConfig {
                 "https://github.com/qianshou330-cyber/fadianbao-im/releases/latest/download/routes.signed.json"
         };
         private static final String[] CHINA_DOH_ENDPOINTS = new String[]{
+                "https://dns.alidns.com/resolve",
                 "https://223.5.5.5/resolve",
-                "https://doh.pub/dns-query"
+                "https://doh.pub/resolve",
+                "https://1.12.12.12/resolve"
         };
         private static final String DEFAULT_DOH_TXT_DOMAIN = "_fdb-routes.aiwl2027.com";
 
         private static final long FAILOVER_TRIGGER_DELAY_MS = 5500L;
         private static final long FAILOVER_MIN_DISCONNECT_MS = 5000L;
         private static final long FAILOVER_COOLDOWN_MS = 15000L;
-        private static final int BEACON_CONNECT_TIMEOUT_MS = 4500;
-        private static final int BEACON_READ_TIMEOUT_MS = 4500;
+        private static final int BEACON_CONNECT_TIMEOUT_MS = 3500;
+        private static final int BEACON_READ_TIMEOUT_MS = 3500;
         private static final int PROBE_TIMEOUT_MS = 3000;
         private static final int MAX_MANIFEST_BYTES = 131072;
 
