@@ -64,10 +64,8 @@ void applyFdbEndpointToDatacenter(Datacenter *datacenter, const std::string &hos
     std::vector<TcpAddress> v4Temp;
     if (ipv6) {
         v6Main.emplace_back(host, (uint32_t) port, TcpAddressFlagStatic | TcpAddressFlagIpv6, "");
-        v6Download.emplace_back(host, (uint32_t) port, TcpAddressFlagStatic | TcpAddressFlagIpv6 | TcpAddressFlagDownload, "");
     } else {
         v4Main.emplace_back(host, (uint32_t) port, TcpAddressFlagStatic, "");
-        v4Download.emplace_back(host, (uint32_t) port, TcpAddressFlagStatic | TcpAddressFlagDownload, "");
         v4Temp.emplace_back(host, (uint32_t) port, TcpAddressFlagStatic | TcpAddressFlagTemp, "");
     }
     datacenter->replaceAddresses(v4Main, 0);

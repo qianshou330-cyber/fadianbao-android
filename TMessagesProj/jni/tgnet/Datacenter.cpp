@@ -1087,7 +1087,7 @@ ByteArray *Datacenter::getAuthKey(ConnectionType connectionType, bool perm, int6
         }
         return authKeyPerm;
     } else {
-        bool media = Connection::isMediaConnectionType(connectionType) && hasMediaAddress();
+        bool media = (connectionType == ConnectionTypeGenericMedia) || (Connection::isMediaConnectionType(connectionType) && hasMediaAddress());
         ByteArray *authKeyPending = nullptr;
         int64_t authKeyPendingId = 0;
         for (auto & iter : handshakes) {

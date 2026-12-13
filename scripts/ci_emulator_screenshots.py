@@ -957,7 +957,10 @@ def main() -> int:
         shot("voice_offline_persisted_after_restart", "重启应用后断网语音仍保留在聊天中", dump=False)
         set_airplane(False)
         wait_for_network(20)
-        shot("voice_resent_after_reconnect", "恢复网络后自动补发语音", dump=False)
+        reconnect_root = shot("voice_resent_after_reconnect", "恢复网络后自动补发语音")
+        reconnect_texts = collect_texts(reconnect_root)
+        if any(k in reconnect_texts for k in ("使用账号密码登录", "请输入手机号", "下一步")):
+            raise RuntimeError(f"P0 REGRESSION: Android dropped back to login screen after offline->online reconnect! texts={reconnect_texts[:12]}")
 
         # Single-tap the right-middle body of the bottom-most outgoing bubble (well right of the play
         # circle and left of the transcribe pill) → popup context menu (回复/转发/选择/删除),
@@ -1004,7 +1007,10 @@ def main() -> int:
 
         # Settings + sub-pages via deeplinks
         deeplink("fdb://settings", wait=2.5)
-        shot("settings_home", "设置首页（零 +null、头部不透明）")
+        settings_root = shot("settings_home", "设置首页（零 +null、头部不透明）")
+        settings_texts = collect_texts(settings_root)
+        if any(k in settings_texts for k in ("使用账号密码登录", "请输入手机号", "下一步")):
+            raise RuntimeError(f"P0 REGRESSION: settings_home dropped to login screen! texts={settings_texts[:12]}")
         deeplink("fdb://settings/username", wait=2.5)
         shot("username_edit_one_time_lock", "用户名页：已设置过的成员显示只读 + 已锁定提示")
         key_back(wait=1.0)
@@ -1030,6 +1036,9 @@ def main() -> int:
         swipe_up(w, h, wait=0.9)
         swipe_up(w, h, wait=0.9)
         footer_root = shot("about_version_footer", "设置底部：发电报 Android 版 v4.0.12（含检查更新 / 导出脱敏诊断日志 / 隐私政策）")
+        footer_texts = collect_texts(footer_root)
+        if any(k in footer_texts for k in ("使用账号密码登录", "请输入手机号", "下一步")):
+            raise RuntimeError(f"P0 REGRESSION: about_version_footer dropped to login screen! texts={footer_texts[:12]}")
         if not tap_text(["检查发电报版本更新"], wait=2.4, root=footer_root):
             tap(int(w * 0.50), int(h * 0.78), wait=2.4)
         shot("update_check", "点击检查更新后的结果提示（当前版本已是最新 v4.0.12）", dump=False)
