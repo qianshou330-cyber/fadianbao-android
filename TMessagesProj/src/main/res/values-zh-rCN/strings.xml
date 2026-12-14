@@ -272,7 +272,7 @@
     <string name="AccountFrozen1Title">违反条款</string>
     <string name="AccountFrozen2Text">您可以访问您的账号，但不能发送消息或执行操作。</string>
     <string name="AccountFrozen2Title">只读模式</string>
-    <string name="AccountFrozen3Text">在 %s 之前通过 @SpamBot 申诉，否则您的账户将被删除。</string>
+    <string name="AccountFrozen3Text">请在 %s 之前联系客服申诉，否则您的账户将被停用。</string>
     <string name="AccountFrozen3Title">停用前申诉</string>
     <string name="AccountFrozenAlertSubtitle">点击查看详细信息并提交申诉。</string>
     <string name="AccountFrozenAlertTitle">您的账号已被冻结！</string>
@@ -5970,7 +5970,7 @@
     <string name="NoLimit">无限制</string>
     <string name="NoLogFound">**未找到结果**</string>
     <string name="NoLogFoundFiltered">**未找到符合您筛选条件的结果**</string>
-    <string name="NoMailInstalled">请发送邮件到 reports@stel.com 来告诉我们您遇到的问题 。</string>
+    <string name="NoMailInstalled">请联系发电报官方客服或访问 https://aiwl2027.com/terms 获取帮助。</string>
     <string name="NoMedia">在此聊天中分享图片和视频，并在您所有的设备上访问。</string>
     <string name="NoMediaAutoDownload">已停用</string>
     <string name="NoMediaSecret">此聊天中共享的所有图片和视频都会在这里显示。</string>

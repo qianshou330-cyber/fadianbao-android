@@ -182,20 +182,15 @@ public class ProxySettingsActivity extends BaseFragment {
         currentProxyInfo = proxyInfo;
     }
 
-    private ClipboardManager.OnPrimaryClipChangedListener clipChangedListener = this::updatePasteCell;
-
     @Override
     public void onResume() {
         super.onResume();
         AndroidUtilities.requestAdjustResize(getParentActivity(), classGuid);
-        clipboardManager.addPrimaryClipChangedListener(clipChangedListener);
-        updatePasteCell();
     }
 
     @Override
     public void onPause() {
         super.onPause();
-        clipboardManager.removePrimaryClipChangedListener(clipChangedListener);
     }
 
     @Override
@@ -589,13 +584,13 @@ public class ProxySettingsActivity extends BaseFragment {
                     params.append("port=").append(URLEncoder.encode(port, "UTF-8"));
                 }
                 if (currentType == ProxySettings.Type.MTPROTO) {
-                    url = "https://t.me/proxy?";
+                    url = "https://aiwl2027.com/proxy?";
                     if (params.length() != 0) {
                         params.append("&");
                     }
                     params.append("secret=").append(URLEncoder.encode(secret, "UTF-8"));
                 } else {
-                    url = "https://t.me/socks?";
+                    url = "https://aiwl2027.com/socks?";
                     if (!TextUtils.isEmpty(user)) {
                         if (params.length() != 0) {
                             params.append("&");
@@ -632,7 +627,6 @@ public class ProxySettingsActivity extends BaseFragment {
 
         pasteProxySettings = null;
         pasteString = null;
-        updatePasteCell();
 
         return fragmentView;
     }
@@ -645,7 +639,8 @@ public class ProxySettingsActivity extends BaseFragment {
     }
 
     private void updatePasteCell() {
-        final ClipData clip = clipboardManager.getPrimaryClip();
+        // FaDianBao v4.0.13: automatic clickless clipboard read disabled for privacy compliance
+        final ClipData clip = null;
 
         String clipText;
         if (clip != null && clip.getItemCount() > 0) {

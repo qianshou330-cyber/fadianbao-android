@@ -273,6 +273,38 @@ public class FdbMiniAppFloatingBubble extends FrameLayout implements Notificatio
         return title.trim();
     }
 
+    private int lastParentWidth = -1;
+    private int lastParentHeight = -1;
+
+    private int[] getCutoutSafeInsets() {
+        int[] insets = new int[4]; // left, top, right, bottom
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+            try {
+                android.view.WindowInsets wi = getRootWindowInsets();
+                if (wi != null) {
+                    android.view.DisplayCutout cutout = wi.getDisplayCutout();
+                    if (cutout != null) {
+                        insets[0] = cutout.getSafeInsetLeft();
+                        insets[1] = cutout.getSafeInsetTop();
+                        insets[2] = cutout.getSafeInsetRight();
+                        insets[3] = cutout.getSafeInsetBottom();
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return insets;
+    }
+
+    @Override
+    public android.view.WindowInsets onApplyWindowInsets(android.view.WindowInsets insets) {
+        android.view.WindowInsets res = super.onApplyWindowInsets(insets);
+        if (getVisibility() == VISIBLE && !dragging) {
+            post(() -> applySnappedPosition(false));
+        }
+        return res;
+    }
+
     @Override
     protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
         super.onLayout(changed, left, top, right, bottom);
@@ -293,16 +325,24 @@ public class FdbMiniAppFloatingBubble extends FrameLayout implements Notificatio
         if (pw <= 0 || ph <= 0 || w <= 0 || h <= 0) {
             return;
         }
-        float marginX = dp(10);
-        float minY = AndroidUtilities.statusBarHeight + dp(58);
-        float maxY = Math.max(minY, ph - AndroidUtilities.navigationBarHeight - h - dp(72));
-        float targetX = snappedRight ? Math.max(marginX, pw - w - marginX) : marginX;
+        int[] cutout = getCutoutSafeInsets();
+        float marginLeft = Math.max(dp(10), cutout[0] + dp(8));
+        float marginRight = Math.max(dp(10), cutout[2] + dp(8));
+        float minY = Math.max(AndroidUtilities.statusBarHeight, cutout[1]) + dp(58);
+        float maxY = Math.max(minY, ph - Math.max(AndroidUtilities.navigationBarHeight, cutout[3]) - h - dp(72));
+        float targetX = snappedRight ? Math.max(marginLeft, pw - w - marginRight) : marginLeft;
         float targetY;
-        if (!positioned) {
+        boolean parentResized = (pw != lastParentWidth || ph != lastParentHeight);
+        if (!positioned || parentResized) {
             targetY = minY + (maxY - minY) * yFraction;
             positioned = true;
+            lastParentWidth = pw;
+            lastParentHeight = ph;
         } else {
             targetY = Math.max(minY, Math.min(maxY, getTranslationY()));
+            if (maxY > minY) {
+                yFraction = Math.max(0f, Math.min(1f, (targetY - minY) / (maxY - minY)));
+            }
         }
         if (animated) {
             animate()
@@ -355,10 +395,11 @@ public class FdbMiniAppFloatingBubble extends FrameLayout implements Notificatio
                     int ph = parent.getHeight();
                     int w = getWidth();
                     int h = getHeight();
-                    float minX = dp(4);
-                    float maxX = Math.max(minX, pw - w - dp(4));
-                    float minY = AndroidUtilities.statusBarHeight + dp(54);
-                    float maxY = Math.max(minY, ph - AndroidUtilities.navigationBarHeight - h - dp(68));
+                    int[] cutout = getCutoutSafeInsets();
+                    float minX = Math.max(dp(4), cutout[0] + dp(4));
+                    float maxX = Math.max(minX, pw - w - Math.max(dp(4), cutout[2] + dp(4)));
+                    float minY = Math.max(AndroidUtilities.statusBarHeight, cutout[1]) + dp(54);
+                    float maxY = Math.max(minY, ph - Math.max(AndroidUtilities.navigationBarHeight, cutout[3]) - h - dp(68));
                     float nx = Math.max(minX, Math.min(maxX, startTransX + dx));
                     float ny = Math.max(minY, Math.min(maxY, startTransY + dy));
                     setTranslationX(nx);
@@ -375,13 +416,16 @@ public class FdbMiniAppFloatingBubble extends FrameLayout implements Notificatio
                         int ph = parent.getHeight();
                         int w = getWidth();
                         int h = getHeight();
+                        int[] cutout = getCutoutSafeInsets();
                         float centerX = getTranslationX() + w / 2f;
                         snappedRight = centerX >= pw / 2f;
-                        float minY = AndroidUtilities.statusBarHeight + dp(58);
-                        float maxY = Math.max(minY, ph - AndroidUtilities.navigationBarHeight - h - dp(72));
+                        float minY = Math.max(AndroidUtilities.statusBarHeight, cutout[1]) + dp(58);
+                        float maxY = Math.max(minY, ph - Math.max(AndroidUtilities.navigationBarHeight, cutout[3]) - h - dp(72));
                         if (maxY > minY) {
                             yFraction = Math.max(0f, Math.min(1f, (getTranslationY() - minY) / (maxY - minY)));
                         }
+                        lastParentWidth = pw;
+                        lastParentHeight = ph;
                     }
                     applySnappedPosition(true);
                 } else {

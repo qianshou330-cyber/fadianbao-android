@@ -532,11 +532,6 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 				for (VoIPService.StateListener l : stateListeners) {
 					l.onAudioSettingsChanged();
 				}
-			} else if (TelephonyManager.ACTION_PHONE_STATE_CHANGED.equals(intent.getAction())) {
-				String state = intent.getStringExtra(TelephonyManager.EXTRA_STATE);
-				if (TelephonyManager.EXTRA_STATE_OFFHOOK.equals(state)) {
-					hangUp();
-				}
 			} else if (AudioManager.RINGER_MODE_CHANGED_ACTION.equals(intent.getAction())) {
 				// the ringer mode is read once when the ringing starts: follow its changes while the call rings
 				if (currentState == STATE_WAITING_INCOMING && user != null) {
@@ -4985,7 +4980,6 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 					filter.addAction(BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED);
 					filter.addAction(AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED);
 				}
-				filter.addAction(TelephonyManager.ACTION_PHONE_STATE_CHANGED);
 				filter.addAction(Intent.ACTION_SCREEN_ON);
 				filter.addAction(Intent.ACTION_SCREEN_OFF);
 				filter.addAction(AudioManager.RINGER_MODE_CHANGED_ACTION);
@@ -5331,11 +5325,38 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 		return isBtHeadsetConnected;
 	}
 
+	private boolean mutedByCarrierCallFocusLoss;
+
 	public void onAudioFocusChange(int focusChange) {
 		if (focusChange == AudioManager.AUDIOFOCUS_GAIN) {
 			hasAudioFocus = true;
+			if (mutedByCarrierCallFocusLoss) {
+				mutedByCarrierCallFocusLoss = false;
+				try {
+					setMicMute(false, true, true);
+				} catch (Throwable e) {
+					FileLog.e(e);
+				}
+			}
 		} else {
 			hasAudioFocus = false;
+			try {
+				AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+				int mode = am != null ? am.getMode() : AudioManager.MODE_NORMAL;
+				boolean carrierCallActive = mode == AudioManager.MODE_IN_CALL
+						|| mode == AudioManager.MODE_RINGTONE
+						|| (Build.VERSION.SDK_INT >= 33 && mode == AudioManager.MODE_CALL_SCREENING);
+				if (carrierCallActive || focusChange == AudioManager.AUDIOFOCUS_LOSS || focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+					if (currentState == STATE_WAITING_INCOMING) {
+						stopRinging();
+					} else if (!micMute && (carrierCallActive || focusChange == AudioManager.AUDIOFOCUS_LOSS)) {
+						mutedByCarrierCallFocusLoss = true;
+						setMicMute(true, true, true);
+					}
+				}
+			} catch (Throwable e) {
+				FileLog.e(e);
+			}
 		}
 	}
 

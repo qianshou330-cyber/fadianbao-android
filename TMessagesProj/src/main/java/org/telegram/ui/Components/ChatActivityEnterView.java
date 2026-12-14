@@ -8506,6 +8506,10 @@ public class ChatActivityEnterView extends FrameLayout implements
                     }
                     return true;
                 } else if (keyCode == KeyEvent.KEYCODE_ENTER && !keyEvent.isShiftPressed() && (sendByEnter ? !keyEvent.isCtrlPressed() : keyEvent.isCtrlPressed()) && keyEvent.getAction() == KeyEvent.ACTION_DOWN && editingMessageObject == null) {
+                    Editable text = messageEditText != null ? messageEditText.getText() : null;
+                    if (text != null && android.view.inputmethod.BaseInputConnection.getComposingSpanStart(text) != -1) {
+                        return false;
+                    }
                     sendMessage();
                     return true;
                 }
@@ -8521,6 +8525,10 @@ public class ChatActivityEnterView extends FrameLayout implements
                     return true;
                 } else if (keyEvent != null && i == EditorInfo.IME_NULL) {
                     if (!keyEvent.isShiftPressed() && (sendByEnter ? !keyEvent.isCtrlPressed() : keyEvent.isCtrlPressed()) && keyEvent.getAction() == KeyEvent.ACTION_DOWN && editingMessageObject == null) {
+                        Editable text = messageEditText != null ? messageEditText.getText() : null;
+                        if (text != null && android.view.inputmethod.BaseInputConnection.getComposingSpanStart(text) != -1) {
+                            return false;
+                        }
                         sendMessage();
                         return true;
                     }

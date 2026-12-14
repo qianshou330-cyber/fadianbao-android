@@ -98,7 +98,9 @@ public final class FdbPrivacyConsentDialog {
             return true;
         }
 
-        final boolean dark = Theme.isCurrentThemeDark();
+        final boolean dark = (activity.getResources().getConfiguration().uiMode
+                & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                == android.content.res.Configuration.UI_MODE_NIGHT_YES;
         final int cardBg = dark ? 0xFF1C212C : 0xFFFFFFFF;
         final int titleColor = dark ? 0xFFF9FAFB : 0xFF111827;
         final int bodyColor = dark ? 0xFFD1D5DB : 0xFF374151;

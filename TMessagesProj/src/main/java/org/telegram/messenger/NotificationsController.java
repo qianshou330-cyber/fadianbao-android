@@ -3683,6 +3683,13 @@ public class NotificationsController extends BaseController implements Notificat
 
             Intent shortcutIntent = new Intent(ApplicationLoader.applicationContext, OpenChatReceiver.class);
             shortcutIntent.setAction("com.tmessages.openchat" + Math.random() + Integer.MAX_VALUE);
+            if (SharedConfig.directShareHash == null) {
+                SharedConfig.directShareHash = java.util.UUID.randomUUID().toString();
+                ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", android.app.Activity.MODE_PRIVATE)
+                        .edit().putString("directShareHash2", SharedConfig.directShareHash).apply();
+            }
+            shortcutIntent.putExtra("hash", SharedConfig.directShareHash);
+            shortcutIntent.putExtra("currentAccount", currentAccount);
             if (did > 0) {
                 shortcutIntent.putExtra("userId", did);
             } else {

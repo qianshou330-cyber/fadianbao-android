@@ -462,20 +462,6 @@ public class EditTextCaption extends EditTextBoldCursor implements FloatingToolb
             }
         });
 
-        ClipboardManager clipboardManager = (ClipboardManager) getContext().getSystemService(Context.CLIPBOARD_SERVICE);
-        if (showPaste && TextUtils.equals(def, "http://") && clipboardManager != null && clipboardManager.hasPrimaryClip()) {
-            CharSequence text = null;
-            try {
-                text = clipboardManager.getPrimaryClip().getItemAt(0).coerceToText(getContext());
-            } catch (Exception e) {
-                FileLog.e(e);
-            }
-            if (text != null) {
-                editText.setText(text);
-                editText.setSelection(0, editText.getText().length());
-            }
-        }
-
         checkPaste.run();
 
         builder.setView(container);

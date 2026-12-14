@@ -3690,7 +3690,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                 }
                 if (number != null || allowCall) {
                     if (number == null) {
-                        number = PhoneFormat.stripExceptNumbers(tm.getLine1Number());
+                        number = "";
                     }
                     String textToSet = null;
                     boolean ok = false;

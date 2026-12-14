@@ -142,7 +142,7 @@ public class FirebasePhoneNumberVerificationHelper {
                     return number;
                 }
             }
-            return tm.getLine1Number();
+            return "";
         } catch (SecurityException e) {
             return null;
         }

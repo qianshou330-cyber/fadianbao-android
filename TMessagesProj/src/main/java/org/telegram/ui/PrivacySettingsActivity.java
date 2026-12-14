@@ -702,7 +702,7 @@ public class PrivacySettingsActivity extends BaseFragment implements Notificatio
         } else if (id == NotificationCenter.didSetOrRemoveTwoStepPassword) {
             if (args.length > 0) {
                 currentPassword = (TL_account.Password) args[0];
-                if (listAdapter != null) {
+                if (listAdapter != null && passwordRow >= 0) {
                     listAdapter.notifyItemChanged(passwordRow);
                 }
             } else {
@@ -726,7 +726,8 @@ public class PrivacySettingsActivity extends BaseFragment implements Notificatio
         rowCount = 0;
 
         securitySectionRow = rowCount++;
-        passwordRow = rowCount++;
+        // FaDianBao v4.0.13: minimalist hiding aligned with iOS (hide 2FA, voices, noncontacts, self-destruct account, secret chat)
+        passwordRow = -1;
         autoDeleteMesages = rowCount++;
         passcodeRow = rowCount++;
         if (getMessagesController().config.settingsDisplayPasskeys.get() && Build.VERSION.SDK_INT >= 28 && BuildVars.SUPPORTS_PASSKEYS) {
@@ -760,8 +761,8 @@ public class PrivacySettingsActivity extends BaseFragment implements Notificatio
             callsRow = -1;
         }
         groupsDetailRow = -1;
-        voicesRow = rowCount++;
-        noncontactsRow = rowCount++;
+        voicesRow = -1;
+        noncontactsRow = -1;
         birthdayRow = rowCount++;
         giftsRow = -1;
         bioRow = rowCount++;
@@ -778,9 +779,9 @@ public class PrivacySettingsActivity extends BaseFragment implements Notificatio
             newChatsRow = -1;
             newChatsSectionRow = -1;
         }
-        advancedSectionRow = rowCount++;
-        deleteAccountRow = rowCount++;
-        deleteAccountDetailRow = rowCount++;
+        advancedSectionRow = -1;
+        deleteAccountRow = -1;
+        deleteAccountDetailRow = -1;
         boolean hasPassport = getUserConfig().hasSecureData;
         boolean hasBiometryBots = !biometryBots.isEmpty();
         boolean hasWebSessions = webSessionsActivityPreload != null && webSessionsActivityPreload.getSessionsCount() > 0;
@@ -811,10 +812,10 @@ public class PrivacySettingsActivity extends BaseFragment implements Notificatio
         contactsSyncRow = rowCount++;
         contactsSuggestRow = rowCount++;
         contactsDetailRow = rowCount++;
-        secretSectionRow = rowCount++;
-        secretMapRow = rowCount++;
-        secretWebpageRow = rowCount++;
-        secretDetailRow = rowCount++;
+        secretSectionRow = -1;
+        secretMapRow = -1;
+        secretWebpageRow = -1;
+        secretDetailRow = -1;
         if (listAdapter != null && notify) {
             listAdapter.notifyDataSetChanged();
         }
@@ -853,7 +854,7 @@ public class PrivacySettingsActivity extends BaseFragment implements Notificatio
                 }
             }
 
-            if (listAdapter != null) {
+            if (listAdapter != null && passwordRow >= 0) {
                 listAdapter.notifyItemChanged(passwordRow);
             }
         }

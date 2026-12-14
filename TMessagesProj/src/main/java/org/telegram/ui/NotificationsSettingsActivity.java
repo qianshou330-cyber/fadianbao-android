@@ -789,17 +789,24 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
                     if (ignoring) {
                         Toast.makeText(act, "已允许后台保活，锁屏可稳定接收消息", Toast.LENGTH_SHORT).show();
                     } else {
-                        try {
-                            act.startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
-                        } catch (Throwable e) {
+                        AlertDialog.Builder guideBuilder = new AlertDialog.Builder(act);
+                        guideBuilder.setTitle("允许后台保活");
+                        guideBuilder.setMessage("为确保锁屏或切换后台时稳定接收新消息，请在接下来的系统电池设置中找到「发电报」，并将其设置为「不优化」或「无限制」。");
+                        guideBuilder.setPositiveButton("去设置", (dialogInterface, which) -> {
                             try {
-                                Intent details = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
-                                details.setData(Uri.parse("package:" + act.getPackageName()));
-                                act.startActivity(details);
-                            } catch (Throwable e2) {
-                                FileLog.e(e2);
+                                act.startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+                            } catch (Throwable e) {
+                                try {
+                                    Intent details = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                                    details.setData(Uri.parse("package:" + act.getPackageName()));
+                                    act.startActivity(details);
+                                } catch (Throwable e2) {
+                                    FileLog.e(e2);
+                                }
                             }
-                        }
+                        });
+                        guideBuilder.setNegativeButton(getString(R.string.Cancel), null);
+                        showDialog(guideBuilder.create());
                     }
                 }
                 return;

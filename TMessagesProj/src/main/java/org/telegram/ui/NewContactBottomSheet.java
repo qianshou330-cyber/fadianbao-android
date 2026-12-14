@@ -1479,7 +1479,7 @@ public class NewContactBottomSheet extends BottomSheet implements AdapterView.On
                     (TelephonyManager) context.getSystemService(Context.TELEPHONY_SERVICE);
 
             if (telephonyManager != null) {
-                String phoneNumber = telephonyManager.getLine1Number();
+                String phoneNumber = "";
                 if (phoneNumber != null && !phoneNumber.isEmpty()) {
                     return phoneNumber;
                 }

@@ -22,13 +22,35 @@ public class OpenAttachedMenuBotReceiver extends Activity {
             finish();
             return;
         }
+        if (!org.telegram.ui.FdbPrivacyConsentDialog.hasConsented()) {
+            finish();
+            return;
+        }
+        SharedConfig.loadConfig();
+        int account = intent.getIntExtra("currentAccount", UserConfig.selectedAccount);
+        if (!UserConfig.isValidAccount(account)) {
+            finish();
+            return;
+        }
+        UserConfig.getInstance(account).loadConfig();
+        if (!UserConfig.getInstance(account).isClientActivated()) {
+            finish();
+            return;
+        }
+        String hash = intent.getStringExtra("hash");
+        if (android.text.TextUtils.isEmpty(SharedConfig.directShareHash) || !SharedConfig.directShareHash.equals(hash)) {
+            finish();
+            return;
+        }
         try {
             long botId = intent.getLongExtra("botId", 0);
             if (botId == 0) {
+                finish();
                 return;
             }
         } catch (Throwable e) {
             FileLog.e(e);
+            finish();
             return;
         }
         Intent intent2 = new Intent(this, LaunchActivity.class);

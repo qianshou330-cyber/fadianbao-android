@@ -144,7 +144,7 @@ public class FdbConfig {
         m.put("allow_group_call", false);
         // Social & groups (13)
         m.put("allow_add_contact", true);
-        m.put("allow_stranger_dm", false);
+        m.put("allow_stranger_dm", true);
         m.put("allow_create_group", true);
         m.put("allow_create_channel", true);
         m.put("allow_group_invite_link", true);
@@ -994,14 +994,53 @@ public class FdbConfig {
         if (text.contains("USERNAME_CHANGE_LOCKED")) {
             return USERNAME_LOCKED_TEXT;
         }
+        if (text.contains("PEER_STRANGER_DM_DISABLED")) {
+            return "对方已开启防陌生人私聊，请先添加对方为联系人";
+        }
+        if (text.contains("METHOD_NOT_IMPLEMENTED")) {
+            return "当前功能暂未开放";
+        }
+        if (text.contains("SUPPORT_UNAVAILABLE")) {
+            return "客服通道暂时不可用，请稍后重试";
+        }
+        if (text.contains("FLOOD_WAIT_")) {
+            try {
+                int idx = text.indexOf("FLOOD_WAIT_") + "FLOOD_WAIT_".length();
+                int end = idx;
+                while (end < text.length() && Character.isDigit(text.charAt(end))) {
+                    end++;
+                }
+                if (end > idx) {
+                    int sec = Integer.parseInt(text.substring(idx, end));
+                    if (sec > 0) {
+                        return "操作过于频繁，请 " + sec + " 秒后再试";
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+            return "操作过于频繁，请稍后再试";
+        }
+        if (text.contains("SLOWMODE_WAIT_")) {
+            return "当前群组已开启慢速模式，请稍后再发送";
+        }
         if (text.contains("CHAT_WRITE_FORBIDDEN") || text.contains("USER_MUTED") || text.contains("USER_BANNED_IN_CHANNEL")) {
             return "您已被禁言";
+        }
+        if (text.contains("CHAT_SEND_MEDIA_FORBIDDEN") || text.contains("CHAT_SEND_PLAIN_FORBIDDEN")
+                || text.contains("CHAT_SEND_STICKERS_FORBIDDEN") || text.contains("CHAT_SEND_GIFS_FORBIDDEN")) {
+            return "当前群组已限制发送此类消息";
         }
         if (text.contains("CHAT_FORWARDS_RESTRICTED")) {
             return "对方已开启禁止转发";
         }
         if (text.contains("USER_DEACTIVATED_BAN") || text.contains("ACCOUNT_FROZEN")) {
             return "账号已冻结，请联系客服解冻";
+        }
+        if (text.contains("USER_PRIVACY_RESTRICTED")) {
+            return "对方隐私设置限制了此操作";
+        }
+        if (text.contains("CHANNEL_PRIVATE") || text.contains("CHAT_RESTRICTED")) {
+            return "该群组或频道无法访问";
         }
         return null;
     }
@@ -1860,22 +1899,50 @@ public class FdbConfig {
 
     // ── External-Browser Updater (/api/v1/updater/check?platform=android) ────
 
+    private static boolean isAllowedDownloadUrl(String url) {
+        if (TextUtils.isEmpty(url)) {
+            return false;
+        }
+        try {
+            Uri uri = Uri.parse(url.trim());
+            if (!"https".equalsIgnoreCase(uri.getScheme())) {
+                return false;
+            }
+            String host = uri.getHost();
+            if (TextUtils.isEmpty(host)) {
+                return false;
+            }
+            String lower = host.toLowerCase(Locale.US);
+            return "dl.aiwl2027.com".equals(lower)
+                    || "aiwl2027.com".equals(lower)
+                    || "www.aiwl2027.com".equals(lower)
+                    || lower.endsWith(".aiwl2027.com");
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     public static void openOfficialDownloadPage(Context context) {
+        openOfficialDownloadPage(context, null);
+    }
+
+    public static void openOfficialDownloadPage(Context context, String downloadUrl) {
         if (context == null) {
             context = ApplicationLoader.applicationContext;
         }
         if (context == null) {
             return;
         }
+        final String targetUrl = isAllowedDownloadUrl(downloadUrl) ? downloadUrl.trim() : OFFICIAL_DOWNLOAD_URL;
         final Context ctx = context;
         AndroidUtilities.runOnUIThread(() -> {
             try {
-                Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(OFFICIAL_DOWNLOAD_URL));
+                Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl));
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 ctx.startActivity(intent);
             } catch (Throwable e) {
                 FileLog.e(e);
-                showSafeToast("请使用系统浏览器访问 " + OFFICIAL_DOWNLOAD_URL + " 下载最新版本", Toast.LENGTH_LONG);
+                showSafeToast("请使用系统浏览器访问 " + targetUrl + " 下载最新版本", Toast.LENGTH_LONG);
             }
         });
     }
@@ -1927,8 +1994,10 @@ public class FdbConfig {
                     final String verName = rel.optString("version_name", json.optString("version_name", ""));
                     final String changelog = rel.optString("changelog", json.optString("release_notes", "修复已知问题并优化使用体验"));
                     final boolean force = rel.optBoolean("force_update", json.optBoolean("force_update", false));
+                    final String rawDownloadUrl = rel.optString("download_url", json.optString("download_url", ""));
+                    final String resolvedDownloadUrl = resolveUpdateUrl(rawDownloadUrl);
                     AndroidUtilities.runOnUIThread(() ->
-                            showUpdatePromptDialog(activity, verName, changelog, force));
+                            showUpdatePromptDialog(activity, verName, changelog, force, resolvedDownloadUrl));
                     return;
                 }
                 if (manual) {
@@ -1959,13 +2028,14 @@ public class FdbConfig {
             Activity activity,
             String verName,
             String changelog,
-            boolean force
+            boolean force,
+            String downloadUrl
     ) {
         if (!isActivityAlive(activity)) return;
         AlertDialog.Builder b = new AlertDialog.Builder(activity);
         b.setTitle((force ? "必须更新 · " : "发现") + "发电报新版本 v" + verName);
         b.setMessage(changelog + "\n\n点击下方按钮将通过系统浏览器打开官方下载页获取最新版安装包。");
-        b.setPositiveButton("前往官网下载", (d, w) -> openOfficialDownloadPage(activity));
+        b.setPositiveButton("前往官网下载", (d, w) -> openOfficialDownloadPage(activity, downloadUrl));
         if (!force) {
             b.setNegativeButton("稍后再说", null);
         }
@@ -1974,6 +2044,7 @@ public class FdbConfig {
         dlg.setCanceledOnTouchOutside(!force);
         dlg.setCanCancel(!force);
         if (force) {
+            dlg.setDismissDialogByButtons(false);
             dlg.setOnKeyListener((dialog, keyCode, event) -> keyCode == KeyEvent.KEYCODE_BACK);
         }
         try {
@@ -2086,9 +2157,9 @@ public class FdbConfig {
         };
         private static final String DEFAULT_DOH_TXT_DOMAIN = "_fdb-routes.aiwl2027.com";
 
-        private static final long FAILOVER_TRIGGER_DELAY_MS = 5500L;
-        private static final long FAILOVER_MIN_DISCONNECT_MS = 5000L;
-        private static final long FAILOVER_COOLDOWN_MS = 15000L;
+        private static final long[] FAILOVER_BACKOFF_DELAYS_MS = new long[]{5_000L, 15_000L, 30_000L, 60_000L};
+        private static final long FAILOVER_MIN_DISCONNECT_MS = 5_000L;
+        private static final long FAILOVER_COOLDOWN_MS = 12_000L;
         private static final int BEACON_CONNECT_TIMEOUT_MS = 3500;
         private static final int BEACON_READ_TIMEOUT_MS = 3500;
         private static final int PROBE_TIMEOUT_MS = 3000;
@@ -2097,6 +2168,7 @@ public class FdbConfig {
         private static final AtomicBoolean FAILOVER_IN_FLIGHT = new AtomicBoolean(false);
         private static final AtomicLong LAST_FAILOVER_ATTEMPT_MS = new AtomicLong(0L);
         private static final long[] DISCONNECT_START_MS = new long[UserConfig.MAX_ACCOUNT_COUNT];
+        private static final int[] BACKOFF_STEPS = new int[UserConfig.MAX_ACCOUNT_COUNT];
         private static final Runnable[] PENDING_CHECKS = new Runnable[UserConfig.MAX_ACCOUNT_COUNT];
 
         private static final byte[] EMBEDDED_PUBKEY_BYTES = decodeBase64Flexible(EMBEDDED_ED25519_PUBKEY_B64);
@@ -2137,20 +2209,26 @@ public class FdbConfig {
 
         /**
          * Hook called from ConnectionsManager.onConnectionStateChanged on the UI thread.
-         * Triggers Ed25519 signed beacon failover after >5s of continuous connection failure.
+         * Triggers Ed25519 signed beacon failover with exponential backoff polling (5s -> 15s -> 30s -> 60s)
+         * until connection recovers.
          */
         public static void onConnectionStateChanged(int state, int account) {
+            if (!org.telegram.ui.FdbPrivacyConsentDialog.hasConsented()) {
+                return;
+            }
             if (account < 0 || account >= UserConfig.MAX_ACCOUNT_COUNT) {
                 return;
             }
             if (state == ConnectionsManager.ConnectionStateConnected
                     || state == ConnectionsManager.ConnectionStateUpdating) {
                 DISCONNECT_START_MS[account] = 0L;
+                BACKOFF_STEPS[account] = 0;
                 cancelScheduledCheck(account);
                 return;
             }
             if (state == ConnectionsManager.ConnectionStateWaitingForNetwork) {
                 DISCONNECT_START_MS[account] = 0L;
+                BACKOFF_STEPS[account] = 0;
                 cancelScheduledCheck(account);
                 return;
             }
@@ -2158,26 +2236,41 @@ public class FdbConfig {
             long now = SystemClock.elapsedRealtime();
             if (DISCONNECT_START_MS[account] == 0L) {
                 DISCONNECT_START_MS[account] = now;
+                BACKOFF_STEPS[account] = 0;
             }
-            if (PENDING_CHECKS[account] == null) {
-                final int acc = account;
-                Runnable check = () -> {
-                    PENDING_CHECKS[acc] = null;
-                    int curState = ConnectionsManager.getInstance(acc).getConnectionState();
-                    if (curState == ConnectionsManager.ConnectionStateConnected
-                            || curState == ConnectionsManager.ConnectionStateUpdating
-                            || curState == ConnectionsManager.ConnectionStateWaitingForNetwork) {
-                        DISCONNECT_START_MS[acc] = 0L;
-                        return;
-                    }
-                    long started = DISCONNECT_START_MS[acc];
-                    if (started > 0L && SystemClock.elapsedRealtime() - started >= FAILOVER_MIN_DISCONNECT_MS) {
-                        triggerFailoverAsync(acc);
-                    }
-                };
-                PENDING_CHECKS[account] = check;
-                AndroidUtilities.runOnUIThread(check, FAILOVER_TRIGGER_DELAY_MS);
+            scheduleNextFailoverPoll(account);
+        }
+
+        private static void scheduleNextFailoverPoll(final int account) {
+            if (account < 0 || account >= UserConfig.MAX_ACCOUNT_COUNT || PENDING_CHECKS[account] != null) {
+                return;
             }
+            int step = Math.max(0, Math.min(BACKOFF_STEPS[account], FAILOVER_BACKOFF_DELAYS_MS.length - 1));
+            long delayMs = FAILOVER_BACKOFF_DELAYS_MS[step];
+            Runnable check = () -> {
+                PENDING_CHECKS[account] = null;
+                if (!org.telegram.ui.FdbPrivacyConsentDialog.hasConsented()) {
+                    return;
+                }
+                int curState = ConnectionsManager.getInstance(account).getConnectionState();
+                if (curState == ConnectionsManager.ConnectionStateConnected
+                        || curState == ConnectionsManager.ConnectionStateUpdating
+                        || curState == ConnectionsManager.ConnectionStateWaitingForNetwork) {
+                    DISCONNECT_START_MS[account] = 0L;
+                    BACKOFF_STEPS[account] = 0;
+                    return;
+                }
+                long started = DISCONNECT_START_MS[account];
+                if (started > 0L && SystemClock.elapsedRealtime() - started >= FAILOVER_MIN_DISCONNECT_MS) {
+                    triggerFailoverAsync(account);
+                }
+                if (BACKOFF_STEPS[account] < FAILOVER_BACKOFF_DELAYS_MS.length - 1) {
+                    BACKOFF_STEPS[account]++;
+                }
+                scheduleNextFailoverPoll(account);
+            };
+            PENDING_CHECKS[account] = check;
+            AndroidUtilities.runOnUIThread(check, delayMs);
         }
 
         /**
@@ -2185,6 +2278,9 @@ public class FdbConfig {
          * reports repeated socket/handshake failures.
          */
         public static void onRequestNewServerIpAndPort(int account) {
+            if (!org.telegram.ui.FdbPrivacyConsentDialog.hasConsented()) {
+                return;
+            }
             triggerFailoverAsync(account);
         }
 
@@ -2197,6 +2293,9 @@ public class FdbConfig {
         }
 
         public static void triggerFailoverAsync(int account) {
+            if (!org.telegram.ui.FdbPrivacyConsentDialog.hasConsented()) {
+                return;
+            }
             long now = SystemClock.elapsedRealtime();
             long last = LAST_FAILOVER_ATTEMPT_MS.get();
             if (last > 0L && now - last < FAILOVER_COOLDOWN_MS) {

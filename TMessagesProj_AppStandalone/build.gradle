@@ -112,7 +112,7 @@ android {
             ndk {
                 def abis = project.hasProperty("fdbAbiFilters")
                     ? project.property("fdbAbiFilters").toString().split(",").collect { it.trim() }.findAll { !it.isEmpty() }
-                    : ["arm64-v8a"]
+                    : ["arm64-v8a", "armeabi-v7a"]
                 abiFilters(*abis)
             }
             sourceSets.standalone {
@@ -133,7 +133,10 @@ android {
 
         vectorDrawables.generatedDensities = ['mdpi', 'hdpi', 'xhdpi', 'xxhdpi']
 
-        def usePrebuiltJni = project.hasProperty("fdbUsePrebuiltJni") && project.property("fdbUsePrebuiltJni").toBoolean() && (rootProject.file("TMessagesProj/src/main/jniLibs/arm64-v8a/libtmessages.49.so").exists() || rootProject.file("TMessagesProj/src/main/jniLibs/x86_64/libtmessages.49.so").exists())
+        def fdbRequestedAbis = project.hasProperty("fdbAbiFilters")
+            ? project.property("fdbAbiFilters").toString().split(",").collect { it.trim() }.findAll { !it.isEmpty() }
+            : ["arm64-v8a", "armeabi-v7a"]
+        def usePrebuiltJni = project.hasProperty("fdbUsePrebuiltJni") && project.property("fdbUsePrebuiltJni").toBoolean() && fdbRequestedAbis.every { abi -> rootProject.file("TMessagesProj/src/main/jniLibs/${abi}/libtmessages.49.so").exists() }
         if (!usePrebuiltJni) {
             externalNativeBuild {
                 cmake {

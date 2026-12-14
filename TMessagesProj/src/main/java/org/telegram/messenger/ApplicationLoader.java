@@ -192,6 +192,9 @@ public class ApplicationLoader extends Application {
         if (applicationInited || applicationContext == null) {
             return;
         }
+        if (!org.telegram.ui.FdbPrivacyConsentDialog.hasConsented()) {
+            return;
+        }
         applicationInited = true;
         NativeLoader.initNativeLibs(ApplicationLoader.applicationContext);
 
@@ -277,10 +280,12 @@ public class ApplicationLoader extends Application {
     private static volatile boolean nonEssentialServicesInitialized = false;
 
     public static void onPrivacyConsentGranted() {
+        postInitApplication();
         AndroidUtilities.runOnUIThread(() -> {
             startPushService();
             ProxyRotationController.init();
             initNonEssentialServicesAfterConsent();
+            LauncherIconController.tryFixLauncherIconIfNeeded();
         });
     }
 
@@ -295,10 +300,6 @@ public class ApplicationLoader extends Application {
         }
         if (BuildVars.LOGS_ENABLED) {
             FileLog.d("app initied (post-consent)");
-        }
-        try {
-            BillingController.getInstance().startConnection();
-        } catch (Throwable ignored) {
         }
         // HTML widgets: the isolated engine's process up front, after the app's own start, so that a widget's first
         // frame does not wait for it.
@@ -330,8 +331,9 @@ public class ApplicationLoader extends Application {
 
         // AndroidUtilities must be initialized before FileLog
         final String helloWorld = AndroidUtilities.getHelloWorld();
+        final boolean hasConsented = org.telegram.ui.FdbPrivacyConsentDialog.hasConsented();
 
-        if (BuildVars.LOGS_ENABLED) {
+        if (BuildVars.LOGS_ENABLED && hasConsented) {
             FileLog.d(helloWorld);
             FileLog.d("app start time = " + (startTime = SystemClock.elapsedRealtime()));
             try {
@@ -373,7 +375,7 @@ public class ApplicationLoader extends Application {
             public void onActivityStarted(Activity activity) {
                 boolean wasInBackground = isBackground();
                 super.onActivityStarted(activity);
-                if (wasInBackground) {
+                if (wasInBackground && org.telegram.ui.FdbPrivacyConsentDialog.hasConsented()) {
                     ensureCurrentNetworkGet(true);
                 }
             }
@@ -382,18 +384,17 @@ public class ApplicationLoader extends Application {
             new ANRDetector(FileLog::dumpANR);
         }
 
-        if (BuildVars.LOGS_ENABLED) {
+        if (BuildVars.LOGS_ENABLED && hasConsented) {
             FileLog.d("load libs time = " + (SystemClock.elapsedRealtime() - startTime));
         }
 
         applicationHandler = new Handler(applicationContext.getMainLooper());
 
-        if (org.telegram.ui.FdbPrivacyConsentDialog.hasConsented()) {
+        if (hasConsented) {
             AndroidUtilities.runOnUIThread(ApplicationLoader::startPushService);
             ProxyRotationController.init();
+            LauncherIconController.tryFixLauncherIconIfNeeded();
         }
-
-        LauncherIconController.tryFixLauncherIconIfNeeded();
 
         //if (BuildConfig.DEBUG_PRIVATE_VERSION) {
         //    Choreographer60FpsContent.getInstance().addFrameCallback(debugEverySecondChecks, 1);

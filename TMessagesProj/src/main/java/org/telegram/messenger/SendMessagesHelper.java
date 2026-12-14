@@ -2264,7 +2264,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
         }
         if (peer > 0 && peer != myId && !fdb.allowStrangerDm()) {
             TLRPC.User peerUser = getMessagesController().getUser(peer);
-            boolean isBotOrSupport = peerUser != null && (peerUser.bot || peerUser.support);
+            boolean isBotOrSupport = peerUser != null && (peerUser.bot || peerUser.support || peerUser.verified);
             boolean isContact = getContactsController().contactsDict.containsKey(peer) || (peerUser != null && peerUser.contact);
             if (!isBotOrSupport && !isContact) {
                 FdbConfig.showRestrictedToast(null, "管理员已禁止向非联系人发起私聊");
@@ -4528,7 +4528,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
         }
         if (peer > 0 && peer != getUserConfig().getClientUserId() && !fdb.allowStrangerDm()) {
             TLRPC.User peerUser = getMessagesController().getUser(peer);
-            boolean isBotOrSupport = peerUser != null && (peerUser.bot || peerUser.support);
+            boolean isBotOrSupport = peerUser != null && (peerUser.bot || peerUser.support || peerUser.verified);
             boolean isContact = getContactsController().contactsDict.containsKey(peer) || (peerUser != null && peerUser.contact);
             if (!isBotOrSupport && !isContact) {
                 FdbConfig.showRestrictedToast(null, "管理员已禁止向非联系人发起私聊");

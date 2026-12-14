@@ -5656,6 +5656,12 @@ public class MediaDataController extends BaseController {
         } else {
             return null;
         }
+        if (SharedConfig.directShareHash == null) {
+            SharedConfig.directShareHash = UUID.randomUUID().toString();
+            ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", Activity.MODE_PRIVATE)
+                    .edit().putString("directShareHash2", SharedConfig.directShareHash).apply();
+        }
+        shortcutIntent.putExtra("hash", SharedConfig.directShareHash);
         shortcutIntent.putExtra("currentAccount", currentAccount);
         shortcutIntent.setAction("com.tmessages.openchat" + dialogId);
         shortcutIntent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
@@ -5672,6 +5678,12 @@ public class MediaDataController extends BaseController {
         } else {
             return null;
         }
+        if (SharedConfig.directShareHash == null) {
+            SharedConfig.directShareHash = UUID.randomUUID().toString();
+            ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", Activity.MODE_PRIVATE)
+                    .edit().putString("directShareHash2", SharedConfig.directShareHash).apply();
+        }
+        shortcutIntent.putExtra("hash", SharedConfig.directShareHash);
         shortcutIntent.putExtra("currentAccount", currentAccount);
         shortcutIntent.setAction(OpenAttachedMenuBotReceiver.ACTION + botId);
         shortcutIntent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);

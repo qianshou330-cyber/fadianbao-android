@@ -404,9 +404,35 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
 
     private FlagSecureReason fdbFlagSecureReason;
     private Runnable fdbConfigListener;
+    private boolean fdbPendingPrivacyConsent;
+
+    private void showFdbPrivacyConsentGate() {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        org.telegram.ui.FdbPrivacyConsentDialog.showIfNeeded(this, () -> {
+            if (isFinishing() || isDestroyed()) {
+                return;
+            }
+            recreate();
+        });
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        if (!org.telegram.ui.FdbPrivacyConsentDialog.hasConsented()) {
+            fdbPendingPrivacyConsent = true;
+            requestWindowFeature(Window.FEATURE_NO_TITLE);
+            setTheme(R.style.Theme_TMessages);
+            super.onCreate(savedInstanceState);
+            AndroidUtilities.checkDisplaySize(this, getResources().getConfiguration());
+            View bg = new View(this);
+            boolean night = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+            bg.setBackgroundColor(night ? 0xFF10141C : 0xFFF8FAFC);
+            setContentView(bg);
+            bg.post(this::showFdbPrivacyConsentGate);
+            return;
+        }
         isActive = true;
         activeInstanceCount++;
         if (BuildVars.DEBUG_VERSION) {
@@ -431,9 +457,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             }
         };
         org.telegram.messenger.FdbConfig.addListener(fdbConfigListener);
-        if (org.telegram.ui.FdbPrivacyConsentDialog.hasConsented()) {
-            AndroidUtilities.runOnUIThread(() -> org.telegram.messenger.FdbConfig.checkAppUpdate(this, false), 4500);
-        }
+        AndroidUtilities.runOnUIThread(() -> org.telegram.messenger.FdbConfig.checkAppUpdate(this, false), 4500);
         AndroidUtilities.checkDisplaySize(this, getResources().getConfiguration());
         if (BuildVars.DEBUG_VERSION || BuildVars.DEBUG_PRIVATE_VERSION) {
             registerDebugThemeReceiver();
@@ -755,17 +779,6 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         }
         MediaController.getInstance().setBaseActivity(this, true);
         ApplicationLoader.startAppCenter(this);
-
-        if (!org.telegram.ui.FdbPrivacyConsentDialog.hasConsented()) {
-            AndroidUtilities.runOnUIThread(() -> org.telegram.ui.FdbPrivacyConsentDialog.showIfNeeded(this, () -> {
-                org.telegram.messenger.FdbConfig.fetchPublicConfigAsync();
-                BaseFragment topFragment = getLastFragment();
-                if (topFragment instanceof FdbLoginActivity) {
-                    ((FdbLoginActivity) topFragment).onPrivacyConsentGranted();
-                }
-                AndroidUtilities.runOnUIThread(() -> org.telegram.messenger.FdbConfig.checkAppUpdate(this, false), 4500);
-            }));
-        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             FingerprintController.checkKeyReady();
@@ -6655,6 +6668,12 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     @Override
     public void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        if (fdbPendingPrivacyConsent) {
+            if (intent != null) {
+                setIntent(intent);
+            }
+            return;
+        }
         // a fold / unfold in the background may already have switched isTablet() (the application gets the new
         // configuration first) while this activity's layouts are still the old ones: switch them before opening anything
         invalidateTabletMode();
@@ -6664,6 +6683,12 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
 
     public void onNewIntent(Intent intent, Browser.Progress progress) {
         super.onNewIntent(intent);
+        if (fdbPendingPrivacyConsent) {
+            if (intent != null) {
+                setIntent(intent);
+            }
+            return;
+        }
         invalidateTabletMode();
         checkLayout();
         handleIntent(intent, true, false, false, progress, true, false);
@@ -7156,6 +7181,10 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (fdbPendingPrivacyConsent) {
+            super.onActivityResult(requestCode, resultCode, data);
+            return;
+        }
         if (SharedConfig.passcodeHash.length() != 0 && SharedConfig.lastPauseTime != 0) {
             SharedConfig.lastPauseTime = 0;
             if (BuildVars.LOGS_ENABLED) {
@@ -7231,6 +7260,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (fdbPendingPrivacyConsent) {
+            return;
+        }
         if (!checkPermissionsResult(requestCode, permissions, grantResults)) return;
         if (ApplicationLoader.applicationLoaderInstance != null && ApplicationLoader.applicationLoaderInstance.checkRequestPermissionResult(requestCode, permissions, grantResults)) return;
 
@@ -7271,6 +7303,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     @Override
     protected void onPause() {
         super.onPause();
+        if (fdbPendingPrivacyConsent) {
+            return;
+        }
         isResumed = false;
         WidgetMedia.onAppPaused(true);
         PipCoordinator.getInstance().onActivityPause(this);
@@ -7328,6 +7363,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     @Override
     protected void onStart() {
         super.onStart();
+        if (fdbPendingPrivacyConsent) {
+            return;
+        }
         isStarted = true;
         PipCoordinator.getInstance().onActivityStart(this);
         Browser.bindCustomTabsService(this);
@@ -7344,6 +7382,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     @Override
     protected void onStop() {
         super.onStop();
+        if (fdbPendingPrivacyConsent) {
+            return;
+        }
         GramWalletStorageAuth.onActivityStopped(this);
         isStarted = false;
         PipCoordinator.getInstance().onActivityStop(this);
@@ -7363,6 +7404,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
 
     @Override
     public boolean onPictureInPictureRequested() {
+        if (fdbPendingPrivacyConsent) {
+            return super.onPictureInPictureRequested();
+        }
         PipCoordinator.getInstance().onPictureInPictureRequested();
         return super.onPictureInPictureRequested();
     }
@@ -7370,6 +7414,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     @Override
     public void onPictureInPictureUiStateChanged(@NonNull PictureInPictureUiState pipState) {
         super.onPictureInPictureUiStateChanged(pipState);
+        if (fdbPendingPrivacyConsent) {
+            return;
+        }
         PipCoordinator.getInstance().onPictureInPictureUiStateChanged(pipState);
     }
 
@@ -7377,6 +7424,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     @Override
     public void onPictureInPictureModeChanged(boolean isInPictureInPictureMode, @NonNull Configuration newConfig) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
+        if (fdbPendingPrivacyConsent) {
+            return;
+        }
         PipCoordinator.getInstance().onPictureInPictureModeChanged(isInPictureInPictureMode);
 
         if (!isInPictureInPictureMode && !isStarted) {
@@ -7473,11 +7523,28 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
 
     @Override
     protected void onDestroy() {
+        if (fdbPendingPrivacyConsent) {
+            super.onDestroy();
+            return;
+        }
         if (fdbConfigListener != null) {
             org.telegram.messenger.FdbConfig.removeListener(fdbConfigListener);
             fdbConfigListener = null;
         }
         if (miniAppKeepAliveContainer != null) {
+            for (int i = miniAppKeepAliveContainer.getChildCount() - 1; i >= 0; i--) {
+                View child = miniAppKeepAliveContainer.getChildAt(i);
+                miniAppKeepAliveContainer.removeViewAt(i);
+                if (child instanceof android.webkit.WebView) {
+                    try {
+                        android.webkit.WebView wv = (android.webkit.WebView) child;
+                        wv.stopLoading();
+                        wv.onPause();
+                        wv.destroy();
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
             miniAppKeepAliveContainer.removeAllViews();
         }
         if (fdbFlagSecureReason != null) {
@@ -7599,6 +7666,14 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     @Override
     protected void onResume() {
         super.onResume();
+        if (fdbPendingPrivacyConsent) {
+            if (org.telegram.ui.FdbPrivacyConsentDialog.hasConsented()) {
+                recreate();
+            } else {
+                showFdbPrivacyConsentGate();
+            }
+            return;
+        }
         WidgetMedia.onAppPaused(false);
         isResumed = true;
         PipCoordinator.getInstance().onActivityResume(this);
@@ -7756,6 +7831,11 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
 
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
+        if (fdbPendingPrivacyConsent) {
+            AndroidUtilities.checkDisplaySize(this, newConfig);
+            super.onConfigurationChanged(newConfig);
+            return;
+        }
         AndroidUtilities.checkDisplaySize(this, newConfig);
         orientationController.update();
         AndroidUtilities.setPreferredMaxRefreshRate(getWindow());
@@ -7794,6 +7874,10 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
 
     @Override
     public void onMultiWindowModeChanged(boolean isInMultiWindowMode) {
+        if (fdbPendingPrivacyConsent) {
+            super.onMultiWindowModeChanged(isInMultiWindowMode);
+            return;
+        }
         AndroidUtilities.isInMultiwindow = isInMultiWindowMode;
         orientationController.update();
         checkLayout();
@@ -7803,6 +7887,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     @Override
     @SuppressWarnings("unchecked")
     public void didReceivedNotification(int id, final int account, Object... args) {
+        if (fdbPendingPrivacyConsent) {
+            return;
+        }
         if (id == NotificationCenter.fdbFlagsUpdated) {
             if (fdbFlagSecureReason != null) {
                 fdbFlagSecureReason.invalidate();
@@ -8913,6 +9000,10 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
 
     @Override
     protected void onSaveInstanceState(Bundle outState) {
+        if (fdbPendingPrivacyConsent) {
+            super.onSaveInstanceState(outState);
+            return;
+        }
         try {
             super.onSaveInstanceState(outState);
             BaseFragment lastFragment = null;
@@ -8967,6 +9058,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
 
     @Override
     public void onBackPressed() {
+        if (fdbPendingPrivacyConsent) {
+            return;
+        }
         if (!onBackPressed(true)) {
             return;
         }
@@ -9095,6 +9189,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        if (fdbPendingPrivacyConsent) {
+            return super.dispatchKeyEvent(event);
+        }
         int keyCode = event.getKeyCode();
         if (event.getKeyCode() == KeyEvent.KEYCODE_VOLUME_UP || event.getKeyCode() == KeyEvent.KEYCODE_VOLUME_DOWN) {
             BaseFragment baseFragment = getLastFragment();
@@ -9142,6 +9239,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
 
     @Override
     public boolean onKeyUp(int keyCode, KeyEvent event) {
+        if (fdbPendingPrivacyConsent) {
+            return super.onKeyUp(keyCode, event);
+        }
         if (keyCode == KeyEvent.KEYCODE_MENU && !SharedConfig.isWaitingForPasscodeEnter) {
             if (PhotoViewer.hasInstance() && PhotoViewer.getInstance().isVisible()) {
                 return super.onKeyUp(keyCode, event);

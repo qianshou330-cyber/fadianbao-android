@@ -3877,13 +3877,17 @@ public class AndroidUtilities {
 
     public static File generatePicturePath(boolean secretChat, String ext) {
         try {
-            File publicDir = FileLoader.getDirectory(FileLoader.MEDIA_DIR_IMAGE_PUBLIC);
-            if (secretChat || publicDir == null) {
-                File storageDir = ApplicationLoader.applicationContext.getExternalFilesDir(Environment.DIRECTORY_PICTURES);
-                return new File(storageDir, generateFileName(0, ext));
-            } else {
-                return new File(publicDir, generateFileName(0, ext));
+            File storageDir = ApplicationLoader.applicationContext.getExternalFilesDir(Environment.DIRECTORY_PICTURES);
+            if (storageDir == null && !secretChat) {
+                storageDir = FileLoader.getDirectory(FileLoader.MEDIA_DIR_IMAGE_PUBLIC);
             }
+            if (storageDir == null) {
+                storageDir = ApplicationLoader.applicationContext.getCacheDir();
+            }
+            if (storageDir != null && !storageDir.exists()) {
+                storageDir.mkdirs();
+            }
+            return new File(storageDir, generateFileName(0, ext));
         } catch (Exception e) {
             FileLog.e(e);
         }

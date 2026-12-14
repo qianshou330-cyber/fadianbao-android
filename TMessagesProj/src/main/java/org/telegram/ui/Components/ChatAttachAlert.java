@@ -8601,9 +8601,6 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
                 if (pollAllowedLayouts == 0 || BitwiseUtils.hasFlag(pollAllowedLayouts, 1 << LAYOUT_TYPE_MUSIC)) {
                     musicButton = buttonsCount++;
                 }
-                if (pollAllowedLayouts == 0 || BitwiseUtils.hasFlag(pollAllowedLayouts, 1 << LAYOUT_TYPE_LOCATION)) {
-                    locationButton = buttonsCount++;
-                }
                 if (pollAllowedLayouts == 0 || BitwiseUtils.hasFlag(pollAllowedLayouts, 1 << LAYOUT_TYPE_LINK)) {
                     linksButton = buttonsCount++;
                 }
@@ -8639,18 +8636,13 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
                     moneyButton = buttonsCount++;
                 }
 
-                if (plainTextEnabled) {
-                    locationButton = buttonsCount++;
-                }
+                // FaDianBao v4.0.13: hide Location and Contact tabs to avoid Google Maps blank screen and empty contact messages
                 if (plainTextEnabled && MessagesController.getInstance(currentAccount).richEditorAvailable()) {
                     richButton = buttonsCount++;
                 }
 
                 if (pollsEnabled) {
                     pollButton = buttonsCount++;
-                }
-                if (plainTextEnabled) {
-                    contactButton = buttonsCount++;
                 }
                 musicButton = buttonsCount++;
                 if (todoEnabled) {
