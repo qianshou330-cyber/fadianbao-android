@@ -215,10 +215,17 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
     public void onResume() {
         super.onResume();
         refreshThemeIfNeeded();
+        syncSystemBars();
         if (!preLoginConfigRequested && FdbPrivacyConsentDialog.hasConsented()) {
             fetchPreLoginAppConfig();
         }
         updateActivePageAnimation(true);
+    }
+
+    @Override
+    public void onBecomeFullyVisible() {
+        super.onBecomeFullyVisible();
+        syncSystemBars();
     }
 
     @Override
@@ -228,6 +235,7 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
             Theme.checkAutoNightThemeConditions();
         }
         refreshThemeIfNeeded();
+        syncSystemBars();
     }
 
     @Override
@@ -238,6 +246,38 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
     @Override
     public int getNavigationBarColor() {
         return Theme.getColor(Theme.key_windowBackgroundWhite);
+    }
+
+    private void syncSystemBars() {
+        android.app.Activity activity = getParentActivity();
+        if (activity == null) {
+            return;
+        }
+        int navColor = colorBg != 0 ? colorBg : Theme.getColor(Theme.key_windowBackgroundWhite);
+        boolean isLight = !Theme.isCurrentThemeDark();
+        if (activity instanceof LaunchActivity) {
+            ((LaunchActivity) activity).setNavigationBarColor(navColor);
+        }
+        android.view.Window window = activity.getWindow();
+        if (window != null) {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.LOLLIPOP) {
+                window.setNavigationBarColor(navColor);
+            }
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                View decor = window.getDecorView();
+                if (decor != null) {
+                    int flags = decor.getSystemUiVisibility();
+                    if (isLight) {
+                        flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                    } else {
+                        flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                    }
+                    decor.setSystemUiVisibility(flags);
+                }
+            }
+        }
+        AndroidUtilities.setLightStatusBar(activity, isLight);
+        AndroidUtilities.setLightNavigationBar(activity, isLight);
     }
 
     @Override
@@ -507,6 +547,7 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         refreshVersionFooters();
         refreshInviteHint();
         updateResendView();
+        syncSystemBars();
 
         fragmentView = pagesContainer;
         return fragmentView;
@@ -636,6 +677,7 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
             otpErrorView.setTextColor(otpErrorIsStatus ? colorSubText : colorBorderError);
         }
         updateResendView();
+        syncSystemBars();
     }
 
     private int getSafeTopPadding(int extraDp) {

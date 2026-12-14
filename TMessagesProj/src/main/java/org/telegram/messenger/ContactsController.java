@@ -2425,6 +2425,10 @@ public class ContactsController extends BaseController {
         final boolean fdbExistingContact = contactsDict.get(user.id) != null;
         if (!fdbExistingContact && !FdbConfig.getInstance(currentAccount).isAdmin()
                 && !FdbConfig.getInstance(currentAccount).allowAddContact()) {
+            user.contact = false;
+            user.mutual_contact = false;
+            getMessagesController().putUser(user, false);
+            getNotificationCenter().postNotificationName(NotificationCenter.updateInterfaces, MessagesController.UPDATE_MASK_NAME);
             FdbConfig.showRestrictedToast(null, "管理员已关闭添加联系人功能");
             return;
         }
@@ -2446,6 +2450,29 @@ public class ContactsController extends BaseController {
         }
         getConnectionsManager().sendRequest(req, (response, error) -> {
             if (error != null) {
+                final String errText = error.text != null ? error.text : "";
+                final String toastMsg;
+                if (errText.contains("USER_IS_BLOCKED") || errText.contains("YOU_BLOCKED_USER")) {
+                    toastMsg = "无法添加联系人：双方存在拉黑关系";
+                } else if (errText.contains("CONTACT_ADD_DISABLED") || errText.contains("ALLOW_ADD_CONTACT") || errText.contains("ADMIN")) {
+                    toastMsg = "管理员已关闭添加联系人功能";
+                } else if (errText.contains("FLOOD_WAIT")) {
+                    toastMsg = "操作过于频繁，请稍后再试";
+                } else if (errText.contains("USER_ID_INVALID") || errText.contains("PEER_ID_INVALID")) {
+                    toastMsg = "无法添加该用户，账号信息无效";
+                } else {
+                    toastMsg = "添加联系人失败，请稍后重试";
+                }
+                AndroidUtilities.runOnUIThread(() -> {
+                    if (!fdbExistingContact) {
+                        user.contact = false;
+                        user.mutual_contact = false;
+                        getMessagesController().putUser(user, false);
+                        getNotificationCenter().postNotificationName(NotificationCenter.updateInterfaces, MessagesController.UPDATE_MASK_NAME);
+                        getNotificationCenter().postNotificationName(NotificationCenter.contactsDidLoad);
+                    }
+                    FdbConfig.showRestrictedToast(null, toastMsg);
+                });
                 return;
             }
             final TLRPC.Updates res = (TLRPC.Updates) response;

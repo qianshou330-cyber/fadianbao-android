@@ -22,10 +22,15 @@ import android.database.DataSetObserver;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.CornerPathEffect;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
 import android.graphics.PorterDuffXfermode;
+import android.graphics.RadialGradient;
+import android.graphics.RectF;
+import android.graphics.Shader;
 import android.graphics.SurfaceTexture;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
@@ -34,9 +39,6 @@ import android.opengl.GLES20;
 import android.opengl.GLUtils;
 import android.os.Looper;
 import android.os.Parcelable;
-import android.text.SpannableStringBuilder;
-import android.text.Spanned;
-import android.text.style.ImageSpan;
 import android.util.TypedValue;
 import android.view.Display;
 import android.view.Gravity;
@@ -72,7 +74,6 @@ import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ActionBar.ThemeBind;
-import org.telegram.ui.ActionBar.ThemeColors;
 import org.telegram.ui.ActionBar.ThemeDescription;
 import org.telegram.ui.Components.BottomPagesView;
 import org.telegram.ui.Components.LayoutHelper;
@@ -112,7 +113,6 @@ public class IntroActivity extends BaseFragment implements NotificationCenter.No
     private int lastPage = 0;
     private boolean justCreated = false;
     private boolean startPressed = false;
-    private Drawable logoDrawable;
     private CharSequence[] titles;
     private String[] messages;
     private int currentViewPagerPage;
@@ -133,7 +133,7 @@ public class IntroActivity extends BaseFragment implements NotificationCenter.No
         MessagesController.getGlobalMainSettings().edit().putLong("intro_crashed_time", System.currentTimeMillis()).apply();
 
         titles = new CharSequence[]{
-                null,
+                LocaleController.getString(R.string.Page1Title),
                 LocaleController.getString(R.string.Page2Title),
                 LocaleController.getString(R.string.Page3Title),
                 LocaleController.getString(R.string.Page5Title),
@@ -153,12 +153,7 @@ public class IntroActivity extends BaseFragment implements NotificationCenter.No
 
     @Override
     public View createView(Context context) {
-        logoDrawable = context.getResources().getDrawable(R.drawable.telegram_logo).mutate();
-        logoDrawable.setBounds(0, dp(8.666f), dp(115), dp(35));
-        SpannableStringBuilder ssb = new SpannableStringBuilder(LocaleController.getString(R.string.Page1Title));
-        ssb.setSpan(new ImageSpan(logoDrawable), 0, ssb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        titles[0] = ssb;
-
+        titles[0] = LocaleController.getString(R.string.Page1Title);
 
         actionBar.setAddToContainer(false);
 
@@ -384,6 +379,7 @@ public class IntroActivity extends BaseFragment implements NotificationCenter.No
             }
             startPressed = true;
 
+            MessagesController.getGlobalMainSettings().edit().putBoolean("fdb_intro_seen", true).apply();
             presentFragment(new FdbLoginActivity(), true);
             destroyed = true;
         });
@@ -394,6 +390,7 @@ public class IntroActivity extends BaseFragment implements NotificationCenter.No
         switchLanguageTextView = new TextView(context);
         switchLanguageTextView.setGravity(Gravity.CENTER);
         switchLanguageTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
+        switchLanguageTextView.setVisibility(View.GONE);
         frameContainerView.addView(switchLanguageTextView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, 30, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL, 0, 0, 0, 20));
         switchLanguageTextView.setOnClickListener(v -> {
             if (startPressed || localeInfo == null) {
@@ -413,6 +410,7 @@ public class IntroActivity extends BaseFragment implements NotificationCenter.No
 
                         NotificationCenter.getGlobalInstance().removeObserver(this, id);
                         AndroidUtilities.runOnUIThread(()->{
+                            MessagesController.getGlobalMainSettings().edit().putBoolean("fdb_intro_seen", true).apply();
                             presentFragment(new FdbLoginActivity(), true);
                             destroyed = true;
                         }, 100);
@@ -426,11 +424,7 @@ public class IntroActivity extends BaseFragment implements NotificationCenter.No
 
         fragmentView = scrollView;
 
-        NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.suggestedLangpack);
-        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.configLoaded);
         ConnectionsManager.getInstance(currentAccount).updateDcSettings();
-        LocaleController.getInstance().loadRemoteLanguages(currentAccount);
-        checkContinueText();
         justCreated = true;
 
         updateColors(false);
@@ -467,6 +461,11 @@ public class IntroActivity extends BaseFragment implements NotificationCenter.No
     }
 
     @Override
+    public int getNavigationBarColor() {
+        return Theme.getColor(Theme.key_windowBackgroundWhite);
+    }
+
+    @Override
     public void onFragmentDestroy() {
         super.onFragmentDestroy();
         destroyed = true;
@@ -477,69 +476,12 @@ public class IntroActivity extends BaseFragment implements NotificationCenter.No
     }
 
     private void checkContinueText() {
-        LocaleController.LocaleInfo englishInfo = null;
-        LocaleController.LocaleInfo systemInfo = null;
-        LocaleController.LocaleInfo currentLocaleInfo = LocaleController.getInstance().getCurrentLocaleInfo();
-        String systemLang = MessagesController.getInstance(currentAccount).suggestedLangCode;
-        if (systemLang == null || systemLang.equals("en") && LocaleController.getInstance().getSystemDefaultLocale().getLanguage() != null && !LocaleController.getInstance().getSystemDefaultLocale().getLanguage().equals("en")) {
-            systemLang = LocaleController.getInstance().getSystemDefaultLocale().getLanguage();
-            if (systemLang == null) {
-                systemLang = "en";
-            }
-        }
-
-        String arg = systemLang.contains("-") ? systemLang.split("-")[0] : systemLang;
-        String alias = LocaleController.getLocaleAlias(arg);
-        for (int a = 0; a < LocaleController.getInstance().languages.size(); a++) {
-            LocaleController.LocaleInfo info = LocaleController.getInstance().languages.get(a);
-            if (info.shortName.equals("en")) {
-                englishInfo = info;
-            }
-            if (info.shortName.replace("_", "-").equals(systemLang) || info.shortName.equals(arg) || info.shortName.equals(alias)) {
-                systemInfo = info;
-            }
-            if (englishInfo != null && systemInfo != null) {
-                break;
-            }
-        }
-        if (englishInfo == null || systemInfo == null || englishInfo == systemInfo) {
-            return;
-        }
-        TLRPC.TL_langpack_getStrings req = new TLRPC.TL_langpack_getStrings();
-        if (systemInfo != currentLocaleInfo) {
-            req.lang_code = systemInfo.getLangCode();
-            localeInfo = systemInfo;
-        } else {
-            req.lang_code = englishInfo.getLangCode();
-            localeInfo = englishInfo;
-        }
-        req.keys.add("ContinueOnThisLanguage");
-        String finalSystemLang = systemLang;
-        ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> {
-            if (response instanceof Vector) {
-                Vector vector = (Vector) response;
-                if (vector.objects.isEmpty()) {
-                    return;
-                }
-                final TLRPC.LangPackString string = (TLRPC.LangPackString) vector.objects.get(0);
-                if (string instanceof TLRPC.TL_langPackString) {
-                    AndroidUtilities.runOnUIThread(() -> {
-                        if (!destroyed) {
-                            switchLanguageTextView.setText(string.value);
-                            SharedPreferences preferences = MessagesController.getGlobalMainSettings();
-                            preferences.edit().putString("language_showed2", finalSystemLang.toLowerCase()).apply();
-                        }
-                    });
-                }
-            }
-        }, ConnectionsManager.RequestFlagWithoutLogin);
+        // FaDianBao: bottom "Continue in English" link intentionally hidden & skipped.
     }
 
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
-        if (id == NotificationCenter.suggestedLangpack || id == NotificationCenter.configLoaded) {
-            checkContinueText();
-        }
+        // FaDianBao: skip remote language switch prompt on Intro.
     }
 
     public IntroActivity setOnLogout() {
@@ -669,6 +611,82 @@ public class IntroActivity extends BaseFragment implements NotificationCenter.No
             return bm;
         };
 
+        private final GenericProvider<Void, Bitmap> fdbDiscProvider = v -> {
+            int size = dp(ICON_HEIGHT_DP);
+            Bitmap bm = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+            Canvas c = new Canvas(bm);
+            float cx = size / 2f;
+            float cy = size / 2f;
+            float radius = size / 2f - dp(1f);
+            Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            fillPaint.setShader(new RadialGradient(
+                    cx - radius * 0.22f,
+                    cy - radius * 0.26f,
+                    radius * 1.3f,
+                    new int[]{0xFF232936, 0xFF10131A},
+                    new float[]{0f, 1f},
+                    Shader.TileMode.CLAMP
+            ));
+            c.drawCircle(cx, cy, radius, fillPaint);
+            boolean isDark = ColorUtils.calculateLuminance(Theme.getColor(Theme.key_windowBackgroundWhite)) < 0.5;
+            if (isDark) {
+                Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                ringPaint.setStyle(Paint.Style.STROKE);
+                float strokeW = dp(1.5f);
+                ringPaint.setStrokeWidth(strokeW);
+                ringPaint.setColor(0x33FFFFFF);
+                c.drawCircle(cx, cy, radius - strokeW / 2f, ringPaint);
+            }
+            return bm;
+        };
+
+        private final GenericProvider<Void, Bitmap> fdbBadgeProvider = v -> {
+            // Native IntroRenderer creates an 82x74 quad with anchor=(6, -5, 0).
+            // Draw pure-white FaDianBao lightning + encrypted pulse arcs on an 82:74 logical canvas,
+            // offset to (46, 33) to visually center on the 150x150 obsidian disc with zero paper plane.
+            float scale = Math.max(2.5f, AndroidUtilities.density);
+            int w = Math.round(82f * scale);
+            int h = Math.round(74f * scale);
+            Bitmap bm = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            Canvas c = new Canvas(bm);
+            c.scale(w / 82f, h / 74f);
+
+            float cx = 46f;
+            float cy = 33f;
+
+            Paint arcPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            arcPaint.setStyle(Paint.Style.STROKE);
+            arcPaint.setStrokeCap(Paint.Cap.ROUND);
+
+            arcPaint.setColor(0xB8FFFFFF);
+            arcPaint.setStrokeWidth(2.8f);
+            RectF innerRect = new RectF(cx - 19.5f, cy - 19.5f, cx + 19.5f, cy + 19.5f);
+            c.drawArc(innerRect, 148f, 64f, false, arcPaint);
+            c.drawArc(innerRect, -32f, 64f, false, arcPaint);
+
+            arcPaint.setColor(0x66FFFFFF);
+            arcPaint.setStrokeWidth(2.4f);
+            RectF outerRect = new RectF(cx - 27.5f, cy - 27.5f, cx + 27.5f, cy + 27.5f);
+            c.drawArc(outerRect, 152f, 56f, false, arcPaint);
+            c.drawArc(outerRect, -28f, 56f, false, arcPaint);
+
+            Path bolt = new Path();
+            bolt.moveTo(cx + 4.5f, cy - 25.5f);
+            bolt.lineTo(cx - 13.0f, cy + 2.0f);
+            bolt.lineTo(cx - 1.5f, cy + 2.0f);
+            bolt.lineTo(cx - 6.0f, cy + 25.5f);
+            bolt.lineTo(cx + 14.0f, cy - 3.5f);
+            bolt.lineTo(cx + 2.0f, cy - 3.5f);
+            bolt.close();
+
+            Paint boltPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            boltPaint.setStyle(Paint.Style.FILL);
+            boltPaint.setColor(0xFFFFFFFF);
+            boltPaint.setPathEffect(new CornerPathEffect(1.4f));
+            c.drawPath(bolt, boltPaint);
+            return bm;
+        };
+
         public EGLThread(SurfaceTexture surface) {
             super("EGLThread");
             surfaceTexture = surface;
@@ -709,17 +727,41 @@ public class IntroActivity extends BaseFragment implements NotificationCenter.No
                         EGL10.EGL_SAMPLES, 2,
                         EGL10.EGL_NONE
                 };
-            if (!egl10.eglChooseConfig(eglDisplay, configSpec, configs, 1, configsCount)) {
-                if (BuildVars.LOGS_ENABLED) {
-                    FileLog.e("eglChooseConfig failed " + GLUtils.getEGLErrorString(egl10.eglGetError()));
-                }
-                finish();
-                return false;
-            } else if (configsCount[0] > 0) {
+            eglConfig = null;
+            if (egl10.eglChooseConfig(eglDisplay, configSpec, configs, 1, configsCount) && configsCount[0] > 0) {
                 eglConfig = configs[0];
             } else {
+                int[] fallbackSpec1 = new int[] {
+                        EGL10.EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
+                        EGL10.EGL_RED_SIZE, 8,
+                        EGL10.EGL_GREEN_SIZE, 8,
+                        EGL10.EGL_BLUE_SIZE, 8,
+                        EGL10.EGL_ALPHA_SIZE, 8,
+                        EGL10.EGL_DEPTH_SIZE, 24,
+                        EGL10.EGL_STENCIL_SIZE, 0,
+                        EGL10.EGL_NONE
+                };
+                if (egl10.eglChooseConfig(eglDisplay, fallbackSpec1, configs, 1, configsCount) && configsCount[0] > 0) {
+                    eglConfig = configs[0];
+                } else {
+                    int[] fallbackSpec2 = new int[] {
+                            EGL10.EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
+                            EGL10.EGL_RED_SIZE, 8,
+                            EGL10.EGL_GREEN_SIZE, 8,
+                            EGL10.EGL_BLUE_SIZE, 8,
+                            EGL10.EGL_ALPHA_SIZE, 8,
+                            EGL10.EGL_DEPTH_SIZE, 16,
+                            EGL10.EGL_STENCIL_SIZE, 0,
+                            EGL10.EGL_NONE
+                    };
+                    if (egl10.eglChooseConfig(eglDisplay, fallbackSpec2, configs, 1, configsCount) && configsCount[0] > 0) {
+                        eglConfig = configs[0];
+                    }
+                }
+            }
+            if (eglConfig == null) {
                 if (BuildVars.LOGS_ENABLED) {
-                    FileLog.e("eglConfig not initialized");
+                    FileLog.e("eglConfig not initialized " + GLUtils.getEGLErrorString(egl10.eglGetError()));
                 }
                 finish();
                 return false;
@@ -757,7 +799,7 @@ public class IntroActivity extends BaseFragment implements NotificationCenter.No
                 return false;
             }
 
-            GLES20.glGenTextures(23, textures, 0);
+            GLES20.glGenTextures(24, textures, 0);
             loadTexture(R.drawable.intro_fast_arrow_shadow, 0);
             loadTexture(R.drawable.intro_fast_arrow, 1);
             loadTexture(R.drawable.intro_fast_body, 2);
@@ -779,16 +821,8 @@ public class IntroActivity extends BaseFragment implements NotificationCenter.No
             loadTexture(R.drawable.intro_powerful_star, 18);
             loadTexture(R.drawable.intro_private_door, 19);
             loadTexture(R.drawable.intro_private_screw, 20);
-            loadTexture(R.drawable.intro_tg_plane, 21);
-            loadTexture(v -> {
-                Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-                paint.setColor(ThemeColors.TELEGRAM_COLOR); // It's logo color, it should not be colored by the theme
-                int size = dp(ICON_HEIGHT_DP);
-                Bitmap bm = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
-                Canvas c = new Canvas(bm);
-                c.drawCircle(size / 2f, size / 2f, size / 2f, paint);
-                return bm;
-            }, 22);
+            loadTexture(fdbBadgeProvider, 21);
+            loadTexture(fdbDiscProvider, 22);
             loadTexture(telegramMaskProvider, 23);
 
             updateTelegramTextures();
@@ -861,7 +895,7 @@ public class IntroActivity extends BaseFragment implements NotificationCenter.No
                             maxRate = rate;
                         }
                     }
-                    maxRefreshRate = maxRate;
+                    maxRefreshRate = maxRate > 0 ? maxRate : 60f;
                 }
 
                 long drawMs = System.currentTimeMillis() - current;
@@ -951,9 +985,10 @@ public class IntroActivity extends BaseFragment implements NotificationCenter.No
 
     private void updateColors(boolean fromTheme) {
         startMessagingButtonBackground.setColors(new int[]{getThemedColor(Theme.key_featuredStickers_addButton), getThemedColor(Theme.key_featuredStickers_addButton2)});
-        logoDrawable.setColorFilter(Theme.multAlpha(getThemedColor(Theme.key_actionBarDefaultTitle), 0.9f), PorterDuff.Mode.MULTIPLY);
         fragmentView.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
-        switchLanguageTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText4));
+        if (switchLanguageTextView != null) {
+            switchLanguageTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText4));
+        }
         startMessagingButton.setTextColor(Theme.getColor(Theme.key_featuredStickers_buttonText));
         startMessagingButton.setBackground(Theme.createSimpleSelectorRoundRectDrawable(dp(24), Color.TRANSPARENT, Theme.getColor(Theme.key_featuredStickers_addButtonPressed)));
         darkThemeDrawable.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_featuredStickers_addButton), PorterDuff.Mode.SRC_IN));
@@ -965,6 +1000,7 @@ public class IntroActivity extends BaseFragment implements NotificationCenter.No
                     eglThread.loadTexture(R.drawable.intro_powerful_mask, 17, Theme.getColor(Theme.key_windowBackgroundWhite), true);
                     eglThread.updatePowerfulTextures();
 
+                    eglThread.loadTexture(eglThread.fdbDiscProvider, 22, true);
                     eglThread.loadTexture(eglThread.telegramMaskProvider, 23, true);
                     eglThread.updateTelegramTextures();
 
@@ -974,9 +1010,13 @@ public class IntroActivity extends BaseFragment implements NotificationCenter.No
             for (int i = 0; i < viewPager.getChildCount(); i++) {
                 View ch = viewPager.getChildAt(i);
                 TextView headerTextView = ch.findViewWithTag(pagerHeaderTag);
-                headerTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
+                if (headerTextView != null) {
+                    headerTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
+                }
                 TextView messageTextView = ch.findViewWithTag(pagerMessageTag);
-                messageTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
+                if (messageTextView != null) {
+                    messageTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
+                }
             }
         } else Intro.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
     }
@@ -990,7 +1030,7 @@ public class IntroActivity extends BaseFragment implements NotificationCenter.No
     };
 
     // last colors applied by onThemeColorsChanged(): avoids per-frame allocations
-    private int lastButtonColor1, lastButtonColor2, lastLogoColor, lastDarkThemeColor;
+    private int lastButtonColor1, lastButtonColor2, lastDarkThemeColor;
 
     @Override
     public void onThemeColorsChanged() {
@@ -1004,11 +1044,6 @@ public class IntroActivity extends BaseFragment implements NotificationCenter.No
                 lastButtonColor1 = buttonColor1;
                 lastButtonColor2 = buttonColor2;
                 startMessagingButtonBackground.setColors(new int[]{buttonColor1, buttonColor2});
-            }
-            final int logoColor = Theme.multAlpha(getThemedColor(Theme.key_actionBarDefaultTitle), 0.9f);
-            if (logoDrawable != null && logoColor != lastLogoColor) {
-                lastLogoColor = logoColor;
-                logoDrawable.setColorFilter(logoColor, PorterDuff.Mode.MULTIPLY);
             }
             fragmentView.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
             if (switchLanguageTextView != null) {
@@ -1061,6 +1096,7 @@ public class IntroActivity extends BaseFragment implements NotificationCenter.No
                 eglThread.loadTexture(R.drawable.intro_powerful_mask, 17, color, true);
                 eglThread.updatePowerfulTextures();
 
+                eglThread.loadTexture(eglThread.fdbDiscProvider, 22, true);
                 eglThread.loadTexture(eglThread.telegramMaskProvider, 23, true);
                 eglThread.updateTelegramTextures();
 

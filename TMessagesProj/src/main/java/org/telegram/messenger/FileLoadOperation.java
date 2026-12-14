@@ -2528,6 +2528,15 @@ public class FileLoadOperation {
         if (!isSafeCdnToken(fid, false) || !isSafeCdnToken(refVariant, true) || !isSafeCdnToken(sig, false) || !isAsciiDigits(exp)) {
             return null;
         }
+        try {
+            long expSec = Long.parseLong(exp);
+            long nowSec = System.currentTimeMillis() / 1000L;
+            if (expSec <= nowSec + 5L) {
+                return null;
+            }
+        } catch (Throwable ignored) {
+            return null;
+        }
 
         final String targetVariant;
         if (location instanceof TLRPC.TL_inputDocumentFileLocation) {
@@ -2716,26 +2725,26 @@ public class FileLoadOperation {
         }
     }
 
-    private static boolean isFdbCdnPathExpired(String cdnPath) {
+    private static boolean isFdbCdnPathExpired(String cdnPath, long marginSec) {
         if (TextUtils.isEmpty(cdnPath)) {
-            return false;
+            return true;
         }
         int idx = cdnPath.indexOf("exp=");
         if (idx < 0) {
-            return false;
+            return true;
         }
         int start = idx + 4;
         int end = cdnPath.indexOf('&', start);
         String expStr = end >= 0 ? cdnPath.substring(start, end) : cdnPath.substring(start);
         if (!isAsciiDigits(expStr)) {
-            return false;
+            return true;
         }
         try {
             long expSec = Long.parseLong(expStr);
             long nowSec = System.currentTimeMillis() / 1000L;
-            return expSec <= nowSec;
+            return expSec <= nowSec + marginSec;
         } catch (Throwable ignored) {
-            return false;
+            return true;
         }
     }
 
@@ -2921,12 +2930,12 @@ public class FileLoadOperation {
                     }
 
                     if (httpCode == HttpURLConnection.HTTP_FORBIDDEN) {
-                        if (isFdbCdnPathExpired(cdnPath)) {
-                            // Signature genuinely expired: skip remaining CDN hosts and fall back to MTProto
+                        if (isFdbCdnPathExpired(cdnPath, 60L)) {
+                            // Signature expired or within 60s skew window: skip CDN hosts and fall back to MTProto without circuit-breaking
                             stopTryingCdn = true;
                             break;
                         }
-                        // Signature is not expired: circuit-break this CDN node and continue failing over to next CDN
+                        // Signature is solidly unexpired (exp > now + 60s): circuit-break this CDN node for 60s and fail over
                         FdbConfig.reportMediaCdnFailure(cdnBase, httpCode, "http_403_unexpired");
                         continue;
                     }
@@ -2945,7 +2954,17 @@ public class FileLoadOperation {
                     } else if (httpCode == HttpURLConnection.HTTP_PARTIAL) {
                         String contentRange = conn.getHeaderField("Content-Range");
                         if (contentRange != null && contentRange.startsWith("bytes " + resumeOffset + "-")) {
-                            writeStartOffset = resumeOffset;
+                            int slashIdx = contentRange.indexOf('/');
+                            if (slashIdx > 0 && slashIdx + 1 < contentRange.length()) {
+                                String totalPart = contentRange.substring(slashIdx + 1).trim();
+                                try {
+                                    long rangeTotal = Long.parseLong(totalPart);
+                                    if (rangeTotal == expectedTotal) {
+                                        writeStartOffset = resumeOffset;
+                                    }
+                                } catch (NumberFormatException ignored) {
+                                }
+                            }
                         }
                     }
 

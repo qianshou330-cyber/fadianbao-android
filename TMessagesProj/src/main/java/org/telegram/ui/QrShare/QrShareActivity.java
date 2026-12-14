@@ -368,43 +368,44 @@ public class QrShareActivity extends BaseFragment {
         if (TextUtils.isEmpty(text)) {
             return false;
         }
-        String lower = text.trim().toLowerCase(java.util.Locale.US);
+        String trimmed = text.trim();
+        String lower = trimmed.toLowerCase(java.util.Locale.US);
         if (lower.startsWith("tg://") || lower.startsWith("tg:")
                 || lower.startsWith("fdb://") || lower.startsWith("fdb:")) {
             return true;
         }
-        if (Browser.isInternalUrl(text, null)) {
+        if (Browser.isInternalUrl(trimmed, null)) {
             return true;
         }
         if (lower.startsWith("https://") || lower.startsWith("http://")) {
             try {
-                android.net.Uri uri = android.net.Uri.parse(text.trim());
+                android.net.Uri uri = android.net.Uri.parse(trimmed);
                 String host = uri != null ? uri.getHost() : null;
                 if (!TextUtils.isEmpty(host)) {
                     String hostLower = host.toLowerCase(java.util.Locale.US);
-                    if (hostLower.equals("t.me") || hostLower.equals("telegram.me") || hostLower.equals("telegram.dog")
-                            || hostLower.equals("fdb.im") || hostLower.equals("fadianbao.im")
-                            || hostLower.equals("aiwl2027.com") || hostLower.equals("www.aiwl2027.com")) {
-                        return true;
+                    if (hostLower.equals("fdb.im") || hostLower.equals("fadianbao.im")) {
+                        String path = uri.getPath();
+                        return path != null && path.length() > 1;
                     }
                     String linkHost = MessagesController.getLinkHost(MessagesController.getInstance(currentAccount).linkPrefix);
-                    if (!TextUtils.isEmpty(linkHost) && hostLower.equals(linkHost.toLowerCase(java.util.Locale.US))) {
-                        return true;
-                    }
                     String pubBase = org.telegram.messenger.FdbConfig.getPublicBaseUrl();
-                    if (!TextUtils.isEmpty(pubBase)) {
-                        String pubHost = android.net.Uri.parse(pubBase).getHost();
-                        if (!TextUtils.isEmpty(pubHost) && hostLower.equals(pubHost.toLowerCase(java.util.Locale.US))) {
-                            return true;
-                        }
-                    }
+                    String pubHost = !TextUtils.isEmpty(pubBase) ? android.net.Uri.parse(pubBase).getHost() : null;
                     String srvHost = org.telegram.messenger.FdbConfig.getServerHost();
-                    if (!TextUtils.isEmpty(srvHost) && hostLower.equals(srvHost.toLowerCase(java.util.Locale.US))) {
-                        return true;
-                    }
-                    String path = uri.getPath();
-                    if (path != null && (path.startsWith("/u/") || path.startsWith("/join/") || path.startsWith("/contact/") || path.startsWith("/+"))) {
-                        return true;
+                    boolean isOwnHost = hostLower.equals("aiwl2027.com") || hostLower.equals("www.aiwl2027.com")
+                            || (!TextUtils.isEmpty(linkHost) && hostLower.equals(linkHost.toLowerCase(java.util.Locale.US)))
+                            || (!TextUtils.isEmpty(pubHost) && hostLower.equals(pubHost.toLowerCase(java.util.Locale.US)))
+                            || (!TextUtils.isEmpty(srvHost) && hostLower.equals(srvHost.toLowerCase(java.util.Locale.US)));
+                    if (isOwnHost) {
+                        String path = uri.getPath();
+                        if (path != null && path.length() > 1) {
+                            String pathLower = path.toLowerCase(java.util.Locale.US);
+                            if (pathLower.startsWith("/u/") || pathLower.startsWith("/join/")
+                                    || pathLower.startsWith("/joinchat/") || pathLower.startsWith("/contact/")
+                                    || pathLower.startsWith("/c/") || pathLower.startsWith("/+")
+                                    || Browser.extractFdbRootUsernamePath(path) != null) {
+                                return true;
+                            }
+                        }
                     }
                 }
             } catch (Throwable ignored) {
@@ -453,7 +454,7 @@ public class QrShareActivity extends BaseFragment {
     private static void showScanError() {
         AndroidUtilities.runOnUIThread(() -> BulletinFactory.global().createSimpleBulletin(
             getString(R.string.ScanQrCode),
-            getString(R.string.ErrorOccurred)
+            "非发电报二维码或链接无效"
         ).show());
     }
 

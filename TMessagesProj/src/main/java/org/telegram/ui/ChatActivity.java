@@ -23197,12 +23197,42 @@ public class ChatActivity extends BaseFragment implements
                 messageEnterTransitionContainer.invalidate();
             }
         } else if (id == NotificationCenter.loadingMessagesFailed) {
-            if ((Integer) args[0] == classGuid && args[2] instanceof TLRPC.TL_error) {
-                TLRPC.TL_error e = (TLRPC.TL_error) args[2];
-                if ("FROZEN_METHOD_INVALID".equals(e.text)) {
-                    finishFragment();
-                    AccountFrozenAlert.show(currentAccount);
-                    return;
+            if ((Integer) args[0] == classGuid) {
+                if (args.length > 2 && args[2] instanceof TLRPC.TL_error) {
+                    TLRPC.TL_error e = (TLRPC.TL_error) args[2];
+                    if ("FROZEN_METHOD_INVALID".equals(e.text)) {
+                        finishFragment();
+                        AccountFrozenAlert.show(currentAccount);
+                        return;
+                    }
+                    if (!TextUtils.isEmpty(e.text)) {
+                        String tip = null;
+                        if (e.text.contains("USER_IS_BLOCKED")) {
+                            tip = "对方已将您拉黑，无法加载历史消息";
+                        } else if (e.text.contains("PEER_ID_INVALID")) {
+                            tip = "会话对象无效或已不存在";
+                        } else if (e.text.contains("CHANNEL_PRIVATE")) {
+                            tip = "您已不在该群组或频道中";
+                        } else if (e.text.contains("STRANGER") || e.text.contains("PRIVACY")) {
+                            tip = "当前会话受隐私或权限限制";
+                        } else if (messages.isEmpty()) {
+                            tip = "消息加载失败，请稍后重试";
+                        }
+                        if (tip != null && getParentActivity() != null) {
+                            BulletinFactory.of(this).createErrorBulletin(tip).show();
+                        }
+                    }
+                }
+                loading = false;
+                showProgressView(false);
+                if (chatAdapter != null) {
+                    chatAdapter.notifyDataSetChanged(false);
+                }
+                if (messages.isEmpty() && chatListView != null) {
+                    createEmptyView(false);
+                    if (emptyViewContainer != null) {
+                        chatListView.setEmptyView(emptyViewContainer);
+                    }
                 }
             }
         } else if (id == NotificationCenter.customStickerCreated) {

@@ -96,7 +96,7 @@ public class VoIPHelper {
 		}
 		if (user != null && !fdb.allowStrangerDm() && user.id != UserConfig.getInstance(acc).getClientUserId()) {
 			boolean isContact = ContactsController.getInstance(acc).contactsDict.containsKey(user.id) || user.contact;
-			if (!isContact && !user.bot && !user.support) {
+			if (!isContact && !user.bot && !user.support && !user.verified) {
 				org.telegram.messenger.FdbConfig.showRestrictedToast(activity, "管理员已禁止向非联系人发起通话");
 				return;
 			}

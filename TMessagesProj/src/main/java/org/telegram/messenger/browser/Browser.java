@@ -204,33 +204,55 @@ public class Browser {
         return url.matches("^(https" + (forceHttps ? "" : "?") + "://)?(te\\.?legra\\.ph|graph\\.org)(/.*|$)"); // telegra.ph, te.legra.ph, graph.org
     }
 
+    private static final java.util.regex.Pattern FDB_ROOT_USERNAME_PATH_PATTERN =
+            java.util.regex.Pattern.compile("^/([A-Za-z0-9_]{5,32})$");
+    private static final java.util.Set<String> FDB_RESERVED_ROOT_PATHS = new java.util.HashSet<>(java.util.Arrays.asList(
+            "admin", "api", "assets", "data", "uploads", "privacy", "terms",
+            "about", "news", "download", "downloads", "index", "robots", "sitemap"
+    ));
+
+    public static String extractFdbRootUsernamePath(String path) {
+        if (TextUtils.isEmpty(path)) {
+            return null;
+        }
+        Matcher m = FDB_ROOT_USERNAME_PATH_PATTERN.matcher(path);
+        if (!m.matches()) {
+            return null;
+        }
+        String candidate = m.group(1);
+        if (TextUtils.isEmpty(candidate) || FDB_RESERVED_ROOT_PATHS.contains(candidate.toLowerCase(java.util.Locale.US))) {
+            return null;
+        }
+        return candidate;
+    }
+
     public static String extractUsername(String link) {
         if (link == null || TextUtils.isEmpty(link)) {
             return null;
         }
-        if (link.startsWith("@")) {
-            return link.substring(1);
+        String trimmed = link.trim();
+        if (trimmed.startsWith("@")) {
+            return trimmed.substring(1);
         }
-        String lower = link.toLowerCase(java.util.Locale.US);
+        String lower = trimmed.toLowerCase(java.util.Locale.US);
         String[] prefixes = new String[]{
                 "https://aiwl2027.com/u/",
                 "http://aiwl2027.com/u/",
                 "aiwl2027.com/u/",
                 "https://www.aiwl2027.com/u/",
+                "http://www.aiwl2027.com/u/",
+                "www.aiwl2027.com/u/",
                 "https://fdb.im/u/",
                 "http://fdb.im/u/",
                 "fdb.im/u/",
                 "https://fdb.im/",
                 "http://fdb.im/",
                 "fdb.im/",
-                "fdb://u/",
-                "t.me/",
-                "http://t.me/",
-                "https://t.me/"
+                "fdb://u/"
         };
         for (String prefix : prefixes) {
             if (lower.startsWith(prefix)) {
-                String rest = link.substring(prefix.length());
+                String rest = trimmed.substring(prefix.length());
                 int q = rest.indexOf('?');
                 if (q >= 0) rest = rest.substring(0, q);
                 int s = rest.indexOf('/');
@@ -238,9 +260,18 @@ public class Browser {
                 return TextUtils.isEmpty(rest) ? null : rest;
             }
         }
-        Matcher prefixMatcher = LaunchActivity.PREFIX_T_ME_PATTERN.matcher(link);
-        if (prefixMatcher.find()) {
-            return prefixMatcher.group(1);
+        if (lower.startsWith("https://") || lower.startsWith("http://")) {
+            try {
+                Uri uri = Uri.parse(trimmed);
+                String host = uri != null && uri.getHost() != null ? uri.getHost().toLowerCase(java.util.Locale.US) : "";
+                if ("aiwl2027.com".equals(host) || "www.aiwl2027.com".equals(host)) {
+                    String rootUser = extractFdbRootUsernamePath(uri.getPath());
+                    if (!TextUtils.isEmpty(rootUser)) {
+                        return rootUser;
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
         }
         return null;
     }
@@ -831,7 +862,11 @@ public class Browser {
             final String host = AndroidUtilities.getHostAuthority(url);
             if (TextUtils.isEmpty(host)) return false;
             final String linkHost = MessagesController.getLinkHost(MessagesController.getInstance(UserConfig.selectedAccount).linkPrefix);
-            return TextUtils.equals(host, linkHost) || "t.me".equalsIgnoreCase(host) || "fdb.im".equalsIgnoreCase(host) || "aiwl2027.com".equalsIgnoreCase(host);
+            return TextUtils.equals(host, linkHost)
+                    || "fdb.im".equalsIgnoreCase(host)
+                    || "fadianbao.im".equalsIgnoreCase(host)
+                    || "aiwl2027.com".equalsIgnoreCase(host)
+                    || "www.aiwl2027.com".equalsIgnoreCase(host);
         } catch (Exception e) {
             FileLog.e(e);
         }
@@ -843,8 +878,12 @@ public class Browser {
     }
 
     public static boolean isInternalUri(Uri uri, boolean all, boolean[] forceBrowser) {
+        if (uri == null) {
+            return false;
+        }
+        String scheme = uri.getScheme();
         String host = AndroidUtilities.getHostAuthority(uri);
-        host = host != null ? host.toLowerCase() : "";
+        host = host != null ? host.toLowerCase(java.util.Locale.US) : "";
 
         if (MessagesController.getInstance(UserConfig.selectedAccount).config.authDomains.get().contains(host)) {
             if (forceBrowser != null) {
@@ -853,15 +892,7 @@ public class Browser {
             return false;
         }
 
-        Matcher prefixMatcher = LaunchActivity.PREFIX_T_ME_PATTERN.matcher(host);
-        if (prefixMatcher.find()) {
-            uri = Uri.parse("https://t.me/" + prefixMatcher.group(1) + (TextUtils.isEmpty(uri.getPath()) ? "" : "/" + uri.getPath()) + (TextUtils.isEmpty(uri.getQuery()) ? "" : "?" + uri.getQuery()));
-
-            host = uri.getHost();
-            host = host != null ? host.toLowerCase() : "";
-        }
-
-        if ("ton".equals(uri.getScheme())) {
+        if ("ton".equals(scheme)) {
             try {
                 Intent viewIntent = new Intent(Intent.ACTION_VIEW, uri);
                 List<ResolveInfo> allActivities = ApplicationLoader.applicationContext.getPackageManager().queryIntentActivities(viewIntent, 0);
@@ -872,30 +903,17 @@ public class Browser {
 
             }
             return true;
-        } else if ("tg".equalsIgnoreCase(uri.getScheme()) || "fdb".equalsIgnoreCase(uri.getScheme())) {
+        } else if ("tg".equalsIgnoreCase(scheme) || "fdb".equalsIgnoreCase(scheme)) {
             return true;
-        } else if ("telegram.dog".equals(host)) {
+        } else if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
+            return false;
+        } else if ("fdb.im".equals(host) || "fadianbao.im".equals(host)) {
             String path = uri.getPath();
             if (path != null && path.length() > 1) {
                 if (all) {
                     return true;
                 }
-                path = path.substring(1).toLowerCase();
-                if (path.startsWith("blog") || path.equals("iv") || path.startsWith("faq") || path.equals("apps") || path.startsWith("s/")) {
-                    if (forceBrowser != null) {
-                        forceBrowser[0] = true;
-                    }
-                    return false;
-                }
-                return true;
-            }
-        } else if ("telegram.me".equals(host) || "t.me".equals(host) || "fdb.im".equals(host) || "fadianbao.im".equals(host)) {
-            String path = uri.getPath();
-            if (path != null && path.length() > 1) {
-                if (all) {
-                    return true;
-                }
-                path = path.substring(1).toLowerCase();
+                path = path.substring(1).toLowerCase(java.util.Locale.US);
                 if (path.equals("iv") || path.startsWith("s/")) {
                     if (forceBrowser != null) {
                         forceBrowser[0] = true;
@@ -904,18 +922,19 @@ public class Browser {
                 }
                 return true;
             }
-        } else if ("telegram.org".equals(host) && uri != null && uri.getPath() != null && uri.getPath().startsWith("/blog/")) {
+        } else if ("telegram.org".equals(host) && uri.getPath() != null && uri.getPath().startsWith("/blog/")) {
             return true;
         } else if (!TextUtils.isEmpty(host)) {
-            String path = uri != null ? uri.getPath() : null;
+            String path = uri.getPath();
             if (path != null && path.length() > 1) {
-                String pathLower = path.toLowerCase();
+                String pathLower = path.toLowerCase(java.util.Locale.US);
                 boolean isKnownImPath = pathLower.startsWith("/u/") || pathLower.startsWith("/join/")
                         || pathLower.startsWith("/contact/") || pathLower.startsWith("/+")
                         || pathLower.startsWith("/joinchat/") || pathLower.startsWith("/addlist/")
                         || pathLower.startsWith("/folder/") || pathLower.startsWith("/addstickers/")
                         || pathLower.startsWith("/addemoji/") || pathLower.startsWith("/addtheme/")
-                        || pathLower.startsWith("/bg/") || pathLower.startsWith("/c/");
+                        || pathLower.startsWith("/bg/") || pathLower.startsWith("/c/")
+                        || extractFdbRootUsernamePath(path) != null;
                 if (isKnownImPath) {
                     String linkHost = MessagesController.getLinkHost(MessagesController.getInstance(UserConfig.selectedAccount).linkPrefix);
                     String pubBase = org.telegram.messenger.FdbConfig.getPublicBaseUrl();

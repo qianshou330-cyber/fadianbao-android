@@ -1034,7 +1034,12 @@ public final class QrScanOverlay extends FrameLayout {
     }
 
     static boolean isTelegramLink(@Nullable String text) {
-        return !TextUtils.isEmpty(text) && (text.startsWith("tg:") || text.startsWith("fdb:") || Browser.isInternalUrl(text, null));
+        if (TextUtils.isEmpty(text)) {
+            return false;
+        }
+        String trimmed = text.trim();
+        String lower = trimmed.toLowerCase(java.util.Locale.US);
+        return lower.startsWith("tg:") || lower.startsWith("fdb:") || Browser.isInternalUrl(trimmed, null);
     }
 
     private void onFound(Scanned scanned) {

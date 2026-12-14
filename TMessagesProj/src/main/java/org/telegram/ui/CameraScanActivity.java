@@ -1391,11 +1391,8 @@ public class CameraScanActivity extends BaseFragment {
                 onNoQrFound();
                 return null;
             }
-            if (needGalleryButton) {
-                Uri uri = Uri.parse(text);
-                String path = uri.getPath().replace("/", "");
-            } else {
-                if (currentType == TYPE_QR_LOGIN && !text.startsWith("tg://login?token=")) {
+            if (!needGalleryButton) {
+                if (currentType == TYPE_QR_LOGIN && !text.startsWith("tg://login?token=") && !text.startsWith("fdb://login?token=")) {
                     onNoQrFound();
                     return null;
                 }

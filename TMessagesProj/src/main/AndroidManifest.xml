@@ -171,7 +171,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:scheme="fdb" />
             </intent-filter>
-            <intent-filter android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:priority="1">
+            <intent-filter android:autoVerify="true" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:priority="1">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -179,11 +179,19 @@
                 <data android:scheme="https" android:host="aiwl2027.com" android:pathPrefix="/join/" />
                 <data android:scheme="https" android:host="aiwl2027.com" android:pathPrefix="/joinchat/" />
                 <data android:scheme="https" android:host="aiwl2027.com" android:pathPrefix="/contact/" />
+                <data android:scheme="https" android:host="aiwl2027.com" android:pathPrefix="/c/" />
                 <data android:scheme="https" android:host="aiwl2027.com" android:pathPrefix="/+" />
                 <data android:scheme="https" android:host="www.aiwl2027.com" android:pathPrefix="/u/" />
                 <data android:scheme="https" android:host="www.aiwl2027.com" android:pathPrefix="/join/" />
+                <data android:scheme="https" android:host="www.aiwl2027.com" android:pathPrefix="/joinchat/" />
                 <data android:scheme="https" android:host="www.aiwl2027.com" android:pathPrefix="/contact/" />
+                <data android:scheme="https" android:host="www.aiwl2027.com" android:pathPrefix="/c/" />
                 <data android:scheme="https" android:host="www.aiwl2027.com" android:pathPrefix="/+" />
+            </intent-filter>
+            <intent-filter android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:priority="1">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <category android:name="android.intent.category.DEFAULT" />
                 <data android:scheme="https" android:host="fdb.im" />
                 <data android:scheme="https" android:host="fadianbao.im" />
             </intent-filter>

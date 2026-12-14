@@ -1,22 +1,20 @@
 #!/usr/bin/env python3
 """
 Automated KVM Android Emulator interactive screenshot & smoke verification harness
-for FaDianBao v4.0.12 (com.fadianbao.im).
+for FaDianBao v4.0.14 (com.fadianbao.im).
 
-Round 13 / v4.0.12: >= 45 screenshots covering first-launch privacy consent dialog,
-dynamic Light/Dark login theme toggle, animated Lottie login logo (Style 3: Soar Flyby), login phone, OTP, password login,
-chat list, chat list more menu (calls hidden + Mini App menu item visible + Mini App WebView),
-search, 1v1 chat & header menu (voice/video calls hidden), official 777000 Service Notifications,
-sticker & emoji panels, P0 consecutive voice send & play/pause verification (voice #1 play/pause
--> immediate voice #2 play/pause + logcat error check + offline voice kept after restart),
-long-press context menu, multi-select, peer profile (phone hidden for members + calls hidden),
-username one-time lock, settings sub-pages (privacy / phone privacy / language / data /
-notifications + keep-alive battery optimization helper / devices / themes),
-about & update, back navigation, admin view with contact remark & note, edit contact,
-protected-content chat, admin invite code and group info.
+Round 15 / v4.0.14: >= 50 screenshots covering first-launch privacy consent dialog,
+6-page official OpenGL Intro (page 1/2/4 with pure-Java obsidian disc & lightning badge, zero Telegram leaks),
+dynamic Light/Dark login theme toggle (including dark system nav bar), animated Lottie login logo,
+login phone, OTP, password login, chat list, chat list more menu, Mini App WebView, search,
+1v1 chat & header menu, official 777000 Service Notifications, sticker & emoji panels,
+P0 consecutive voice send & play/pause + offline persistence, long-press context menu, multi-select,
+group chat & group info (node-located), peer profiles, profile QR code card (for zbarimg verification),
+16-vector App Links / deep-link / malicious URI injection & zero-FATAL logcat verification,
+settings sub-pages, about & update v4.0.14, and admin views.
 
 Navigation prefers `am start -d fdb://...` deeplinks (fdb:// is mapped to tg:// internally).
-uiautomator dumps are skipped or fast-timed-out on Lottie-heavy screens (login logo, OTP,
+uiautomator dumps are skipped or fast-timed-out on Lottie/GL/flicker-heavy screens (Intro, login logo, OTP,
 sticker tray, chat bubbles) because live 60fps animations keep the accessibility idle-wait busy.
 `adb input text` is only ever used with ASCII.
 
@@ -270,7 +268,11 @@ def find_and_tap_row(
         root = dump_ui_xml()
         node = None
         for lbl in labels:
-            node = first_node(find_node(root, text_exact=lbl), find_node(root, text_contains=lbl))
+            node = first_node(
+                find_node(root, text_exact=lbl),
+                find_node(root, text_contains=lbl),
+                find_node(root, desc_contains=lbl),
+            )
             if node is not None:
                 break
         if node is not None:
@@ -449,6 +451,196 @@ def accept_privacy_consent(w: int, h: int, dp: float, *, capture_fn=None) -> boo
     print("[WARN] Privacy consent node not found via uiautomator; tapping fallback coords")
     tap(w // 2, h // 2 + int(dp * 126), wait=2.0)
     return True
+
+
+def swipe_left(w: int, h: int, wait: float = 1.2) -> None:
+    run_adb(["shell", "input", "swipe", str(int(w * 0.82)), str(int(h * 0.45)), str(int(w * 0.18)), str(int(h * 0.45)), "320"])
+    time.sleep(wait)
+
+
+def advance_intro_if_present(
+    w: int,
+    h: int,
+    dp: float,
+    *,
+    nav_bar_h: int = 0,
+    capture_pages: bool = False,
+    shot_fn=None,
+) -> bool:
+    """Capture (optionally) Intro pages 1/2/4 and safely advance past 6-page OpenGL Intro to FdbLoginActivity.
+
+    Uses dump=False and coordinate fallback (w//2, int(h*0.875)) because startMessagingButton draws
+    CellFlickerDrawable via per-frame invalidate(), which stalls uiautomator idle-wait.
+    """
+    time.sleep(2.2)
+    if capture_pages and shot_fn is not None:
+        shot_fn(
+            "intro_page1",
+            "首次冷启动 6 页官方 OpenGL Intro 第 1 页（发电报黑曜石渐变底盘 + 脉冲闪电徽标 / 零纸飞机 / 零 Telegram 穿帮）",
+            dump=False,
+        )
+        swipe_left(w, h, wait=1.5)
+        shot_fn(
+            "intro_page2",
+            "官方 OpenGL Intro 第 2 页（快速 / 仪表盘指针动画 / 零 Telegram 穿帮）",
+            dump=False,
+        )
+        swipe_left(w, h, wait=0.9)
+        swipe_left(w, h, wait=1.5)
+        shot_fn(
+            "intro_page4",
+            "官方 OpenGL Intro 第 4 页（强大 / 无限星云动画 / 零 Telegram 穿帮）",
+            dump=False,
+        )
+
+    primary_y = int(h * 0.875)
+    print(f"[INFO] Advancing past IntroActivity via Start Messaging button at ({w // 2}, {primary_y})")
+    tap(w // 2, primary_y, wait=2.0)
+
+    # If the activity window is inset by a 3-button nav bar, the button center shifts to 0.875*(h - nav_bar_h).
+    # Verify quickly; if still not visibly on FdbLoginActivity, tap the inset-adjusted coordinate too (empty whitespace on login).
+    if nav_bar_h > 0:
+        alt_y = int((h - nav_bar_h) * 0.875)
+        if abs(alt_y - primary_y) > int(dp * 20):
+            root = dump_ui_xml(timeout_sec=2, attempts=1)
+            texts = collect_texts(root)
+            on_login = any(k in t for t in texts for k in ("手机号", "下一步", "账号密码登录"))
+            if not on_login:
+                print(f"[INFO] Tapping nav-inset adjusted Intro Start button at ({w // 2}, {alt_y})")
+                tap(w // 2, alt_y, wait=2.0)
+    return True
+
+
+def run_qr_and_deeplink_matrix(
+    out_dir: Path,
+    peer_user: str,
+    shot_fn,
+    w: int,
+    h: int,
+    dp: float,
+    action_bar_y: int,
+) -> dict:
+    """Capture own profile QR card (for zbarimg verification), check App Links, and inject 16 QR/deep-link vectors."""
+    report: dict = {
+        "app_links": "",
+        "qr_card_file": "",
+        "qr_decoded": [],
+        "vectors": [],
+        "fatal_crashes": [],
+    }
+
+    # 1. Inspect Android App Links verification state
+    try:
+        al_res = run_adb(["shell", "pm", "get-app-links", PKG], timeout=15)
+        report["app_links"] = (al_res.stdout or "").strip()
+        print(f"[CHECK] pm get-app-links:\n{report['app_links'][:400]}")
+    except Exception as exc:
+        report["app_links"] = f"error: {exc}"
+
+    # 2. Open own Profile QR code card via Settings tab top-left QR icon (for zbarimg decoding)
+    back_to_chat_list()
+    root = dump_ui_xml()
+    if not tap_text(["设置", "Settings"], wait=1.8, root=root):
+        deeplink("fdb://settings", wait=2.0)
+    s_root = dump_ui_xml(timeout_sec=4, attempts=1)
+    qr_btn = first_node(
+        find_node(s_root, desc_contains="二维码"),
+        find_node(s_root, desc_contains="QR"),
+        find_node(s_root, text_contains="二维码"),
+    )
+    if not tap_node(qr_btn, wait=2.8):
+        # Top-left back/QR button on Settings tab
+        tap(int(dp * 28), action_bar_y, wait=2.8)
+    qr_path = out_dir / "profile_qr_card.png"
+    shot_fn("profile_qr_card", "我的名片二维码屏（供 zbarimg 解码验证 https://aiwl2027.com 域名且零 t.me）", dump=False)
+    # Also save a fixed-name copy for easy CI zbarimg lookup regardless of screenshot numbering
+    try:
+        latest_qr = sorted(out_dir.glob("*_profile_qr_card.png"))
+        if latest_qr:
+            qr_path.write_bytes(latest_qr[-1].read_bytes())
+            report["qr_card_file"] = latest_qr[-1].name
+            zres = subprocess.run(["zbarimg", "--quiet", "--raw", str(qr_path)], capture_output=True, text=True, timeout=15)
+            if zres.returncode == 0 and zres.stdout.strip():
+                decoded_lines = [ln.strip() for ln in zres.stdout.splitlines() if ln.strip()]
+                report["qr_decoded"] = decoded_lines
+                print(f"[CHECK] zbarimg decoded profile QR: {decoded_lines}")
+    except FileNotFoundError:
+        print("[INFO] zbarimg not installed on runner; profile_qr_card.png archived for downstream decode")
+    except Exception as exc:
+        print(f"[WARN] zbarimg decode skipped: {exc}")
+    key_back(wait=1.0)
+    back_to_chat_list()
+
+    # 3. 16 QR / deep-link injection vectors (positive canonical/root/fdb + reserved + negative/malicious)
+    vectors = [
+        ("aiwl_u_user", f"https://aiwl2027.com/u/{peer_user}", "positive", True),
+        ("www_aiwl_u_user", f"https://www.aiwl2027.com/u/{peer_user}", "positive", False),
+        ("aiwl_root_user", f"https://aiwl2027.com/{peer_user}", "positive", True),
+        ("www_aiwl_root_user", f"https://www.aiwl2027.com/{peer_user}", "positive", False),
+        ("aiwl_reserved_about", "https://aiwl2027.com/about", "negative", False),
+        ("aiwl_reserved_admin", "https://aiwl2027.com/admin", "negative", False),
+        ("aiwl_u_profile", f"https://aiwl2027.com/u/{peer_user}?profile=1", "positive", False),
+        ("aiwl_join_invalid", "https://aiwl2027.com/join/invalid_ci_invite_token", "safe_error", False),
+        ("aiwl_joinchat_invalid", "https://aiwl2027.com/joinchat/invalid_ci_hash", "safe_error", False),
+        ("aiwl_contact_invalid", "https://aiwl2027.com/contact/invalid_ci_token", "safe_error", False),
+        ("aiwl_channel_post", "https://aiwl2027.com/c/123456/1", "safe_error", False),
+        ("fdb_resolve_user", f"fdb://resolve?domain={peer_user}", "positive", False),
+        ("fdb_resolve_profile", f"fdb://resolve?domain={peer_user}&profile=1", "positive", False),
+        ("foreign_tme_blocked", f"https://t.me/{peer_user}", "negative", False),
+        ("phishing_evil_blocked", f"https://evil.example/u/{peer_user}", "negative", False),
+        ("xss_javascript_blocked", "javascript:alert(1)", "negative", False),
+    ]
+
+    run_adb(["logcat", "-c"], timeout=10)
+    for name, url, kind, capture_shot in vectors:
+        back_to_chat_list(max_backs=4)
+        wait_s = 2.2 if kind == "positive" else 1.2
+        res = run_adb(["shell", f"am start -a android.intent.action.VIEW -d '{url}' {PKG}"], timeout=20)
+        time.sleep(wait_s)
+        if capture_shot:
+            shot_fn(f"deeplink_{name}", f"深链/扫码向量验证：{url}", dump=False)
+        focus_res = run_adb(["shell", "dumpsys", "window"], timeout=15)
+        focus_lines = [
+            ln.strip()
+            for ln in (focus_res.stdout or "").splitlines()
+            if "mCurrentFocus" in ln or "mFocusedApp" in ln
+        ]
+        # Dismiss any error alert dialog on safe_error vectors
+        if kind == "safe_error":
+            dlg_root = dump_ui_xml(timeout_sec=2, attempts=1)
+            if dlg_root is not None:
+                tap_text(["确定", "好的", "关闭", "OK", "Close"], wait=0.8, root=dlg_root)
+        report["vectors"].append(
+            {
+                "name": name,
+                "url": url,
+                "kind": kind,
+                "am_rc": res.returncode,
+                "focus": focus_lines[:2],
+            }
+        )
+        print(f"[DEEPLINK] {name} ({kind}) rc={res.returncode} url={url}")
+
+    back_to_chat_list(max_backs=5)
+
+    log_res = run_adb(["logcat", "-d", "-t", "1200"], timeout=15)
+    log_out = log_res.stdout or ""
+    fatal_lines: list[str] = []
+    lines = log_out.splitlines()
+    for idx, ln in enumerate(lines):
+        if "FATAL EXCEPTION" in ln:
+            block = "\n".join(lines[idx : idx + 6])
+            if PKG in block or "org.telegram" in block:
+                fatal_lines.append(block)
+    report["fatal_crashes"] = fatal_lines
+    (out_dir / "qr_deeplink_report.json").write_text(
+        json.dumps(report, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    print(f"[CHECK] 16-vector QR/deeplink matrix complete: vectors={len(report['vectors'])} fatal_crashes={len(fatal_lines)}")
+    if fatal_lines:
+        raise RuntimeError(f"P0 REGRESSION: FATAL crash during 16-vector QR/deeplink test:\n{fatal_lines[0]}")
+    return report
 
 
 def login_coords(w: int, status_bar_h: int, dp: float) -> dict[str, tuple[int, int]]:
@@ -712,7 +904,7 @@ def main() -> int:
     coords = login_coords(w, status_bar_h, dp)
     run_adb(["shell", "cmd", "uimode", "night", "no"])
     launch_app(clear_data=True)
-    # v4.0.12: capture first-launch privacy consent modal and tap '同意并继续'
+    # v4.0.14: capture first-launch privacy consent modal and tap '同意并继续'
     accept_privacy_consent(
         w,
         h,
@@ -722,15 +914,17 @@ def main() -> int:
             "首次冷启动《用户协议与隐私政策》合规弹窗（服务条款/隐私政策外链 + 未同意前门禁）",
         ),
     )
+    # v4.0.14: capture 6-page official OpenGL Intro (pages 1, 2, 4) and advance to FdbLoginActivity
+    advance_intro_if_present(w, h, dp, nav_bar_h=nav_bar_h, capture_pages=True, shot_fn=shot)
     # Login page now plays 60fps Lottie logo (Style 3: Soar Flyby); capture two frames 1.1s apart.
     shot("login_phone_cold_launch", "冷启动 +86 手机号登录页（动态 Lottie 徽标首帧 / 浅色模式 / 零 IP / 零技术术语）", dump=False)
     time.sleep(1.1)
     shot("login_phone_logo_anim_motion", "登录页动态 Lottie 徽标（凌空掠影·纸翼巡航 1.1s 连续动画帧）", dump=False)
 
-    # v4.0.12: verify dynamic Light <-> Dark theme switching on login screen
+    # v4.0.14: verify dynamic Light <-> Dark theme switching on login screen (including dark system navigation bar)
     run_adb(["shell", "cmd", "uimode", "night", "yes"])
     time.sleep(2.0)
-    shot("login_phone_dark_mode", "登录页跟随系统切换深色模式（动态响应系统夜间模式切换）", dump=False)
+    shot("login_phone_dark_mode", "登录页跟随系统切换深色模式（含深色系统导航栏适配）", dump=False)
     run_adb(["shell", "cmd", "uimode", "night", "no"])
     time.sleep(1.6)
 
@@ -804,11 +998,13 @@ def main() -> int:
         print("[STEP] Logging in member CI account...")
         launch_app(clear_data=True)
         accept_privacy_consent(w, h, dp)
+        advance_intro_if_present(w, h, dp, nav_bar_h=nav_bar_h, capture_pages=False)
         logged_in = login_with_credentials(test_user, test_pass, w, h, status_bar_h, dp)
     elif admin_user and admin_pass:
         print("[STEP] No member account; logging in admin CI account...")
         launch_app(clear_data=True)
         accept_privacy_consent(w, h, dp)
+        advance_intro_if_present(w, h, dp, nav_bar_h=nav_bar_h, capture_pages=False)
         logged_in = login_with_credentials(admin_user, admin_pass, w, h, status_bar_h, dp)
     time.sleep(3.0)
     shot("chat_list", "主界面聊天列表（24 小时制 / 777000 发电报服务通知）" if logged_in else "未登录（未配置测试账号）", check_ampm=True)
@@ -850,7 +1046,7 @@ def main() -> int:
 
         # Search
         root = dump_ui_xml()
-        if not tap_text(["搜索聊天", "搜索"], wait=1.5, root=root):
+        if not tap_text(["搜索聊天", "搜索", "Search"], wait=1.5, root=root):
             tap(int(w * 0.5), action_bar_y + int(dp * 52), wait=1.5)
         run_adb(["shell", "input", "text", "test"])
         time.sleep(2.0)
@@ -867,16 +1063,30 @@ def main() -> int:
         # 1v1 chat via deeplink (leave compose box empty so the right button stays the Mic button!)
         deeplink(f"fdb://resolve?domain={peer_user}", wait=3.5)
         shot("private_chat", f"与 @{peer_user} 的单聊（无顶部通话图标 / 贴纸 / 防撤回 / 语音消息气泡）", dump=False, check_ampm=False)
-        # Round 6 check: 1v1 chat header menu (voice/video call entries hidden by default)
-        tap(overflow_xy[0], overflow_xy[1], wait=1.4)
+        chat_root = dump_ui_xml(timeout_sec=4, attempts=1)
+        # Round 6 check: 1v1 chat header menu (node-located overflow button to prevent drift)
+        more_btn = first_node(
+            find_node(chat_root, desc_contains="更多选项"),
+            find_node(chat_root, desc_contains="More options"),
+        )
+        if not tap_node(more_btn, wait=1.4):
+            tap(overflow_xy[0], overflow_xy[1], wait=1.4)
         shot("private_chat_more_menu_no_calls", "单聊右上角菜单（默认隐藏语音通话 / 视频通话）", dump=False)
         key_back(wait=0.8)
 
-        # Emoji panel + Sticker panel (tap the '贴纸' pill inside bottom floating tab bar)
-        tap(emoji_xy[0], emoji_xy[1], wait=2.0)
+        # Emoji panel + Sticker panel (prefer node-located emoji button and '贴纸' pill before fallback coords)
+        emoji_btn = first_node(
+            find_node(chat_root, desc_contains="表情、贴纸"),
+            find_node(chat_root, desc_contains="表情"),
+            find_node(chat_root, desc_contains="Emoji"),
+        )
+        if not tap_node(emoji_btn, wait=2.0):
+            tap(emoji_xy[0], emoji_xy[1], wait=2.0)
         shot("emoji_panel", "点击表情按钮 → 表情面板", dump=False)
+        emoji_root = dump_ui_xml(timeout_sec=4, attempts=1)
         sticker_pill_xy = (int(w * 0.665), h - nav_bar_h - int(dp * 26))
-        tap(sticker_pill_xy[0], sticker_pill_xy[1], wait=3.8)
+        if not tap_text(["贴纸", "Stickers"], wait=3.8, root=emoji_root):
+            tap(sticker_pill_xy[0], sticker_pill_xy[1], wait=3.8)
         shot("sticker_panel", "点击贴纸标签 → 贴纸面板（本地内置 282 枚动态贴纸 0ms 秒开）", dump=False)
         key_back(wait=1.0)
         shot("chat_panel_closed_back", "按返回收起表情面板（仍停留在聊天页）", dump=False)
@@ -939,7 +1149,7 @@ def main() -> int:
             encoding="utf-8",
         )
 
-        # Offline voice → kept after app restart (reopen via chat list row since resolveUsername needs network)
+        # Offline voice → kept after app restart (reopen via DialogCell content-desc node lookup)
         set_airplane(True)
         proc = hold_async(mic_xy[0], mic_xy[1], 3000)
         try:
@@ -952,7 +1162,8 @@ def main() -> int:
         time.sleep(1.5)
         run_adb(["shell", "am", "start", "-W", "-n", LAUNCH_ACTIVITY], timeout=30)
         time.sleep(3.5)
-        if not tap_text(["测试二号", peer_user], wait=3.0):
+        peer_labels = ["测试二号", "测试一号", peer_user] if peer_user.endswith("02") else ["测试一号", "测试二号", peer_user]
+        if not tap_text(peer_labels, wait=3.0):
             tap(int(w * 0.45), action_bar_y + int(dp * 115), wait=3.0)
         shot("voice_offline_persisted_after_restart", "重启应用后断网语音仍保留在聊天中", dump=False)
         set_airplane(False)
@@ -982,18 +1193,30 @@ def main() -> int:
         back_to_chat_list()
         shot("back_to_chat_list", "从聊天页按返回 → 回到聊天列表")
 
-        # Group chat + Group info (open Row #2 '发电报在线测试群' from member chat list;
-        # DialogCell renders on Canvas without Accessibility text, so fall back to Row #2 Y coordinate).
+        # Group chat + Group info (R14 P2-AND-2 fix: locate group row by DialogCell content-desc / text node)
+        group_labels = ["发电报在线测试群", "测试群", "在线测试群"]
         root = dump_ui_xml()
-        opened_grp = tap_text(["发电报在线测试群", "测试群"], wait=3.0, root=root)
+        opened_grp = tap_text(group_labels, wait=3.0, root=root)
         if not opened_grp:
-            tap(int(w * 0.45), int(h * 0.28), wait=3.0)
-            opened_grp = True
+            opened_grp = find_and_tap_row(w, h, group_labels, max_scrolls=4, wait=3.0)
+        if not opened_grp:
+            print("[WARN] Group chat node not found via accessibility; skipping blind coordinate tap to avoid wrong chat")
         if opened_grp:
-            shot("group_chat", "群聊界面（发电报在线测试群）", dump=False)
-            tap(chat_header_xy[0], chat_header_xy[1], wait=2.5)
+            shot("group_chat", "群聊界面（发电报在线测试群，节点精确定位）", dump=False)
+            grp_root = dump_ui_xml(timeout_sec=4, attempts=1)
+            grp_hdr = first_node(
+                find_node(grp_root, text_contains="发电报在线测试群"),
+                find_node(grp_root, text_contains="测试群"),
+                find_node(grp_root, text_contains="位成员"),
+                find_node(grp_root, text_contains="成员"),
+            )
+            if not tap_node(grp_hdr, wait=2.5):
+                tap(chat_header_xy[0], chat_header_xy[1], wait=2.5)
             shot("group_info", "群组资料页（成员列表 / 群设置 / 隐藏群组语音通话）")
             back_to_chat_list()
+
+        # Round 15: Profile QR card capture (for zbarimg) + 16-vector QR / deep-link / App Links security matrix
+        run_qr_and_deeplink_matrix(out_dir, peer_user, shot, w, h, dp, action_bar_y)
 
         # Peer profiles (member view – phone hidden when peer privacy forbids + calls hidden)
         first_profile = remark_user if remark_user != test_user else peer_user
@@ -1035,13 +1258,13 @@ def main() -> int:
         swipe_up(w, h, wait=0.9)
         swipe_up(w, h, wait=0.9)
         swipe_up(w, h, wait=0.9)
-        footer_root = shot("about_version_footer", "设置底部：发电报 Android 版 v4.0.13（含检查更新 / 导出脱敏诊断日志 / 隐私政策）")
+        footer_root = shot("about_version_footer", "设置底部：发电报 Android 版 v4.0.14（含检查更新 / 导出脱敏诊断日志 / 隐私政策）")
         footer_texts = collect_texts(footer_root)
         if any(k in footer_texts for k in ("使用账号密码登录", "请输入手机号", "下一步")):
             raise RuntimeError(f"P0 REGRESSION: about_version_footer dropped to login screen! texts={footer_texts[:12]}")
         if not tap_text(["检查发电报版本更新"], wait=2.4, root=footer_root):
             tap(int(w * 0.50), int(h * 0.78), wait=2.4)
-        shot("update_check", "点击检查更新后的结果提示（当前版本已是最新 v4.0.13）", dump=False)
+        shot("update_check", "点击检查更新后的结果提示（当前版本已是最新 v4.0.14）", dump=False)
         back_to_chat_list()
 
     # ── C. Admin account ───────────────────────────────────────────────────
@@ -1050,6 +1273,7 @@ def main() -> int:
         print("[STEP] Relogging with CI admin account...")
         launch_app(clear_data=True)
         accept_privacy_consent(w, h, dp)
+        advance_intro_if_present(w, h, dp, nav_bar_h=nav_bar_h, capture_pages=False)
         admin_logged_in = login_with_credentials(admin_user, admin_pass, w, h, status_bar_h, dp)
         time.sleep(2.5)
         shot("admin_chat_list", "管理员账号聊天列表" if admin_logged_in else "管理员登录失败", check_ampm=True)

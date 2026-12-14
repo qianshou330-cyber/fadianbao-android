@@ -112,7 +112,7 @@ final class QrShareServer implements NotificationCenter.NotificationCenterDelega
                 // the server sets the theme of a public chat only (PEER_PUBLIC_REQUIRED)
                 return new Link(prefix + username, username, true, false, false, -chatId, ChatObject.canChangeChatInfo(chat));
             }
-            return new Link(prefix, chat != null ? chat.title : "", false, false, false, -chatId, false);
+            return new Link(null, chat != null ? chat.title : "", false, false, false, -chatId, false);
         }
         final boolean self = userId == UserConfig.getInstance(account).getClientUserId();
         final TLRPC.User user = controller.getUser(userId);
@@ -121,7 +121,7 @@ final class QrShareServer implements NotificationCenter.NotificationCenterDelega
             return new Link(prefix + username, username, true, false, self, userId, self);
         }
         if (!self) {
-            return new Link(prefix, user != null ? UserObject.getUserName(user) : "", false, false, false, userId, false);
+            return new Link(null, user != null ? UserObject.getUserName(user) : "", false, false, false, userId, false);
         }
         if (user != null && user.phone != null && isPhonePublic(account)) {
             final String phone = user.phone.startsWith("+") ? user.phone : "+" + user.phone;

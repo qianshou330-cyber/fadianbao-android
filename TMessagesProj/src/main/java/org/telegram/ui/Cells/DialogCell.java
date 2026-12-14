@@ -5605,6 +5605,23 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             info.setCheckable(true);
             info.setChecked(true);
         }
+        if (TextUtils.isEmpty(info.getContentDescription())) {
+            CharSequence desc = null;
+            if (titleOverride != null) {
+                desc = titleOverride;
+            } else if (chat != null && !TextUtils.isEmpty(chat.title)) {
+                desc = chat.title;
+            } else if (user != null) {
+                if (user.self) {
+                    desc = getString(R.string.SavedMessages);
+                } else {
+                    desc = ContactsController.formatName(user.first_name, user.last_name);
+                }
+            }
+            if (!TextUtils.isEmpty(desc)) {
+                info.setContentDescription(desc);
+            }
+        }
     }
 
     @Override

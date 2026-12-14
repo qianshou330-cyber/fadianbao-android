@@ -117,7 +117,7 @@ public class SearchAdapterHelper {
             ConnectionsManager.getInstance(currentAccount).cancelRequest(reqId, true);
         }
         pendingRequestIds.clear();
-        if (query == null || (channelId == 0 && !org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowGlobalSearch())) {
+        if (query == null) {
             groupSearch.clear();
             groupSearchMap.clear();
             globalSearch.clear();
@@ -204,6 +204,7 @@ public class SearchAdapterHelper {
                                 TLRPC.User user = res.users.get(a);
                                 usersMap.put(user.id, user);
                             }
+                            final boolean fdbAllowGlobal = org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowGlobalSearch();
                             for (int b = 0; b < 2; b++) {
                                 ArrayList<TLRPC.Peer> arrayList;
                                 if (b == 0) {
@@ -212,6 +213,9 @@ public class SearchAdapterHelper {
                                     }
                                     arrayList = res.my_results;
                                 } else {
+                                    if (!fdbAllowGlobal) {
+                                        continue;
+                                    }
                                     arrayList = res.results;
                                 }
                                 for (int a = 0; a < arrayList.size(); a++) {

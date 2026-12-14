@@ -454,8 +454,27 @@ public class ChatActivityEnterView extends FrameLayout implements
     private CrossOutDrawable notifySilentDrawable;
 
     private Runnable moveToSendStateRunnable;
+    private int fdbImeInputSeq;
     boolean messageTransitionIsRunning;
     boolean textTransitionIsRunning;
+
+    private void clearMessageEditTextForIme() {
+        if (messageEditText == null) {
+            return;
+        }
+        Editable editable = messageEditText.getText();
+        if (editable != null) {
+            android.view.inputmethod.BaseInputConnection.removeComposingSpans(editable);
+        }
+        messageEditText.setText("");
+        try {
+            android.view.inputmethod.InputMethodManager imm = (android.view.inputmethod.InputMethodManager) messageEditText.getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null && imm.isActive(messageEditText)) {
+                imm.restartInput(messageEditText);
+            }
+        } catch (Throwable ignore) {
+        }
+    }
 
     private BotMenuButtonType botMenuButtonType = BotMenuButtonType.NO_BUTTON;
     private String botMenuWebViewTitle;
@@ -8603,7 +8622,12 @@ public class ChatActivityEnterView extends FrameLayout implements
                 if (innerTextChange == 1) {
                     return;
                 }
-                if (sendByEnter && !ctrlPressed && !shiftPressed && !ignoreTextChange && !isPaste && editingMessageObject == null && count > before && charSequence.length() > 0 && charSequence.length() == start + count && charSequence.charAt(charSequence.length() - 1) == '\n') {
+                if (!ignoreTextChange && innerTextChange == 0) {
+                    fdbImeInputSeq++;
+                }
+                boolean isComposing = charSequence instanceof android.text.Spannable
+                        && android.view.inputmethod.BaseInputConnection.getComposingSpanStart((android.text.Spannable) charSequence) != -1;
+                if (sendByEnter && !ctrlPressed && !shiftPressed && !ignoreTextChange && !isPaste && !isComposing && editingMessageObject == null && count > before && charSequence.length() > 0 && charSequence.length() == start + count && charSequence.charAt(charSequence.length() - 1) == '\n') {
                     nextChangeIsSend = true;
                 }
                 isPaste = false;
@@ -11943,19 +11967,18 @@ public class ChatActivityEnterView extends FrameLayout implements
             }
             if (processSendingText(message, notify, scheduleDate, scheduleRepeatPeriod, payStars)) {
                 if (delegate.hasForwardingMessages() || (scheduleDate != 0 && !isInScheduleMode()) || isInScheduleMode()) {
-                    if (messageEditText != null) {
-                        messageEditText.setText("");
-                    }
+                    clearMessageEditTextForIme();
                     if (delegate != null) {
                         delegate.onMessageSend(message, notify, scheduleDate, scheduleRepeatPeriod, payStars);
                     }
                 } else {
                     messageTransitionIsRunning = false;
+                    final int imeSeqAtSend = fdbImeInputSeq;
                     AndroidUtilities.runOnUIThread(moveToSendStateRunnable = () -> {
                         moveToSendStateRunnable = null;
                         hideTopView(true);
-                        if (messageEditText != null) {
-                            messageEditText.setText("");
+                        if (fdbImeInputSeq == imeSeqAtSend) {
+                            clearMessageEditTextForIme();
                         }
                         if (delegate != null) {
                             delegate.onMessageSend(message, notify, scheduleDate, scheduleRepeatPeriod, payStars);

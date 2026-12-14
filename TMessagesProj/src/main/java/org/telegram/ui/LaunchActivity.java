@@ -1284,6 +1284,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     }
 
     private BaseFragment getClientNotActivatedFragment() {
+        if (!MessagesController.getGlobalMainSettings().getBoolean("fdb_intro_seen", false)) {
+            return new IntroActivity();
+        }
         return new FdbLoginActivity();
     }
 
@@ -2317,6 +2320,15 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                                             sb.append('&').append(rawQuery);
                                         }
                                         data = Uri.parse(sb.toString());
+                                    } else {
+                                        String rootUsername = Browser.extractFdbRootUsernamePath(data.getPath());
+                                        if (!TextUtils.isEmpty(rootUsername)) {
+                                            StringBuilder sb = new StringBuilder("tg://resolve?domain=").append(Uri.encode(rootUsername));
+                                            if (!TextUtils.isEmpty(rawQuery)) {
+                                                sb.append('&').append(rawQuery);
+                                            }
+                                            data = Uri.parse(sb.toString());
+                                        }
                                     }
                                 }
                             }
@@ -2333,18 +2345,18 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                                     return false;
                                 case "http":
                                 case "https": {
-                                    String host = data.getHost() != null ? data.getHost().toLowerCase() : "";
-                                    Matcher prefixMatcher = PREFIX_T_ME_PATTERN.matcher(host);
-                                    boolean isPrefix = prefixMatcher.find();
+                                    String host = data.getHost() != null ? data.getHost().toLowerCase(java.util.Locale.US) : "";
                                     boolean isFdbLinkHost = host.equals("fdb.im") || host.equals("fadianbao.im");
                                     if (!isFdbLinkHost && !TextUtils.isEmpty(host)) {
-                                        String pathLower = data.getPath() != null ? data.getPath().toLowerCase() : "";
+                                        String rawPath = data.getPath();
+                                        String pathLower = rawPath != null ? rawPath.toLowerCase(java.util.Locale.US) : "";
                                         boolean isKnownImPath = pathLower.startsWith("/u/") || pathLower.startsWith("/join/")
                                                 || pathLower.startsWith("/contact/") || pathLower.startsWith("/+")
                                                 || pathLower.startsWith("/joinchat/") || pathLower.startsWith("/addlist/")
                                                 || pathLower.startsWith("/folder/") || pathLower.startsWith("/addstickers/")
                                                 || pathLower.startsWith("/addemoji/") || pathLower.startsWith("/addtheme/")
-                                                || pathLower.startsWith("/bg/") || pathLower.startsWith("/c/");
+                                                || pathLower.startsWith("/bg/") || pathLower.startsWith("/c/")
+                                                || Browser.extractFdbRootUsernamePath(rawPath) != null;
                                         if (isKnownImPath) {
                                             String configuredHost = MessagesController.getLinkHost(MessagesController.getInstance(currentAccount).linkPrefix);
                                             String pubBase = org.telegram.messenger.FdbConfig.getPublicBaseUrl();
@@ -2358,10 +2370,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                                             }
                                         }
                                     }
-                                    if (host.equals("telegram.me") || host.equals("t.me") || host.equals("telegram.dog") || isPrefix || isFdbLinkHost) {
-                                        if (isPrefix) {
-                                            data = Uri.parse("https://t.me/" + prefixMatcher.group(1) + (TextUtils.isEmpty(data.getPath()) ? "" : data.getPath()) + (TextUtils.isEmpty(data.getQuery()) ? "" : "?" + data.getQuery()));
-                                        }
+                                    if (isFdbLinkHost) {
                                         String path = data.getPath();
                                         if (path != null && path.length() > 1) {
                                             path = path.substring(1);
@@ -9374,7 +9383,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                     }
                 }
 
-                if (fragment instanceof LoginActivity && account == -1) {
+                if ((fragment instanceof LoginActivity || fragment instanceof FdbLoginActivity || fragment instanceof IntroActivity) && account == -1) {
                     backgroundTablet.setVisibility(View.VISIBLE);
                     shadowTablet.setBackgroundColor(0x00000000);
                 } else {
@@ -9447,7 +9456,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                     }
                 }
 
-                if (fragment instanceof LoginActivity && account == -1) {
+                if ((fragment instanceof LoginActivity || fragment instanceof FdbLoginActivity || fragment instanceof IntroActivity) && account == -1) {
                     backgroundTablet.setVisibility(View.VISIBLE);
                     shadowTablet.setBackgroundColor(0x00000000);
                 } else {

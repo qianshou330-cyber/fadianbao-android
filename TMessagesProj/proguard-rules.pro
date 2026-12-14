@@ -94,6 +94,11 @@
 -keep class ru.noties.jlatexmath.** { *; }
 -dontwarn org.scilab.forge.jlatexmath.**
 
+# Keep RLottieNative native JNI methods (extra R8 safeguard for animated UI & stickers)
+-keepclasseswithmembers,includedescriptorclasses class org.telegram.ui.Components.RLottieNative {
+    native <methods>;
+}
+
 # Use -keep to explicitly keep any other classes shrinking would remove
 #-dontoptimize
 #-dontobfuscate
