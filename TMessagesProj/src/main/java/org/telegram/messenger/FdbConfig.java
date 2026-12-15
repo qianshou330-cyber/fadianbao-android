@@ -216,6 +216,10 @@ public class FdbConfig {
     // Round 12/13: ESA CDN base URL(s) for >16KB HTTPS media download acceleration (fdb_media_cdn_urls[] + legacy fdb_media_cdn_base_url)
     private String mediaCdnBaseUrl = "";
     private final List<String> mediaCdnUrls = new ArrayList<>();
+    // Round 16: Stories commercial activation policy (D5/D6)
+    private boolean storyDefaultNoForwards = true;
+    private int storyMaxVideoSec = 30;
+    private int storyDailyLimit = 5;
 
     public static FdbConfig getInstance(int account) {
         int idx = Math.max(0, Math.min(account, UserConfig.MAX_ACCOUNT_COUNT - 1));
@@ -312,6 +316,9 @@ public class FdbConfig {
             mediaCdnBaseUrl = normalizeHttpsBaseUrl(prefs.getString(KEY_MEDIA_CDN_BASE_URL, ""));
             mediaCdnUrls.clear();
             parseMediaCdnUrlsJsonString(prefs.getString(KEY_MEDIA_CDN_URLS, ""), mediaCdnUrls);
+            storyDefaultNoForwards = prefs.getBoolean("fdb_story_default_noforwards", true);
+            storyMaxVideoSec = Math.max(5, Math.min(300, prefs.getInt("fdb_story_max_video_sec", 30)));
+            storyDailyLimit = Math.max(1, prefs.getInt("fdb_story_daily_limit", 5));
         }
     }
 
@@ -336,6 +343,9 @@ public class FdbConfig {
             miniAppRoutes.clear();
             mediaCdnBaseUrl = "";
             mediaCdnUrls.clear();
+            storyDefaultNoForwards = true;
+            storyMaxVideoSec = 30;
+            storyDailyLimit = 5;
         }
         Utilities.globalQueue.postRunnable(() -> {
             try {
@@ -449,6 +459,24 @@ public class FdbConfig {
                     if (limit > 0) {
                         contactNoteLengthLimit = limit;
                         toSaveInt.put("fdb_contact_note_length_limit", limit);
+                        foundAny = true;
+                    }
+                } else if ("fdb_story_default_noforwards".equals(k) && kv.value instanceof TLRPC.TL_jsonBool) {
+                    storyDefaultNoForwards = ((TLRPC.TL_jsonBool) kv.value).value;
+                    toSaveBool.put("fdb_story_default_noforwards", storyDefaultNoForwards);
+                    foundAny = true;
+                } else if (("fdb_story_max_video_sec".equals(k) || "story_max_video_sec".equals(k)) && kv.value instanceof TLRPC.TL_jsonNumber) {
+                    int sec = (int) ((TLRPC.TL_jsonNumber) kv.value).value;
+                    if (sec >= 5 && sec <= 300) {
+                        storyMaxVideoSec = sec;
+                        toSaveInt.put("fdb_story_max_video_sec", sec);
+                        foundAny = true;
+                    }
+                } else if (("fdb_story_daily_limit".equals(k) || "story_daily_limit".equals(k)) && kv.value instanceof TLRPC.TL_jsonNumber) {
+                    int daily = (int) ((TLRPC.TL_jsonNumber) kv.value).value;
+                    if (daily > 0) {
+                        storyDailyLimit = daily;
+                        toSaveInt.put("fdb_story_daily_limit", daily);
                         foundAny = true;
                     }
                 } else if (k.startsWith("fdb_") && kv.value instanceof TLRPC.TL_jsonBool) {
@@ -1094,6 +1122,14 @@ public class FdbConfig {
     public boolean allowCreatePoll() { return isAllowed("allow_create_poll"); }
     public boolean allowTodoLists() { return isAllowed("allow_todo_lists"); }
     public boolean allowStories() { return isAllowed("allow_stories"); }
+    public synchronized boolean storyDefaultNoForwards() { return storyDefaultNoForwards; }
+    public boolean isStoryNoForwardsLocked() { return isGlobalProtectContent() || !allowMediaDownload(); }
+    public synchronized int getStoryMaxVideoSec() { return storyMaxVideoSec > 0 ? storyMaxVideoSec : 30; }
+    public long getStoryMaxVideoMs() { return getStoryMaxVideoSec() * 1000L; }
+    public synchronized int getStoryDailyLimit() { return storyDailyLimit > 0 ? storyDailyLimit : 5; }
+    public static long getMaxStoryVideoDurationMs(int account) {
+        return getInstance(account).getStoryMaxVideoMs();
+    }
     public boolean allowReactions() { return isAllowed("allow_reactions"); }
     public boolean allowMessageTranslate() { return isAllowed("allow_message_translate"); }
 

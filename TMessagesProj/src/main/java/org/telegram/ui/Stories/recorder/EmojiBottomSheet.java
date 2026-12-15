@@ -1440,41 +1440,12 @@ public class EmojiBottomSheet extends BottomSheet implements NotificationCenter.
 
     private void openPremium() {
         Bulletin.hideVisible();
-        PremiumFeatureBottomSheet sheet = new PremiumFeatureBottomSheet(new BaseFragment() {
-            { currentAccount = EmojiBottomSheet.this.currentAccount; }
-            @Override
-            public Dialog showDialog(Dialog dialog) {
-                dialog.show();
-                return dialog;
-            }
-            @Override
-            public Activity getParentActivity() {
-                return LaunchActivity.instance;
-            }
-
-            @Override
-            public Theme.ResourcesProvider getResourceProvider() {
-                return new WrappedResourceProvider(resourcesProvider) {
-                    @Override
-                    public void appendColors() {
-                        sparseIntArray.append(Theme.key_dialogBackground, 0xFF1E1E1E);
-                        sparseIntArray.append(Theme.key_windowBackgroundGray, 0xFF000000);
-                    }
-                };
-            }
-
-            @Override
-            public boolean isLightStatusBar() {
-                return false;
-            }
-        }, PremiumPreviewFragment.PREMIUM_FEATURE_STORIES, false);
-        sheet.setOnDismissListener(d -> {
-
-        });
-        sheet.show();
     }
 
     public boolean canShowWidget(Integer id) {
+        if (id == WIDGET_LOCATION || id == WIDGET_WEATHER) {
+            return false;
+        }
         return id != WIDGET_CAPTIONS; // only where a video's speech can be captioned
     }
 
@@ -1483,7 +1454,7 @@ public class EmojiBottomSheet extends BottomSheet implements NotificationCenter.
     }
 
     public boolean hasWidgets() {
-        return onWidgetSelected != null && (canShowWidget(WIDGET_LOCATION) || canShowWidget(WIDGET_AUDIO) || canShowWidget(WIDGET_PHOTO) || canShowWidget(WIDGET_REACTION) || canShowWidget(WIDGET_LINK));
+        return onWidgetSelected != null && (canShowWidget(WIDGET_AUDIO) || canShowWidget(WIDGET_PHOTO) || canShowWidget(WIDGET_REACTION) || canShowWidget(WIDGET_LINK));
     }
 
     @Override
@@ -2942,25 +2913,8 @@ public class EmojiBottomSheet extends BottomSheet implements NotificationCenter.
             super(context);
             setPadding(0, 0, 0, 0);
             if (canShowWidget(WIDGET_LINK))
-                widgets.add(new Button(WIDGET_LINK, R.drawable.msg_limit_links, LocaleController.getString(R.string.StoryWidgetLink)).needsPremium());
-            if (canShowWidget(WIDGET_LOCATION))
-                widgets.add(new Button(WIDGET_LOCATION, R.drawable.map_pin3, LocaleController.getString(R.string.StoryWidgetLocation)));
-            if (canShowWidget(WIDGET_WEATHER)) {
-                Weather.State weather = Weather.getCached();
-                Button[] btn = new Button[] { null };
-                CharSequence text = Emoji.replaceEmoji((weather == null ? "🌤" : weather.getEmoji()) + " " + (weather == null ? (Weather.isDefaultCelsius() ? "24°C" : "72°F") : weather.getTemperature()), textPaint.getFontMetricsInt(), false);
-                if (MessagesController.getInstance(currentAccount).config.storyWeatherPreload.get() && PermissionRequest.hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION) && weather == null) {
-                    text = new SpannableStringBuilder("___");
-                    ((SpannableStringBuilder) text).setSpan(new LoadingSpan(this, dp(68)), 0, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                    btn[0] = new Button(this, WIDGET_WEATHER, text);
-                    Weather.fetch(false, state -> {
-                        btn[0].setText(Emoji.replaceEmoji((state == null ? "🌤" : state.getEmoji()) + " " + (state == null ? (Weather.isDefaultCelsius() ? "24°C" : "72°F") : state.getTemperature()), textPaint.getFontMetricsInt(), false));
-                        invalidate();
-                        requestLayout();
-                    });
-                }
-                widgets.add(btn[0] == null ? new Button(this, WIDGET_WEATHER, text) : btn[0]);
-            }
+                widgets.add(new Button(WIDGET_LINK, R.drawable.msg_limit_links, LocaleController.getString(R.string.StoryWidgetLink)));
+            // FaDianBao Round 16 (D7): Google Maps location widget and @izweatherbot weather widget hidden
             if (canShowWidget(WIDGET_CAPTIONS))
                 widgets.add(new Button(WIDGET_CAPTIONS, R.drawable.filled_widget_captions, LocaleController.getString(R.string.StoryWidgetCaptions)));
             if (canShowWidget(WIDGET_AUDIO))

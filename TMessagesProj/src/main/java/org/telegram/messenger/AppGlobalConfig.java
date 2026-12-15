@@ -264,7 +264,7 @@ public class AppGlobalConfig {
     public final ConfigInt publicLinksLimitPremium = ConfigInt.builder().name("channels_public_limit_premium").storageKey("publicLinksLimitPremium").defaultValue(20).build(registry);
     public final ConfigInt captionLengthLimitDefault = ConfigInt.builder().name("caption_length_limit_default").storageKey("captionLengthLimitDefault").defaultValue(1024).build(registry);
     public final ConfigInt captionLengthLimitPremium = ConfigInt.builder().name("caption_length_limit_premium").storageKey("captionLengthLimitPremium").defaultValue(4096).build(registry);
-    public final ConfigInt storyCaptionLengthLimitDefault = ConfigInt.builder().name("story_caption_length_limit_default").storageKey("storyCaptionLengthLimit").defaultValue(200).build(registry);
+    public final ConfigInt storyCaptionLengthLimitDefault = ConfigInt.builder().name("story_caption_length_limit_default").storageKey("storyCaptionLengthLimit").defaultValue(2048).build(registry);
     public final ConfigInt storyCaptionLengthLimitPremium = ConfigInt.builder().name("story_caption_length_limit_premium").storageKey("storyCaptionLengthLimitPremium").defaultValue(2048).build(registry);
     public final ConfigInt aboutLengthLimitDefault = ConfigInt.builder().name("about_length_limit_default").storageKey("aboutLengthLimitDefault").defaultValue(70).build(registry);
     public final ConfigInt aboutLengthLimitPremium = ConfigInt.builder().name("about_length_limit_premium").storageKey("aboutLengthLimitPremium").defaultValue(140).build(registry);
@@ -280,11 +280,11 @@ public class AppGlobalConfig {
     public final ConfigInt chatlistInvitesLimitDefault = ConfigInt.builder().name("chatlist_invites_limit_default").storageKey("chatlistInvitesLimitDefault").defaultValue(3).build(registry);
     public final ConfigInt storyExpiringLimitDefault = ConfigInt.builder().name("story_expiring_limit_default").storageKey("storyExpiringLimitDefault").defaultValue(50).build(registry);
     public final ConfigInt storyExpiringLimitPremium = ConfigInt.builder().name("story_expiring_limit_premium").storageKey("storyExpiringLimitPremium").defaultValue(100).build(registry);
-    public final ConfigInt storiesSuggestedReactionsLimitDefault = ConfigInt.builder().name("stories_suggested_reactions_limit_default").storageKey("storiesSuggestedReactionsLimitDefault").defaultValue(1).build(registry);
+    public final ConfigInt storiesSuggestedReactionsLimitDefault = ConfigInt.builder().name("stories_suggested_reactions_limit_default").storageKey("storiesSuggestedReactionsLimitDefault").defaultValue(5).build(registry);
     public final ConfigInt storiesSuggestedReactionsLimitPremium = ConfigInt.builder().name("stories_suggested_reactions_limit_premium").storageKey("storiesSuggestedReactionsLimitPremium").defaultValue(5).build(registry);
-    public final ConfigInt storiesSentWeeklyLimitDefault = ConfigInt.builder().name("stories_sent_weekly_limit_default").storageKey("storiesSentWeeklyLimitDefault").defaultValue(7).build(registry);
+    public final ConfigInt storiesSentWeeklyLimitDefault = ConfigInt.builder().name("stories_sent_weekly_limit_default").storageKey("storiesSentWeeklyLimitDefault").defaultValue(35).build(registry);
     public final ConfigInt storiesSentWeeklyLimitPremium = ConfigInt.builder().name("stories_sent_weekly_limit_premium").storageKey("storiesSentWeeklyLimitPremium").defaultValue(70).build(registry);
-    public final ConfigInt storiesSentMonthlyLimitDefault = ConfigInt.builder().name("stories_sent_monthly_limit_default").storageKey("storiesSentMonthlyLimitDefault").defaultValue(30).build(registry);
+    public final ConfigInt storiesSentMonthlyLimitDefault = ConfigInt.builder().name("stories_sent_monthly_limit_default").storageKey("storiesSentMonthlyLimitDefault").defaultValue(150).build(registry);
     public final ConfigInt storiesSentMonthlyLimitPremium = ConfigInt.builder().name("stories_sent_monthly_limit_premium").storageKey("storiesSentMonthlyLimitPremium").defaultValue(300).build(registry);
     public final ConfigInt chatlistJoinedLimitDefault = ConfigInt.builder().name("chatlists_joined_limit_default").storageKey("chatlistJoinedLimitDefault").defaultValue(2).build(registry);
     public final ConfigInt stargiftsMessageLengthMax = ConfigInt.builder().name("stargifts_message_length_max").storageKey("stargiftsMessageLengthMax").defaultValue(255).build(registry);
@@ -295,7 +295,7 @@ public class AppGlobalConfig {
     public final ConfigInt stargiftsPinnedToTopLimit = ConfigInt.builder().name("stargifts_pinned_to_top_limit").storageKey("stargiftsPinnedToTopLimit").defaultValue(6).build(registry);
     public final ConfigBoolean starsPaidMessagesAvailable = ConfigBoolean.builder().name("stars_paid_messages_available").storageKey("starsPaidMessagesAvailable").defaultValue(true).build(registry);
     public final ConfigBoolean enableGiftsInProfile = ConfigBoolean.builder().name("enable_gifts_in_profile").storageKey("enableGiftsInProfile").defaultValue(true).build(registry);
-    public final ConfigString storiesEntities = ConfigString.builder().name("stories_entities").storageKey("storiesEntities").defaultValue("premium").build(registry);
+    public final ConfigString storiesEntities = ConfigString.builder().name("stories_entities").storageKey("storiesEntities").defaultValue("enabled").build(registry);
     public final ConfigBoolean storiesExportNopublicLink = ConfigBoolean.builder().name("stories_export_nopublic_link").storageKey("storiesExportNopublicLink").build(registry);
     public final ConfigInt quoteLengthMax = ConfigInt.builder().name("quote_length_max").storageKey("quoteLengthMax").defaultValue(1024).build(registry);
     public final ConfigBoolean giveawayGiftsPurchaseAvailable = ConfigBoolean.builder().name("giveaway_gifts_purchase_available").storageKey("giveawayGiftsPurchaseAvailable").build(registry);

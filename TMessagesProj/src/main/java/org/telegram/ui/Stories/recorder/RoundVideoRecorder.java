@@ -34,7 +34,7 @@ public class RoundVideoRecorder extends FrameLayout {
 
     private long recordingStarted = -1;
     private long recordingStopped = -1;
-    public final long MAX_DURATION = 59_500L;
+    public final long MAX_DURATION = org.telegram.messenger.FdbConfig.getMaxStoryVideoDurationMs(org.telegram.messenger.UserConfig.selectedAccount);
 
     private final Paint shadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint progressPaint = new Paint(Paint.ANTI_ALIAS_FLAG);

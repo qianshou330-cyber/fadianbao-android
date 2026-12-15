@@ -206,9 +206,16 @@ public class Browser {
 
     private static final java.util.regex.Pattern FDB_ROOT_USERNAME_PATH_PATTERN =
             java.util.regex.Pattern.compile("^/([A-Za-z0-9_]{5,32})$");
+    private static final java.util.regex.Pattern FDB_MULTI_STORY_PATH_PATTERN =
+            java.util.regex.Pattern.compile("^/([A-Za-z][A-Za-z0-9_]{4,31})/s/([0-9]+)/?$");
+    private static final java.util.regex.Pattern FDB_MULTI_ALBUM_PATH_PATTERN =
+            java.util.regex.Pattern.compile("^/([A-Za-z][A-Za-z0-9_]{4,31})/a/([0-9]+)/?$");
+    private static final java.util.regex.Pattern FDB_MULTI_POST_PATH_PATTERN =
+            java.util.regex.Pattern.compile("^/([A-Za-z][A-Za-z0-9_]{4,31})/([0-9]+)(?:/([0-9]+))?/?$");
     private static final java.util.Set<String> FDB_RESERVED_ROOT_PATHS = new java.util.HashSet<>(java.util.Arrays.asList(
             "admin", "api", "assets", "data", "uploads", "privacy", "terms",
-            "about", "news", "download", "downloads", "index", "robots", "sitemap"
+            "about", "news", "download", "downloads", "index", "robots", "sitemap",
+            "joinchat", "contact", "addlist", "folder", "addstickers", "addemoji", "addtheme", "boost", "login", "share"
     ));
 
     public static String extractFdbRootUsernamePath(String path) {
@@ -224,6 +231,59 @@ public class Browser {
             return null;
         }
         return candidate;
+    }
+
+    /**
+     * Parses multi-segment branded root paths like /&lt;user&gt;/s/&lt;storyId&gt;, /&lt;user&gt;/a/&lt;albumId&gt;,
+     * or /&lt;user&gt;/&lt;postId&gt; while strictly rejecting reserved root website paths.
+     * Returns {username, kind ("story"|"album"|"post"), id} or null.
+     */
+    public static String[] parseFdbMultiSegmentUsernamePath(String path) {
+        if (TextUtils.isEmpty(path)) {
+            return null;
+        }
+        Matcher ms = FDB_MULTI_STORY_PATH_PATTERN.matcher(path);
+        if (ms.matches()) {
+            String candidate = ms.group(1);
+            if (!TextUtils.isEmpty(candidate) && !FDB_RESERVED_ROOT_PATHS.contains(candidate.toLowerCase(java.util.Locale.US))) {
+                return new String[]{candidate, "story", ms.group(2)};
+            }
+            return null;
+        }
+        Matcher ma = FDB_MULTI_ALBUM_PATH_PATTERN.matcher(path);
+        if (ma.matches()) {
+            String candidate = ma.group(1);
+            if (!TextUtils.isEmpty(candidate) && !FDB_RESERVED_ROOT_PATHS.contains(candidate.toLowerCase(java.util.Locale.US))) {
+                return new String[]{candidate, "album", ma.group(2)};
+            }
+            return null;
+        }
+        Matcher mp = FDB_MULTI_POST_PATH_PATTERN.matcher(path);
+        if (mp.matches()) {
+            String candidate = mp.group(1);
+            if (!TextUtils.isEmpty(candidate) && !FDB_RESERVED_ROOT_PATHS.contains(candidate.toLowerCase(java.util.Locale.US))) {
+                String postVal = !TextUtils.isEmpty(mp.group(3)) ? mp.group(3) : mp.group(2);
+                return new String[]{candidate, "post", postVal};
+            }
+            return null;
+        }
+        return null;
+    }
+
+    public static boolean isFdbBrandedPath(String path) {
+        if (TextUtils.isEmpty(path) || path.length() <= 1) {
+            return false;
+        }
+        String pathLower = path.toLowerCase(java.util.Locale.US);
+        if (pathLower.startsWith("/u/") || pathLower.startsWith("/join/")
+                || pathLower.startsWith("/contact/") || pathLower.startsWith("/+")
+                || pathLower.startsWith("/joinchat/") || pathLower.startsWith("/addlist/")
+                || pathLower.startsWith("/folder/") || pathLower.startsWith("/addstickers/")
+                || pathLower.startsWith("/addemoji/") || pathLower.startsWith("/addtheme/")
+                || pathLower.startsWith("/bg/") || pathLower.startsWith("/c/")) {
+            return true;
+        }
+        return extractFdbRootUsernamePath(path) != null || parseFdbMultiSegmentUsernamePath(path) != null;
     }
 
     public static String extractUsername(String link) {
@@ -927,14 +987,7 @@ public class Browser {
         } else if (!TextUtils.isEmpty(host)) {
             String path = uri.getPath();
             if (path != null && path.length() > 1) {
-                String pathLower = path.toLowerCase(java.util.Locale.US);
-                boolean isKnownImPath = pathLower.startsWith("/u/") || pathLower.startsWith("/join/")
-                        || pathLower.startsWith("/contact/") || pathLower.startsWith("/+")
-                        || pathLower.startsWith("/joinchat/") || pathLower.startsWith("/addlist/")
-                        || pathLower.startsWith("/folder/") || pathLower.startsWith("/addstickers/")
-                        || pathLower.startsWith("/addemoji/") || pathLower.startsWith("/addtheme/")
-                        || pathLower.startsWith("/bg/") || pathLower.startsWith("/c/")
-                        || extractFdbRootUsernamePath(path) != null;
+                boolean isKnownImPath = isFdbBrandedPath(path);
                 if (isKnownImPath) {
                     String linkHost = MessagesController.getLinkHost(MessagesController.getInstance(UserConfig.selectedAccount).linkPrefix);
                     String pubBase = org.telegram.messenger.FdbConfig.getPublicBaseUrl();

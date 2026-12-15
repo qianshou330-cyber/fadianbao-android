@@ -11,9 +11,9 @@ public class ChannelBoostUtilities {
         TLRPC.Chat chat = MessagesController.getInstance(currentAccount).getChat(-dialogId);
         String username = ChatObject.getPublicUsername(chat);
         if (!TextUtils.isEmpty(username)) {
-            return "https://t.me/boost/" + ChatObject.getPublicUsername(chat);
+            return "https://aiwl2027.com/boost/" + ChatObject.getPublicUsername(chat);
         } else {
-            return "https://t.me/boost/?c=" + -dialogId;
+            return "https://aiwl2027.com/boost/?c=" + -dialogId;
         }
     }
 }

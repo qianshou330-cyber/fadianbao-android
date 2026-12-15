@@ -233,17 +233,20 @@ public class QrShareActivity extends BaseFragment {
         }
     }
 
-    /** The stock Premium screen. */
+    /** The stock Premium screen (disabled in FaDianBao commercial build). */
     private void openPremium() {
-        presentFragment(new org.telegram.ui.PremiumPreviewFragment("qr_emoji"));
+        // FaDianBao Round 16 (AND-5): Premium subscription entry hidden on QR business card
     }
 
-    /** "Browse Gifts" of the empty gifts layer: the gift store for oneself (collectibles are bought from there). */
+    /** Gift store (disabled in FaDianBao commercial build). */
     private void openGiftStore() {
-        if (getParentActivity() == null) return;
-        final org.telegram.ui.Gifts.GiftSheet sheet = new org.telegram.ui.Gifts.GiftSheet(getParentActivity(), currentAccount, getUserConfig().getClientUserId(), null);
-        sheet.setBrowseCollectibles();
-        sheet.show();
+        // FaDianBao Round 16 (AND-5): Gift store entry hidden on QR business card
+    }
+
+    @Override
+    public void onActivityResultFragment(int requestCode, int resultCode, Intent data) {
+        super.onActivityResultFragment(requestCode, resultCode, data);
+        QrScanOverlay.handleGalleryActivityResult(this, requestCode, resultCode, data);
     }
 
     /* Download */
@@ -361,10 +364,10 @@ public class QrShareActivity extends BaseFragment {
 
     /** The camera sheet from any screen: a scanned link to a username opens that profile. */
     public static void openCameraScanActivity(BaseFragment fragment) {
-        CameraScanActivity.showAsSheet(fragment, false, CameraScanActivity.TYPE_QR, scanDelegate(fragment));
+        CameraScanActivity.showAsSheet(fragment, true, CameraScanActivity.TYPE_QR, scanDelegate(fragment));
     }
 
-    private static boolean isSupportedImQrLink(int currentAccount, String text) {
+    public static boolean isSupportedImQrLink(int currentAccount, String text) {
         if (TextUtils.isEmpty(text)) {
             return false;
         }
@@ -397,14 +400,8 @@ public class QrShareActivity extends BaseFragment {
                             || (!TextUtils.isEmpty(srvHost) && hostLower.equals(srvHost.toLowerCase(java.util.Locale.US)));
                     if (isOwnHost) {
                         String path = uri.getPath();
-                        if (path != null && path.length() > 1) {
-                            String pathLower = path.toLowerCase(java.util.Locale.US);
-                            if (pathLower.startsWith("/u/") || pathLower.startsWith("/join/")
-                                    || pathLower.startsWith("/joinchat/") || pathLower.startsWith("/contact/")
-                                    || pathLower.startsWith("/c/") || pathLower.startsWith("/+")
-                                    || Browser.extractFdbRootUsernamePath(path) != null) {
-                                return true;
-                            }
+                        if (Browser.isFdbBrandedPath(path)) {
+                            return true;
                         }
                     }
                 }

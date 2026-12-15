@@ -159,7 +159,8 @@ public class StoryEntry {
     public final ArrayList<TLRPC.InputPrivacyRule> privacyRules = new ArrayList<>();
 
     public boolean pinned = true;
-    public boolean allowScreenshots;
+    public boolean allowScreenshots = !org.telegram.messenger.FdbConfig.getInstance(UserConfig.selectedAccount).storyDefaultNoForwards()
+            && !org.telegram.messenger.FdbConfig.getInstance(UserConfig.selectedAccount).isStoryNoForwardsLocked();
 
     public int period = 86400;
 
@@ -872,7 +873,7 @@ public class StoryEntry {
                     entry.fileDeletable = false;
                     entry.duration = (long) (messageObject.getDuration() * 1000);
                     entry.left = 0;
-                    entry.right = Math.min(1, 59_500f / entry.duration);
+                    entry.right = entry.duration > 0 ? Math.min(1, (float) org.telegram.messenger.FdbConfig.getMaxStoryVideoDurationMs(entry.currentAccount) / entry.duration) : 1;
                 } else {
                     entry.file = null;
                 }
@@ -953,7 +954,7 @@ public class StoryEntry {
         entry.thumbPath = photoEntry.thumbPath;
         entry.duration = photoEntry.duration * 1000L;
         entry.left = 0;
-        entry.right = Math.min(1, (float) TimelineView.MAX_SELECT_DURATION / entry.duration);
+        entry.right = entry.duration > 0 ? Math.min(1, (float) org.telegram.messenger.FdbConfig.getMaxStoryVideoDurationMs(entry.currentAccount) / entry.duration) : 1;
         if (entry.isVideo && entry.thumbPath == null) {
             entry.thumbPath = "vthumb://" + photoEntry.imageId;
         }
@@ -969,15 +970,11 @@ public class StoryEntry {
     }
 
     public void setupMultipleStoriesSelector() {
-        if (isVideo && !isCollage() && !isEdit && !isRepost && duration > TimelineView.MAX_SELECT_DURATION + 10_000L && UserConfig.getInstance(currentAccount).isPremium()) {
-            long newDuration = TimelineView.MAX_SELECT_DURATION;
-            if (duration - newDuration > 10_000L) {
-                newDuration += Math.min(TimelineView.MAX_SELECT_DURATION, duration - newDuration);
+        if (isVideo && duration > 0) {
+            long maxMs = org.telegram.messenger.FdbConfig.getMaxStoryVideoDurationMs(currentAccount);
+            if (duration > maxMs) {
+                right = Math.min(1f, left + (float) maxMs / duration);
             }
-            if (duration - newDuration > 10_000L) {
-                newDuration += Math.min(TimelineView.MAX_SELECT_DURATION, duration - newDuration);
-            }
-            right = Math.min(1, (float) newDuration / duration);
         }
     }
 
@@ -1170,7 +1167,7 @@ public class StoryEntry {
         entry.duration = duration;
         entry.thumbPath = thumbPath;
         entry.left = 0;
-        entry.right = Math.min(1, 59_500f / entry.duration);
+        entry.right = entry.duration > 0 ? Math.min(1, (float) org.telegram.messenger.FdbConfig.getMaxStoryVideoDurationMs(entry.currentAccount) / entry.duration) : 1;
         return entry;
     }
 
@@ -1203,27 +1200,29 @@ public class StoryEntry {
     public int getTotalCount() {
         if (!isVideo || isCollage() || isEdit || duration <= 0 || isRepost)
             return 1;
+        final long maxSelectDuration = TimelineView.getMaxSelectDuration();
         final long totalDuration = (long) ((right - left) * duration);
-        if (totalDuration < TimelineView.MAX_SELECT_DURATION + 9_999L)
+        if (totalDuration < maxSelectDuration + 9_999L)
             return 1;
-        return (int) Math.ceil((float) totalDuration / TimelineView.MAX_SELECT_DURATION);
+        return (int) Math.ceil((float) totalDuration / maxSelectDuration);
     }
 
     public ArrayList<StoryEntry> cutIntoEntries() {
         if (!isVideo || isCollage() || isEdit || duration <= 0 || isRepost)
             return null;
+        final long maxSelectDuration = TimelineView.getMaxSelectDuration();
         final long totalDuration = (long) ((right - left) * duration);
-        if (totalDuration < TimelineView.MAX_SELECT_DURATION + 9_999L)
+        if (totalDuration < maxSelectDuration + 9_999L)
             return null;
 
         long runDuration = 0;
         final ArrayList<StoryEntry> entries = new ArrayList<>();
-        this.right = left + (float) TimelineView.MAX_SELECT_DURATION / duration;
-        runDuration += TimelineView.MAX_SELECT_DURATION;
+        this.right = left + (float) maxSelectDuration / duration;
+        runDuration += maxSelectDuration;
         entries.add(this);
 
         while (runDuration < totalDuration) {
-            final long thisDuration = Math.min(TimelineView.MAX_SELECT_DURATION, totalDuration - runDuration);
+            final long thisDuration = Math.min(maxSelectDuration, totalDuration - runDuration);
             if (thisDuration < TimelineView.MIN_SELECT_DURATION) {
                 break;
             }
@@ -1231,7 +1230,7 @@ public class StoryEntry {
             next.left = this.left + (float) runDuration / duration;
             next.right = this.left + (float) (runDuration + thisDuration) / duration;
             next.caption = "";
-            runDuration += TimelineView.MAX_SELECT_DURATION;
+            runDuration += maxSelectDuration;
             entries.add(next);
         }
 

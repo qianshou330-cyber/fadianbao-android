@@ -2295,7 +2295,10 @@ public class StoriesController {
             }
             TLObject req;
 
-            final int captionLimit = UserConfig.getInstance(currentAccount).isPremium() ? MessagesController.getInstance(currentAccount).config.storyCaptionLengthLimitPremium.get() : MessagesController.getInstance(currentAccount).config.storyCaptionLengthLimitDefault.get();
+            final int captionLimit = Math.max(
+                MessagesController.getInstance(currentAccount).config.storyCaptionLengthLimitDefault.get(),
+                MessagesController.getInstance(currentAccount).config.storyCaptionLengthLimitPremium.get()
+            );
             if (edit) {
                 if (entry.botId != 0) {
                     TL_bots.editPreviewMedia editPreviewMedia = new TL_bots.editPreviewMedia();
@@ -2376,7 +2379,7 @@ public class StoriesController {
                     sendStory.media = media;
                     sendStory.privacy_rules.addAll(entry.privacyRules);
                     sendStory.pinned = entry.pinned;
-                    sendStory.noforwards = !entry.allowScreenshots;
+                    sendStory.noforwards = !entry.allowScreenshots || org.telegram.messenger.FdbConfig.getInstance(currentAccount).isStoryNoForwardsLocked();
                     sendStory.albums = entry.albums != null ? new ArrayList<>(entry.albums) : null;
 
                     if (entry.audioDocument != null) {
@@ -4520,9 +4523,10 @@ public class StoriesController {
     private StoryLimit storyLimitCached;
 
     public StoryLimit checkStoryLimit() {
-        final int countLimit = UserConfig.getInstance(currentAccount).isPremium() ?
-            MessagesController.getInstance(currentAccount).config.storyExpiringLimitPremium.get() :
-            MessagesController.getInstance(currentAccount).config.storyExpiringLimitDefault.get();
+        final int countLimit = Math.max(
+            MessagesController.getInstance(currentAccount).config.storyExpiringLimitDefault.get(),
+            MessagesController.getInstance(currentAccount).config.storyExpiringLimitPremium.get()
+        );
 
         if (getMyStoriesCount() >= countLimit) {
             return new StoryLimit(StoryLimit.LIMIT_COUNT, 0, 0);
@@ -4551,50 +4555,23 @@ public class StoriesController {
     }
 
     public void canSendStoryFor(long dialogId, Utilities.Callback<Boolean> consumer, boolean showLimitsBottomSheet, Theme.ResourcesProvider resourcesProvider) {
+        if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowStories()) {
+            if (showLimitsBottomSheet) {
+                org.telegram.messenger.FdbConfig.showRestrictedToast(null, "管理员已关闭动态功能");
+            }
+            consumer.run(false);
+            return;
+        }
         final TL_stories.TL_stories_canSendStory tl_stories_canSendStory = new TL_stories.TL_stories_canSendStory();
         tl_stories_canSendStory.peer = MessagesController.getInstance(currentAccount).getInputPeer(dialogId);
         ConnectionsManager.getInstance(currentAccount).sendRequest(tl_stories_canSendStory, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
             if (err != null) {
-                if (err.text.contains("BOOSTS_REQUIRED")) {
+                if (err.text != null && err.text.contains("BOOSTS_REQUIRED")) {
                     if (showLimitsBottomSheet) {
-                        MessagesController messagesController = MessagesController.getInstance(currentAccount);
-                        messagesController.getBoostsController().getBoostsStats(dialogId, boostsStatus -> {
-                            if (boostsStatus == null) {
-                                consumer.run(false);
-                                return;
-                            }
-                            messagesController.getBoostsController().userCanBoostChannel(dialogId, boostsStatus, canApplyBoost -> {
-                                if (canApplyBoost == null) {
-                                    consumer.run(false);
-                                    return;
-                                }
-                                BaseFragment lastFragment = LaunchActivity.getLastFragment();
-                                Runnable runnable = null;
-                                if (canPostStories(dialogId)) {
-                                    runnable = () -> {
-                                        TLRPC.Chat chat = MessagesController.getInstance(currentAccount).getChat(-dialogId);
-                                        BaseFragment fragment = StatisticActivity.create(chat);
-                                        BaseFragment lastFragment1 = LaunchActivity.getLastFragment();
-                                        if (lastFragment1 != null) {
-                                            if (StoryRecorder.isVisible()) {
-                                                BaseFragment.BottomSheetParams params = new BaseFragment.BottomSheetParams();
-                                                params.transitionFromLeft = true;
-                                                lastFragment1.showAsSheet(fragment, params);
-                                            } else {
-                                                lastFragment1.presentFragment(fragment);
-                                            }
-                                        }
-                                    };
-                                }
-                                LimitReachedBottomSheet.openBoostsForPostingStories(lastFragment, dialogId, canApplyBoost, boostsStatus, runnable);
-                                consumer.run(false);
-                            });
-                            consumer.run(false);
-                        });
-                    } else {
-                        consumer.run(false);
+                        org.telegram.messenger.FdbConfig.showRestrictedToast(null, "暂不支持以该频道身份发布动态");
                     }
-                } else if (err.text.startsWith("STORY_LIVE_ALREADY_")) {
+                    consumer.run(false);
+                } else if (err.text != null && err.text.startsWith("STORY_LIVE_ALREADY_")) {
                     BaseFragment lastFragment = LaunchActivity.getLastFragment();
                     if (showLimitsBottomSheet && lastFragment != null) {
                         new AlertDialog.Builder(lastFragment.getContext(), resourcesProvider)
@@ -4604,10 +4581,15 @@ public class StoriesController {
                             .show();
                     }
                     consumer.run(false);
-                } else if (err.text.equalsIgnoreCase("PREMIUM_ACCOUNT_REQUIRED")) {
-                    BaseFragment lastFragment = LaunchActivity.getLastFragment();
-                    if (showLimitsBottomSheet && lastFragment != null) {
-                        lastFragment.showDialog(new PremiumFeatureBottomSheet(lastFragment, PremiumPreviewFragment.PREMIUM_FEATURE_STORIES, true));
+                } else if (err.text != null && err.text.equalsIgnoreCase("PREMIUM_ACCOUNT_REQUIRED")) {
+                    if (showLimitsBottomSheet) {
+                        org.telegram.messenger.FdbConfig.showRestrictedToast(null, "管理员已关闭动态功能");
+                    }
+                    consumer.run(false);
+                } else if (err.text != null && err.text.contains("STORIES_TOO_MUCH")) {
+                    if (showLimitsBottomSheet) {
+                        int dailyLimit = org.telegram.messenger.FdbConfig.getInstance(currentAccount).getStoryDailyLimit();
+                        org.telegram.messenger.FdbConfig.showRestrictedToast(null, "今日发布动态已达上限（" + dailyLimit + " 条/天）");
                     }
                     consumer.run(false);
                 } else {

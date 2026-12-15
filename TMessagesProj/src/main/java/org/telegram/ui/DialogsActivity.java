@@ -2873,6 +2873,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             .add(NotificationCenter.communityPendingRequestsUpdate)
             .add(NotificationCenter.communitySwitchedCollapsed)
             .add(NotificationCenter.appConfigUpdated)
+            .add(NotificationCenter.fdbFlagsUpdated)
             .add(NotificationCenter.activeAuctionsUpdated);
 
         if (initialDialogsType == DIALOGS_TYPE_DEFAULT) {
@@ -5141,10 +5142,8 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                     view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
                 } catch (Exception ignored) {}
                 if (dialogId == UserConfig.getInstance(currentAccount).getClientUserId()) {
-                    if (!storiesEnabled) {
-                        if (dialogStoriesCell != null) {
-                            dialogStoriesCell.showPremiumHint();
-                        }
+                    if (!storiesEnabled || !org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowStories()) {
+                        org.telegram.messenger.FdbConfig.showRestrictedToast(getParentActivity(), "管理员已关闭动态功能");
                         return;
                     }
                     filterOptions.add(R.drawable.msg_stories_add, LocaleController.getString(R.string.AddStory), Theme.key_actionBarDefaultSubmenuItemIcon, Theme.key_actionBarDefaultSubmenuItem, () -> {
@@ -8887,7 +8886,8 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             floatingButton3.setButtonVisible(isVisible, animated);
         }
         if (floatingButtonStories != null) {
-            floatingButtonStories.setButtonVisible(isVisible, animated);
+            boolean allowStories = org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowStories() && storiesEnabled;
+            floatingButtonStories.setButtonVisible(isVisible && allowStories, animated);
         }
     }
 
@@ -8911,11 +8911,15 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     private void updateStoriesPosting() {
         final boolean storiesEnabled = getMessagesController().storiesEnabled();
         if (this.storiesEnabled != storiesEnabled) {
+            this.storiesEnabled = storiesEnabled;
             updateFloatingButtonOffset();
-            if (!this.storiesEnabled && storiesEnabled && storyHint != null) {
+            updateFloatingButtonVisibility(wasDrawn);
+            updateStoriesVisibility(wasDrawn);
+            if (storiesEnabled && storyHint != null) {
                 storyHint.show();
             }
-            this.storiesEnabled = storiesEnabled;
+        } else {
+            updateFloatingButtonVisibility(wasDrawn);
         }
 
         if (floatingButton3 == null) {
@@ -11057,8 +11061,10 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         } else if (id == NotificationCenter.storiesUpdated) {
             updateStoriesVisibility(wasDrawn);
             updateVisibleRows(0);
-        } else if (id == NotificationCenter.storiesEnabledUpdate) {
+        } else if (id == NotificationCenter.storiesEnabledUpdate || id == NotificationCenter.fdbFlagsUpdated) {
             updateStoriesPosting();
+            updateStoriesVisibility(wasDrawn);
+            updateFloatingButtonVisibility(wasDrawn);
         } else if (id == NotificationCenter.unconfirmedAuthUpdate) {
             updateDialogsHint();
         } else if (id == NotificationCenter.premiumPromoUpdated) {
@@ -12698,7 +12704,10 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         }
         boolean onlySelfStories = !isArchive() && getStoriesController().hasOnlySelfStories();
         boolean newVisibility;
-        if (communityId != 0) {
+        if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowStories()) {
+            newVisibility = false;
+            onlySelfStories = false;
+        } else if (communityId != 0) {
             newVisibility = false;
         } else if (isArchive()) {
             newVisibility = !getStoriesController().getHiddenList().isEmpty();
@@ -13440,31 +13449,8 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     }
 
     private void openStoriesRecorder() {
-        if (!storiesEnabled) {
-            if (storyPremiumHint != null) {
-                if (storyPremiumHint.shown()) {
-                    return;
-                }
-                AndroidUtilities.removeFromParent(storyPremiumHint);
-            }
-            Spannable text = AndroidUtilities.replaceSingleTag(LocaleController.getString("StoriesPremiumHint2").replace('\n', ' '), Theme.key_undo_cancelColor, 0, () -> {
-                if (storyPremiumHint != null) {
-                    storyPremiumHint.hide();
-                }
-                presentFragment(new PremiumPreviewFragment("stories"));
-            });
-            storyPremiumHint = new HintView2(getContext(), HintView2.DIRECTION_RIGHT)
-                .setRounding(8)
-                .setDuration(8_000)
-                .setCloseButton(true)
-                .setMultilineText(true)
-                .setMaxWidthPx(AndroidUtilities.displaySize.x - dp(72 + 12 + 64))
-                .setText(text)
-                .setJoint(1, -40)
-                .setBgColor(getThemedColor(Theme.key_undo_background));
-            storyPremiumHint.setTranslationY(-navigationBarHeight - additionNavigationBarHeight);
-            ((ViewGroup) fragmentView).addView(storyPremiumHint, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 240, Gravity.BOTTOM | Gravity.FILL_HORIZONTAL, 12, 0, 68, 40));
-            storyPremiumHint.show();
+        if (!storiesEnabled || !org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowStories()) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(getParentActivity(), "管理员已关闭动态功能");
             return;
         }
 

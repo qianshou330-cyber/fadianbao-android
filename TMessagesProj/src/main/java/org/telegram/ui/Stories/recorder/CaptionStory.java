@@ -98,14 +98,6 @@ public class CaptionStory extends CaptionContainerView {
                 }
             };
 
-            final boolean isPremium = UserConfig.getInstance(currentAccount).isPremium();
-
-            Utilities.Callback<Integer> showPremiumHint = isPremium ? null : period -> {
-                if (onPremiumHintShow != null) {
-                    onPremiumHintShow.run(period);
-                }
-            };
-
             periodPopup = ItemOptions.makeOptions(rootView, resourcesProvider, periodButton);
             periodPopup.addText(LocaleController.getString("StoryPeriodHint"), 13, dp(200));
             periodPopup.addGap();
@@ -118,8 +110,6 @@ public class CaptionStory extends CaptionContainerView {
                             LocaleController.formatPluralString("Hours", period / 3600),
                         Theme.key_actionBarDefaultSubmenuItem,
                         () -> onPeriodSelected.run(period)
-                ).putPremiumLock(
-                    isPremium || period == 86400 || period == Integer.MAX_VALUE ? null : () -> showPremiumHint.run(period)
                 );
                 if (periodIndex == i) {
                     periodPopup.putCheck();

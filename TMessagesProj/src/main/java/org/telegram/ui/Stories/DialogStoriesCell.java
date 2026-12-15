@@ -472,7 +472,7 @@ public class DialogStoriesCell extends FrameLayout implements NotificationCenter
         } catch (Exception ignored) {}
         if (cell.isSelf && !storiesController.hasSelfStories()) {
             if (!MessagesController.getInstance(currentAccount).storiesEnabled()) {
-                showPremiumHint();
+                org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "管理员已关闭动态功能");
             } else {
                 openStoryRecorder();
             }
@@ -2149,13 +2149,7 @@ public class DialogStoriesCell extends FrameLayout implements NotificationCenter
     }
 
     public void showPremiumHint() {
-        makePremiumHint();
-        if (premiumHint != null) {
-            if (premiumHint.shown()) {
-                BotWebViewVibrationEffect.APP_ERROR.vibrate();
-            }
-            premiumHint.show();
-        }
+        org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "管理员已关闭动态功能");
     }
 
     @Override

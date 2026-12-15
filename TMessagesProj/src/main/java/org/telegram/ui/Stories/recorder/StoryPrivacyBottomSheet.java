@@ -148,7 +148,7 @@ public class StoryPrivacyBottomSheet extends BottomSheet implements Notification
     private final HashSet<Integer> selectedAlbums = new HashSet<>();
 
     private boolean allowComments = true;
-    private boolean allowScreenshots = true;
+    private boolean allowScreenshots = false;
     private boolean keepOnMyPage = false;
     private boolean allowCover = true;
     private boolean canChangePeer = true;
@@ -485,6 +485,13 @@ public class StoryPrivacyBottomSheet extends BottomSheet implements Notification
                         return;
                     }
                     TextCell cell = (TextCell) view;
+                    if (item.resId == 0 && org.telegram.messenger.FdbConfig.getInstance(currentAccount).isStoryNoForwardsLocked()) {
+                        allowScreenshots = false;
+                        cell.setChecked(false);
+                        item.checked = false;
+                        org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "管理员已开启防泄密保护，禁止保存或截屏动态");
+                        return;
+                    }
                     cell.setChecked(!cell.isChecked());
                     item.checked = cell.isChecked();
                     if (item.resId == 0) {
@@ -2114,10 +2121,14 @@ public class StoryPrivacyBottomSheet extends BottomSheet implements Notification
                     }
                 } else if (viewType == VIEW_TYPE_CHECK) {
                     if (item.resId == 0) {
-                        ((TextCell) holder.itemView).setTextAndCheck(item.text, allowScreenshots, divider);
+                        boolean lockedNoForwards = org.telegram.messenger.FdbConfig.getInstance(currentAccount).isStoryNoForwardsLocked();
+                        ((TextCell) holder.itemView).setTextAndCheck(item.text, lockedNoForwards ? false : allowScreenshots, divider);
+                        holder.itemView.setAlpha(lockedNoForwards ? 0.55f : 1.0f);
                     } else if (item.resId == 1) {
+                        holder.itemView.setAlpha(1.0f);
                         ((TextCell) holder.itemView).setTextAndCheck(item.text, keepOnMyPage, divider);
                     } else if (item.resId == 2) {
+                        holder.itemView.setAlpha(1.0f);
                         ((TextCell) holder.itemView).setTextAndCheck(item.text, allowComments, divider);
                     }
                 } else if (viewType == VIEW_TYPE_BUTTON) {
@@ -2376,7 +2387,8 @@ public class StoryPrivacyBottomSheet extends BottomSheet implements Notification
             button.setLoading(true);
         }
         if (onDone != null) {
-            onDone.done(privacy, allowComments, allowScreenshots, keepOnMyPage, isRtmpStream, selectedPeer, commentsPrice, loaded != null ? () -> {
+            final boolean effectiveAllowScreenshots = allowScreenshots && !org.telegram.messenger.FdbConfig.getInstance(currentAccount).isStoryNoForwardsLocked();
+            onDone.done(privacy, allowComments, effectiveAllowScreenshots, keepOnMyPage, isRtmpStream, selectedPeer, commentsPrice, loaded != null ? () -> {
                 if (button != null) {
                     button.setLoading(false);
                 }
@@ -2628,7 +2640,7 @@ public class StoryPrivacyBottomSheet extends BottomSheet implements Notification
 
     public StoryPrivacyBottomSheet set(boolean allowComments, boolean allowScreenshots, boolean keepOnMyPage, int price) {
         this.allowComments = allowComments;
-        this.allowScreenshots = allowScreenshots;
+        this.allowScreenshots = allowScreenshots && !org.telegram.messenger.FdbConfig.getInstance(currentAccount).isStoryNoForwardsLocked();
         this.keepOnMyPage = keepOnMyPage;
         this.commentsPrice = price;
 
@@ -4583,7 +4595,10 @@ public class StoryPrivacyBottomSheet extends BottomSheet implements Notification
         selectedContactsCount = mergeUsers(selectedContacts, selectedContactsByGroup).size();
         excludedEveryoneCount = mergeUsers(excludedEveryone, excludedEveryoneByGroup).size();
 
-        allowScreenshots = !MessagesController.getInstance(currentAccount).getMainSettings().getBoolean("story_noforwards", false);
+        org.telegram.messenger.FdbConfig fdb = org.telegram.messenger.FdbConfig.getInstance(currentAccount);
+        boolean defaultNoForwards = fdb.storyDefaultNoForwards();
+        allowScreenshots = !fdb.isStoryNoForwardsLocked()
+                && !MessagesController.getInstance(currentAccount).getMainSettings().getBoolean("story_noforwards", defaultNoForwards);
         keepOnMyPage = MessagesController.getInstance(currentAccount).getMainSettings().getBoolean("story_keep", true);
 //
 //        long peerId = MessagesController.getInstance(currentAccount).getMainSettings().getLong("story_sendas", 0L);

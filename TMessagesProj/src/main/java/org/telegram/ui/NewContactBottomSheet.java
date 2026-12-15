@@ -667,16 +667,38 @@ public class NewContactBottomSheet extends BottomSheet implements AdapterView.On
         qrButton.setText(qrButtonText, false);
         qrButton.setOnClickListener(v -> {
             dismiss();
-            CameraScanActivity.showAsSheet(LaunchActivity.instance, false, CameraScanActivity.TYPE_QR, new CameraScanActivity.CameraScanActivityDelegate() {
+            CameraScanActivity.showAsSheet(LaunchActivity.instance, true, CameraScanActivity.TYPE_QR, new CameraScanActivity.CameraScanActivityDelegate() {
                 @Override
                 public void didFindQr(String text) {
-                    final String username = Browser.extractUsername(text);
+                    final String trimmed = text != null ? text.trim() : "";
+                    if (TextUtils.isEmpty(trimmed)) {
+                        AndroidUtilities.runOnUIThread(() -> BulletinFactory.global().createSimpleBulletin(
+                            LocaleController.getString(R.string.ScanQrCode),
+                            "非发电报二维码或链接无效"
+                        ).show());
+                        return;
+                    }
+                    if (org.telegram.ui.QrShare.QrShareActivity.isSupportedImQrLink(currentAccount, trimmed)) {
+                        if (LaunchActivity.instance != null) {
+                            Browser.openUrl(LaunchActivity.instance, trimmed);
+                        } else {
+                            AndroidUtilities.runOnUIThread(() -> BulletinFactory.global().createSimpleBulletin(
+                                LocaleController.getString(R.string.ScanQrCode),
+                                LocaleController.getString(R.string.ErrorOccurred)
+                            ).show());
+                        }
+                        return;
+                    }
+                    String username = Browser.extractUsername(trimmed);
+                    if (TextUtils.isEmpty(username) && trimmed.matches("^[A-Za-z][A-Za-z0-9_]{4,31}$")) {
+                        username = trimmed;
+                    }
                     if (!TextUtils.isEmpty(username)) {
                         MessagesController.getInstance(currentAccount).getUserNameResolver().resolve(username, peerId -> {
                             if (peerId == null || peerId == Long.MAX_VALUE) {
                                 AndroidUtilities.runOnUIThread(() -> BulletinFactory.global().createSimpleBulletin(
                                     LocaleController.getString(R.string.ScanQrCode),
-                                    LocaleController.getString(R.string.ErrorOccurred)
+                                    "未找到该发电报用户或链接已失效"
                                 ).show());
                                 return;
                             }
@@ -689,7 +711,7 @@ public class NewContactBottomSheet extends BottomSheet implements AdapterView.On
                     } else {
                         AndroidUtilities.runOnUIThread(() -> BulletinFactory.global().createSimpleBulletin(
                             LocaleController.getString(R.string.ScanQrCode),
-                            LocaleController.getString(R.string.ErrorOccurred)
+                            "非发电报二维码或链接无效"
                         ).show());
                     }
                 }

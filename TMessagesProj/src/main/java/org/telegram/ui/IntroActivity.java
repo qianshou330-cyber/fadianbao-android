@@ -288,6 +288,8 @@ public class IntroActivity extends BaseFragment implements NotificationCenter.No
         });
 
         viewPager = new ViewPager(context);
+        viewPager.setFocusable(true);
+        viewPager.setFocusableInTouchMode(true);
         viewPager.setAdapter(new IntroAdapter());
         viewPager.setPageMargin(0);
         viewPager.setOffscreenPageLimit(1);
@@ -353,7 +355,9 @@ public class IntroActivity extends BaseFragment implements NotificationCenter.No
                 super.onDraw(canvas);
                 AndroidUtilities.rectTmp.set(0, 0, getMeasuredWidth(), getMeasuredHeight());
                 cellFlickerDrawable.draw(canvas, AndroidUtilities.rectTmp, getMeasuredHeight() / 2f, null);
-                invalidate();
+                if (android.os.Build.VERSION.SDK_INT < 26 || ValueAnimator.areAnimatorsEnabled()) {
+                    invalidate();
+                }
             }
 
             @Override
@@ -445,6 +449,9 @@ public class IntroActivity extends BaseFragment implements NotificationCenter.No
                 lastPage = 0;
             }
             justCreated = false;
+        }
+        if (viewPager != null) {
+            viewPager.requestFocus();
         }
         AndroidUtilities.lockOrientation(getParentActivity(), ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
     }
@@ -899,7 +906,8 @@ public class IntroActivity extends BaseFragment implements NotificationCenter.No
                 }
 
                 long drawMs = System.currentTimeMillis() - current;
-                postRunnable(drawRunnable, Math.max((long) (1000 / maxRefreshRate) - drawMs, 0));
+                long frameDelay = Math.max((long) (1000 / maxRefreshRate) - drawMs, 8);
+                postRunnable(drawRunnable, frameDelay);
             }
         };
 

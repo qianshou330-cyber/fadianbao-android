@@ -40,6 +40,7 @@ public class NotificationsService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         ensureKeepAliveForeground();
+        FdbKeepAliveRecoveryJob.resetBackoff(this);
         return START_STICKY;
     }
 
@@ -53,6 +54,8 @@ public class NotificationsService extends Service {
             stopSelf(startId);
         } catch (Throwable ignore) {
         }
+        // FaDianBao Round 16 (AND-5): schedule exponential-backoff JobScheduler recovery
+        FdbKeepAliveRecoveryJob.scheduleExponentialBackoff(this);
     }
 
     private void ensureKeepAliveForeground() {
@@ -69,7 +72,7 @@ public class NotificationsService extends Service {
                             FDB_KEEPALIVE_CHANNEL_NAME,
                             NotificationManager.IMPORTANCE_MIN
                     );
-                    channel.setDescription("保持后台消息推送连接，锁屏也可稳定接收新消息");
+                    channel.setDescription("保持后台消息连接，锁屏也可稳定接收新消息");
                     channel.enableLights(false);
                     channel.enableVibration(false);
                     channel.setSound(null, null);
@@ -89,7 +92,7 @@ public class NotificationsService extends Service {
 
             Notification notification = new NotificationCompat.Builder(this, FDB_KEEPALIVE_CHANNEL_ID)
                     .setSmallIcon(R.drawable.notification)
-                    .setContentTitle("发电报后台消息推送运行中")
+                    .setContentTitle("发电报消息服务运行中")
                     .setContentText("点击打开发电报")
                     .setOngoing(true)
                     .setSilent(true)

@@ -22106,15 +22106,7 @@ public class MessagesController extends BaseController implements NotificationCe
         if (!FdbConfig.getInstance(currentAccount).allowStories()) {
             return false;
         }
-        switch (storiesPosting) {
-            case "premium":
-                return getUserConfig().isPremium();
-            case "enabled":
-                return true;
-            default:
-            case "disabled":
-                return false;
-        }
+        return !"disabled".equals(storiesPosting);
     }
 
     public boolean richEditorAvailable() {
@@ -22174,30 +22166,17 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public boolean storyEntitiesAllowed() {
-        switch (config.storiesEntities.get()) {
-            case "premium":
-                return getUserConfig().isPremium();
-            case "enabled":
-                return true;
-            default:
-            case "disabled":
-                return false;
+        if (!FdbConfig.getInstance(currentAccount).allowStories()) {
+            return false;
         }
+        return !"disabled".equals(config.storiesEntities.get());
     }
 
     public boolean storyEntitiesAllowed(TLRPC.User user) {
         if (user != null && user.id == config.storiesChangelogUserId.get()) {
             return true;
         }
-        switch (config.storiesEntities.get()) {
-            case "premium":
-                return user != null && user.premium;
-            case "enabled":
-                return true;
-            default:
-            case "disabled":
-                return false;
-        }
+        return !"disabled".equals(config.storiesEntities.get());
     }
 
     public static class ChannelRecommendations {

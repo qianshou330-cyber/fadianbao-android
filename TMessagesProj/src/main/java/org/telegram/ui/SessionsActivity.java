@@ -1272,7 +1272,7 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
 }
 
     private void openCameraScanActivity() {
-        CameraScanActivity.showAsSheet(SessionsActivity.this, false, CameraScanActivity.TYPE_QR_LOGIN, new CameraScanActivity.CameraScanActivityDelegate() {
+        CameraScanActivity.showAsSheet(SessionsActivity.this, true, CameraScanActivity.TYPE_QR_LOGIN, new CameraScanActivity.CameraScanActivityDelegate() {
 
             private TLObject response = null;
             private TLRPC.TL_error error = null;
@@ -1310,7 +1310,8 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
                 this.error = null;
                 AndroidUtilities.runOnUIThread(() -> {
                     try {
-                        String code = link.substring("tg://login?token=".length());
+                        String prefix = link.startsWith("fdb://login?token=") ? "fdb://login?token=" : "tg://login?token=";
+                        String code = link.substring(prefix.length());
                         code = code.replaceAll("\\/", "_");
                         code = code.replaceAll("\\+", "-");
                         byte[] token = Base64.decode(code, Base64.URL_SAFE);

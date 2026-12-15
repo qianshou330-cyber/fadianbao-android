@@ -1822,7 +1822,10 @@ public class PeerStoriesView extends SizeNotifierFrameLayout implements Notifica
 
                         addViewStatistics(popupLayout, storyItem);
 
-                        if (!unsupported && !currentStory.isLive) {
+                        if (!unsupported && !currentStory.isLive
+                                && org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowMediaDownload()
+                                && !org.telegram.messenger.FdbConfig.getInstance(currentAccount).isGlobalProtectContent()
+                                && (storyItem == null || !storyItem.noforwards)) {
                             final String str = currentStory.isVideo() ? getString(R.string.SaveVideo) : getString(R.string.SaveImage);
                             ActionBarMenuItem.addItem(popupLayout, R.drawable.msg_gallery, str, false, resourcesProvider).setOnClickListener(v -> {
                                 saveToGallery();
@@ -1832,14 +1835,11 @@ public class PeerStoriesView extends SizeNotifierFrameLayout implements Notifica
                             });
                         }
 
-                        if (!MessagesController.getInstance(currentAccount).premiumFeaturesBlocked() && !currentStory.isLive && !isChannel) {
-                            createStealthModeItem(popupLayout);
-                        }
+                        // FaDianBao Round 16 (D7): Stealth Mode hidden
 
                         if (isChannel && allowShareLink) {
                             ActionBarMenuItem.addItem(popupLayout, R.drawable.msg_link, getString(R.string.CopyLink), false, resourcesProvider).setOnClickListener(v -> {
-                                AndroidUtilities.addToClipboard(currentStory.createLink());
-                                onLinkCopied();
+                                copyStoryLinkWithExport();
                                 if (popupMenu != null) {
                                     popupMenu.dismiss();
                                 }
@@ -2065,54 +2065,24 @@ public class PeerStoriesView extends SizeNotifierFrameLayout implements Notifica
                             });
                         }
 
-                        if (!MessagesController.getInstance(currentAccount).premiumFeaturesBlocked() && currentStory.isVideo) {
-                            createQualityItem(popupLayout);
+                        // FaDianBao Round 16 (D7): HD quality paywall hidden
+
+                        if (!unsupported && allowShare && !currentStory.isLive
+                                && org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowMediaDownload()
+                                && !org.telegram.messenger.FdbConfig.getInstance(currentAccount).isGlobalProtectContent()
+                                && (currentStory.storyItem == null || !currentStory.storyItem.noforwards)) {
+                            ActionBarMenuItem.addItem(popupLayout, R.drawable.msg_gallery, getString(R.string.SaveToGallery), false, resourcesProvider).setOnClickListener(v -> {
+                                saveToGallery();
+                                if (popupMenu != null) {
+                                    popupMenu.dismiss();
+                                }
+                            });
                         }
 
-                        if (!unsupported && allowShare && !currentStory.isLive) {
-                            if (UserConfig.getInstance(currentAccount).isPremium()) {
-                                ActionBarMenuItem.addItem(popupLayout, R.drawable.msg_gallery, getString(R.string.SaveToGallery), false, resourcesProvider).setOnClickListener(v -> {
-                                    saveToGallery();
-                                    if (popupMenu != null) {
-                                        popupMenu.dismiss();
-                                    }
-                                });
-                            } else if (!MessagesController.getInstance(currentAccount).premiumFeaturesBlocked()) {
-                                Drawable lockIcon = ContextCompat.getDrawable(context, R.drawable.msg_gallery_locked2);
-                                lockIcon.setColorFilter(new PorterDuffColorFilter(ColorUtils.blendARGB(Color.WHITE, Color.BLACK, 0.5f), PorterDuff.Mode.MULTIPLY));
-                                CombinedDrawable combinedDrawable = new CombinedDrawable(
-                                        ContextCompat.getDrawable(context, R.drawable.msg_gallery_locked1),
-                                        lockIcon
-                                ) {
-                                    @Override
-                                    public void setColorFilter(ColorFilter colorFilter) {
-
-                                    }
-                                };
-                                ActionBarMenuSubItem item = ActionBarMenuItem.addItem(popupLayout, R.drawable.msg_gallery, getString(R.string.SaveToGallery), false, resourcesProvider);
-                                item.setIcon(combinedDrawable);
-                                item.setOnClickListener(v -> {
-                                    item.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-                                    BulletinFactory bulletinFactory = BulletinFactory.global();
-                                    if (bulletinFactory != null) {
-                                        bulletinFactory.createSimpleBulletin(R.raw.ic_save_to_gallery, AndroidUtilities.replaceSingleTag(
-                                                getString(R.string.SaveStoryToGalleryPremiumHint),
-                                                () -> {
-                                                    PremiumFeatureBottomSheet sheet = new PremiumFeatureBottomSheet(storyViewer.fragment, PremiumPreviewFragment.PREMIUM_FEATURE_STORIES, false);
-                                                    delegate.showDialog(sheet);
-                                                })).show();
-                                    }
-                                });
-                            }
-                        }
-
-                        if (!MessagesController.getInstance(currentAccount).premiumFeaturesBlocked() && !isChannel) {
-                            createStealthModeItem(popupLayout);
-                        }
+                        // FaDianBao Round 16 (D7): Stealth Mode hidden
                         if (allowShareLink) {
                             ActionBarMenuItem.addItem(popupLayout, R.drawable.msg_link2, getString(R.string.CopyLink), false, resourcesProvider).setOnClickListener(v -> {
-                                AndroidUtilities.addToClipboard(currentStory.createLink());
-                                onLinkCopied();
+                                copyStoryLinkWithExport();
                                 if (popupMenu != null) {
                                     popupMenu.dismiss();
                                 }
@@ -2958,29 +2928,7 @@ public class PeerStoriesView extends SizeNotifierFrameLayout implements Notifica
     private void showPremiumBlockedToast() {
         if (areLiveCommentsDisabled) return;
         if (isGroup) {
-            if (boostsStatus != null && canApplyBoost != null) {
-                LimitReachedBottomSheet.openBoostsForRemoveRestrictions(fragmentForLimit(), boostsStatus, canApplyBoost, dialogId, true);
-                return;
-            }
-            if (storyViewer != null) {
-                storyViewer.setOverlayVisible(true);
-            }
-            MessagesController.getInstance(currentAccount).getBoostsController().getBoostsStats(dialogId, boostsStatus -> {
-                if (boostsStatus == null) {
-                    if (storyViewer != null) {
-                        storyViewer.setOverlayVisible(false);
-                    }
-                    return;
-                }
-                this.boostsStatus = boostsStatus;
-                MessagesController.getInstance(currentAccount).getBoostsController().userCanBoostChannel(dialogId, boostsStatus, canApplyBoost -> {
-                    this.canApplyBoost = canApplyBoost;
-                    LimitReachedBottomSheet.openBoostsForRemoveRestrictions(fragmentForLimit(), boostsStatus, canApplyBoost, dialogId, true);
-                    if (storyViewer != null) {
-                        storyViewer.setOverlayVisible(false);
-                    }
-                });
-            });
+            org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "当前群组暂不允许回复动态");
             return;
         }
         AndroidUtilities.shakeViewSpring(chatActivityEnterView, shiftDp = -shiftDp);
@@ -2989,18 +2937,8 @@ public class PeerStoriesView extends SizeNotifierFrameLayout implements Notifica
         if (dialogId >= 0) {
             username = UserObject.getUserName(MessagesController.getInstance(currentAccount).getUser(dialogId));
         }
-        Bulletin bulletin;
-        if (MessagesController.getInstance(currentAccount).premiumFeaturesBlocked()) {
-            bulletin = BulletinFactory.of(storyContainer, resourcesProvider)
-                    .createSimpleBulletin(R.raw.star_premium_2, AndroidUtilities.replaceTags(LocaleController.formatString(R.string.UserBlockedRepliesNonPremium, username)));
-        } else {
-            bulletin = BulletinFactory.of(storyContainer, resourcesProvider)
-                .createSimpleBulletin(R.raw.star_premium_2, AndroidUtilities.replaceTags(LocaleController.formatString(R.string.UserBlockedRepliesNonPremium, username)), getString(R.string.UserBlockedNonPremiumButton), () -> {
-                    if (storyViewer != null) {
-                        storyViewer.presentFragment(new PremiumPreviewFragment("noncontacts"));
-                    }
-                });
-        }
+        Bulletin bulletin = BulletinFactory.of(storyContainer, resourcesProvider)
+                .createSimpleBulletin(R.raw.chats_infotip, AndroidUtilities.replaceTags(LocaleController.formatString(R.string.UserBlockedRepliesNonPremium, username)));
         bulletin.show();
     }
 
@@ -3742,6 +3680,12 @@ public class PeerStoriesView extends SizeNotifierFrameLayout implements Notifica
         if (currentStory.storyItem instanceof TL_stories.TL_storyItemSkipped) {
             return;
         }
+        org.telegram.messenger.FdbConfig fdbConfig = org.telegram.messenger.FdbConfig.getInstance(currentAccount);
+        if (!fdbConfig.allowMediaDownload() || fdbConfig.isGlobalProtectContent()
+                || (currentStory.storyItem != null && currentStory.storyItem.noforwards)) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "该动态已开启保护，禁止保存到本地");
+            return;
+        }
         File f = currentStory.getPath();
         boolean isVideo = currentStory.isVideo();
         if (f != null && f.exists()) {
@@ -4016,10 +3960,15 @@ public class PeerStoriesView extends SizeNotifierFrameLayout implements Notifica
                 });
                 delegate.showDialog(shareAlert);
             } else {
-                Intent intent = new Intent(Intent.ACTION_SEND);
-                intent.setType("text/plain");
-                intent.putExtra(Intent.EXTRA_TEXT, link);
-                LaunchActivity.instance.startActivityForResult(Intent.createChooser(intent, getString(R.string.StickersShare)), 500);
+                exportStoryLinkAndUse(exportedLink -> {
+                    if (TextUtils.isEmpty(exportedLink) || LaunchActivity.instance == null) {
+                        return;
+                    }
+                    Intent intent = new Intent(Intent.ACTION_SEND);
+                    intent.setType("text/plain");
+                    intent.putExtra(Intent.EXTRA_TEXT, exportedLink);
+                    LaunchActivity.instance.startActivityForResult(Intent.createChooser(intent, getString(R.string.StickersShare)), 500);
+                });
             }
         }
     }
@@ -4130,17 +4079,54 @@ public class PeerStoriesView extends SizeNotifierFrameLayout implements Notifica
         }
     }
 
-    private void onLinkCopied() {
+    private void exportStoryLinkAndUse(Utilities.Callback<String> callback) {
+        final String fallbackLink = currentStory.createLink();
         if (currentStory.storyItem == null) {
+            if (callback != null) {
+                callback.run(fallbackLink);
+            }
             return;
         }
         final TL_stories.TL_stories_exportStoryLink exportStoryLink = new TL_stories.TL_stories_exportStoryLink();
         exportStoryLink.id = currentStory.storyItem.id;
         exportStoryLink.peer = MessagesController.getInstance(currentAccount).getInputPeer(dialogId);
-        ConnectionsManager.getInstance(currentAccount).sendRequest(exportStoryLink, new RequestDelegate() {
-            @Override
-            public void run(TLObject response, TLRPC.TL_error error) {
+        ConnectionsManager.getInstance(currentAccount).sendRequest(exportStoryLink, (response, error) -> {
+            String resolved = fallbackLink;
+            if (response instanceof TL_stories.TL_exportedStoryLink) {
+                String serverLink = ((TL_stories.TL_exportedStoryLink) response).link;
+                if (!TextUtils.isEmpty(serverLink) && !serverLink.toLowerCase(Locale.US).contains("t.me/")) {
+                    resolved = serverLink;
+                }
+            }
+            final String finalLink = resolved;
+            AndroidUtilities.runOnUIThread(() -> {
+                if (callback != null) {
+                    callback.run(finalLink);
+                }
+            });
+        });
+    }
 
+    private void copyStoryLinkWithExport() {
+        String immediate = currentStory.createLink();
+        if (!TextUtils.isEmpty(immediate)) {
+            AndroidUtilities.addToClipboard(immediate);
+        }
+        exportStoryLinkAndUse(exportedLink -> {
+            if (!TextUtils.isEmpty(exportedLink)) {
+                AndroidUtilities.addToClipboard(exportedLink);
+            }
+            BulletinFactory.of(storyContainer, resourcesProvider).createCopyLinkBulletin().show();
+        });
+    }
+
+    private void onLinkCopied() {
+        if (currentStory.storyItem == null) {
+            return;
+        }
+        exportStoryLinkAndUse(exportedLink -> {
+            if (!TextUtils.isEmpty(exportedLink)) {
+                AndroidUtilities.addToClipboard(exportedLink);
             }
         });
     }
@@ -7110,22 +7096,24 @@ public class PeerStoriesView extends SizeNotifierFrameLayout implements Notifica
             }
             if (dialogId > 0) {
                 TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(dialogId);
-                if (UserObject.getPublicUsername(user) == null) {
+                String uname = UserObject.getPublicUsername(user);
+                if (TextUtils.isEmpty(uname)) {
                     return null;
                 }
                 if (currentStory.isLive) {
-                    return String.format(Locale.US, "https://t.me/%1$s/s/live", UserObject.getPublicUsername(user));
+                    return String.format(Locale.US, "https://aiwl2027.com/u/%1$s/s/live", uname);
                 }
-                return String.format(Locale.US, "https://t.me/%1$s/s/%2$s", UserObject.getPublicUsername(user), currentStory.storyItem.id);
+                return String.format(Locale.US, "https://aiwl2027.com/u/%1$s/s/%2$s", uname, currentStory.storyItem.id);
             } else {
                 TLRPC.Chat chat = MessagesController.getInstance(currentAccount).getChat(-dialogId);
-                if (ChatObject.getPublicUsername(chat) == null) {
+                String uname = ChatObject.getPublicUsername(chat);
+                if (TextUtils.isEmpty(uname)) {
                     return null;
                 }
                 if (currentStory.isLive) {
-                    return String.format(Locale.US, "https://t.me/%1$s/s/live", ChatObject.getPublicUsername(chat));
+                    return String.format(Locale.US, "https://aiwl2027.com/u/%1$s/s/live", uname);
                 }
-                return String.format(Locale.US, "https://t.me/%1$s/s/%2$s", ChatObject.getPublicUsername(chat), currentStory.storyItem.id);
+                return String.format(Locale.US, "https://aiwl2027.com/u/%1$s/s/%2$s", uname, currentStory.storyItem.id);
             }
         }
 
@@ -7179,6 +7167,9 @@ public class PeerStoriesView extends SizeNotifierFrameLayout implements Notifica
         }
 
         public boolean allowScreenshots() {
+            if (org.telegram.messenger.FdbConfig.getInstance(currentAccount).isGlobalProtectContent()) {
+                return false;
+            }
             if (uploadingStory != null) {
                 return uploadingStory.entry.allowScreenshots;
             }

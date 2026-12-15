@@ -1358,7 +1358,7 @@ public class CollageLayoutView2 extends FrameLayout implements ItemOptions.Scrim
         Part mainPart = getMainPart();
         if (mainPart == null || mainPart.content == null) return 1;
         long duration = (long) (mainPart.content.duration * (mainPart.content.videoRight - mainPart.content.videoLeft));
-        duration = Math.min(duration, 59_500);
+        duration = Math.min(duration, org.telegram.messenger.FdbConfig.getMaxStoryVideoDurationMs(org.telegram.messenger.UserConfig.selectedAccount));
         duration = Math.max(duration, 1);
         return duration;
     }

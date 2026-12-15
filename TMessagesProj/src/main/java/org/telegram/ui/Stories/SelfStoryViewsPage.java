@@ -610,7 +610,7 @@ public class SelfStoryViewsPage extends FrameLayout implements Theme.Colorable, 
             if (currentModel != null && isAttachedToWindow) {
                 currentModel.addListener(this);
             }
-            if ((currentModel != null && currentModel.isExpiredViews && !UserConfig.getInstance(currentAccount).isPremium()) || (!currentModel.loading && !currentModel.hasNext && currentModel.views.isEmpty() && currentModel.reactions.isEmpty() && TextUtils.isEmpty(currentModel.state.searchQuery))) {
+            if (!currentModel.loading && !currentModel.hasNext && currentModel.views.isEmpty() && currentModel.reactions.isEmpty() && TextUtils.isEmpty(currentModel.state.searchQuery)) {
                 showSearch = false;
                 showReactionsSort = false;
                 showContactsFilter = false;
@@ -1145,8 +1145,7 @@ public class SelfStoryViewsPage extends FrameLayout implements Theme.Colorable, 
     }
 
     private void showPremiumAlert() {
-        PremiumFeatureBottomSheet sheet = new PremiumFeatureBottomSheet(storyViewer.fragment, PremiumPreviewFragment.PREMIUM_FEATURE_STORIES, false);
-        sheet.show();
+        // FaDianBao Round 16 (D3): Premium wall disabled
     }
 
     private static class Item {
@@ -1209,7 +1208,7 @@ public class SelfStoryViewsPage extends FrameLayout implements Theme.Colorable, 
             if (totalCount < 200) {
                 useLocalFilters = true;
             }
-            isExpiredViews = StoriesUtilities.hasExpiredViews(storyItem) && !UserConfig.getInstance(currentAccount).isPremium();
+            isExpiredViews = false;
             if (isExpiredViews && storyItem.views != null && storyItem.views.reactions_count > 0) {
                 isExpiredViews = false;
                 showReactionOnly = true;

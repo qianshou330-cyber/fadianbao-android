@@ -203,12 +203,27 @@ public final class QrScanOverlay extends FrameLayout {
         return overlay;
     }
 
+    private static final int REQUEST_CODE_GALLERY_PICK = 11;
+    private static @Nullable Utilities.CallbackReturn<String, Boolean> pendingGalleryAccept;
+    private static @Nullable Utilities.Callback<String> pendingGalleryOnScanned;
+
     /** True when the photos can be read; else they are asked for (the button is to be tapped again). */
     public static boolean checkGalleryPermission(@Nullable android.app.Activity activity) {
         if (activity == null) {
             return false;
         }
-        if (Build.VERSION.SDK_INT >= 33) {
+        if (Build.VERSION.SDK_INT >= 34) {
+            boolean hasImages = activity.checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED;
+            boolean hasSelected = activity.checkSelfPermission(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED;
+            if (!hasImages && !hasSelected) {
+                activity.requestPermissions(new String[]{
+                    Manifest.permission.READ_MEDIA_IMAGES,
+                    Manifest.permission.READ_MEDIA_VIDEO,
+                    Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+                }, BasePermissionsActivity.REQUEST_CODE_EXTERNAL_STORAGE);
+                return false;
+            }
+        } else if (Build.VERSION.SDK_INT >= 33) {
             if (activity.checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) != PackageManager.PERMISSION_GRANTED) {
                 activity.requestPermissions(new String[]{Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO}, BasePermissionsActivity.REQUEST_CODE_EXTERNAL_STORAGE);
                 return false;
@@ -219,6 +234,46 @@ public final class QrScanOverlay extends FrameLayout {
                 return false;
             }
         }
+        return true;
+    }
+
+    /** Handles the result of the external system gallery picker launched by {@link #pickFromGallery}. */
+    public static boolean handleGalleryActivityResult(BaseFragment fragment, int requestCode, int resultCode, @Nullable android.content.Intent data) {
+        if (requestCode != REQUEST_CODE_GALLERY_PICK || pendingGalleryOnScanned == null) {
+            return false;
+        }
+        final Utilities.CallbackReturn<String, Boolean> accept = pendingGalleryAccept;
+        final Utilities.Callback<String> onScanned = pendingGalleryOnScanned;
+        pendingGalleryAccept = null;
+        pendingGalleryOnScanned = null;
+        if (resultCode != android.app.Activity.RESULT_OK || data == null || data.getData() == null) {
+            return true;
+        }
+        final android.net.Uri uri = data.getData();
+        Utilities.globalQueue.postRunnable(() -> {
+            String text = null;
+            try {
+                final Point screen = AndroidUtilities.getRealScreenSize();
+                final Bitmap bitmap = ImageLoader.loadBitmap(null, uri, screen.x, screen.y, true);
+                if (bitmap != null) {
+                    text = readQr(bitmap, accept);
+                    bitmap.recycle();
+                }
+            } catch (Throwable e) {
+                FileLog.e(e);
+            }
+            final String found = text;
+            AndroidUtilities.runOnUIThread(() -> whenOnTop(fragment, 0, () -> {
+                if (found != null) {
+                    onScanned.run(found);
+                } else {
+                    BulletinFactory.of(fragment).createSimpleBulletin(
+                        LocaleController.getString(R.string.ScanQrCode),
+                        "未在图片中识别到有效发电报二维码"
+                    ).show();
+                }
+            }));
+        });
         return true;
     }
 
@@ -253,7 +308,7 @@ public final class QrScanOverlay extends FrameLayout {
                         } else {
                             BulletinFactory.of(fragment).createSimpleBulletin(
                                 LocaleController.getString(R.string.ScanQrCode),
-                                LocaleController.getString(R.string.ErrorOccurred)
+                                "未在图片中识别到有效发电报二维码"
                             ).show();
                         }
                     }));
@@ -262,6 +317,26 @@ public final class QrScanOverlay extends FrameLayout {
 
             @Override
             public void startPhotoSelectActivity() {
+                if (fragment == null || fragment.getParentActivity() == null) {
+                    return;
+                }
+                pendingGalleryAccept = accept;
+                pendingGalleryOnScanned = onScanned;
+                try {
+                    android.content.Intent photoPickerIntent = new android.content.Intent(android.content.Intent.ACTION_PICK);
+                    photoPickerIntent.setType("image/*");
+                    fragment.startActivityForResult(photoPickerIntent, REQUEST_CODE_GALLERY_PICK);
+                } catch (Exception e) {
+                    try {
+                        android.content.Intent fallback = new android.content.Intent(android.content.Intent.ACTION_GET_CONTENT);
+                        fallback.setType("image/*");
+                        fragment.startActivityForResult(fallback, REQUEST_CODE_GALLERY_PICK);
+                    } catch (Exception e2) {
+                        pendingGalleryAccept = null;
+                        pendingGalleryOnScanned = null;
+                        FileLog.e(e2);
+                    }
+                }
             }
         });
         fragment.presentFragment(picker);
@@ -1001,24 +1076,43 @@ public final class QrScanOverlay extends FrameLayout {
         }
         final int[] pixels = new int[w * h];
         bitmap.getPixels(pixels, 0, w, 0, 0, w, h);
-        try {
-            final Result result = zxingReader.decode(new BinaryBitmap(new HybridBinarizer(new RGBLuminanceSource(w, h, pixels))));
-            final String text = result != null && result.getText() != null ? result.getText().trim() : null;
-            if (!accepts(accept, text)) {
-                return null;
+        final RGBLuminanceSource baseSource = new RGBLuminanceSource(w, h, pixels);
+        final com.google.zxing.LuminanceSource[] sources = new com.google.zxing.LuminanceSource[]{
+            baseSource,
+            baseSource.invert()
+        };
+        Result result = null;
+        for (com.google.zxing.LuminanceSource src : sources) {
+            for (int pass = 0; pass < 2 && result == null; pass++) {
+                try {
+                    com.google.zxing.Binarizer binarizer = pass == 0
+                        ? new HybridBinarizer(src)
+                        : new com.google.zxing.common.GlobalHistogramBinarizer(src);
+                    result = zxingReader.decode(new BinaryBitmap(binarizer));
+                } catch (Exception ignore) {
+                    result = null;
+                } finally {
+                    zxingReader.reset();
+                }
             }
-            final ResultPoint[] rp = result.getResultPoints();
-            // zxing gives the finder patterns (three, maybe an alignment one): the outline is drawn only for four points
-            final PointF[] points = new PointF[rp != null && rp.length == 4 ? 4 : 0];
-            for (int k = 0; k < points.length; k++) {
-                points[k] = new PointF(rp[k].getX() / w, rp[k].getY() / h);
+            if (result != null) {
+                break;
             }
-            return new Scanned(text, points);
-        } catch (Exception ignore) {
-            return null;
-        } finally {
-            zxingReader.reset();
         }
+        if (result == null) {
+            return null;
+        }
+        final String text = result.getText() != null ? result.getText().trim() : null;
+        if (!accepts(accept, text)) {
+            return null;
+        }
+        final ResultPoint[] rp = result.getResultPoints();
+        // zxing gives the finder patterns (three, maybe an alignment one): the outline is drawn only for four points
+        final PointF[] points = new PointF[rp != null && rp.length == 4 ? 4 : 0];
+        for (int k = 0; k < points.length; k++) {
+            points[k] = new PointF(rp[k].getX() / w, rp[k].getY() / h);
+        }
+        return new Scanned(text, points);
     }
 
     private static boolean accepts(Utilities.CallbackReturn<String, Boolean> accept, @Nullable String text) {

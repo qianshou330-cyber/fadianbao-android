@@ -65,8 +65,16 @@ public class TimelineView extends View {
     }
     // minimal allowed duration to select
     public static final long MIN_SELECT_DURATION = 1 * 1000L;
-    // maximum allowed duration to select
-    public static final long MAX_SELECT_DURATION = (long) (59 * 1000L);
+    // maximum allowed duration to select (legacy fallback constant; prefer getMaxSelectDuration())
+    public static final long MAX_SELECT_DURATION = (long) (30 * 1000L);
+
+    public static long getMaxSelectDuration(int account) {
+        return org.telegram.messenger.FdbConfig.getMaxStoryVideoDurationMs(account);
+    }
+
+    public static long getMaxSelectDuration() {
+        return getMaxSelectDuration(org.telegram.messenger.UserConfig.selectedAccount);
+    }
 
     public interface TimelineDelegate {
         default void onProgressDragChange(boolean dragging) {};
@@ -192,14 +200,14 @@ public class TimelineView extends View {
 
     private int maxCount = 1;
     public void setMaxCount(int maxCount) {
-        this.maxCount = maxCount;
+        this.maxCount = Math.max(1, Math.min(1, maxCount));
     }
     public int getMaxCount() {
         return this.maxCount;
     }
 
     private long maxSelectDuration() {
-        return MAX_SELECT_DURATION * maxCount;
+        return getMaxSelectDuration() * maxCount;
     }
 
     private long getBaseDuration() {
@@ -1511,7 +1519,7 @@ public class TimelineView extends View {
     }
 
     private long minAudioSelect() {
-        return (long) Math.max(MIN_SELECT_DURATION, Math.min(getBaseDuration(), MAX_SELECT_DURATION) * 0.15f);
+        return (long) Math.max(MIN_SELECT_DURATION, Math.min(getBaseDuration(), getMaxSelectDuration()) * 0.15f);
     }
 
     private void moveAudioOffset(final float d) {
@@ -2533,20 +2541,21 @@ public class TimelineView extends View {
                     );
                 }
                 if (maxCount > 1 && videoTrack != null) {
+                    final long maxSelectDuration = getMaxSelectDuration();
                     final long duration = (long) (videoTrack.duration * (videoTrack.right - videoTrack.left));
-                    if (duration > MAX_SELECT_DURATION + 9_999L) {
+                    if (duration > maxSelectDuration + 9_999L) {
                         final float videoLeft = px + ph + (videoTrack.left * videoTrack.duration - scroll) / (float) scrollDuration * sw;
                         final float videoRight = px + ph + (videoTrack.right * videoTrack.duration - scroll) / (float) scrollDuration * sw;
                         canvas.save();
                         canvas.clipRect(videoLeft, h - py - videoHeight, videoRight, h - py);
                         regionPaint.setAlpha((int) (0xFF * lerp(.8f, 1.f, video)));
-                        final int count = (int) Math.min(maxCount - 1, duration / MAX_SELECT_DURATION);
+                        final int count = (int) Math.min(maxCount - 1, duration / maxSelectDuration);
                         for (int i = 1; i <= count; ++i) {
-                            final long thisDuration = Math.min(MAX_SELECT_DURATION, duration - i * MAX_SELECT_DURATION);
+                            final long thisDuration = Math.min(maxSelectDuration, duration - i * maxSelectDuration);
                             if (thisDuration < MIN_SELECT_DURATION) {
                                 break;
                             }
-                            float x = px + ph + ((long) (videoTrack.duration * videoTrack.left) + i * MAX_SELECT_DURATION - scroll) / (float) scrollDuration * sw;
+                            float x = px + ph + ((long) (videoTrack.duration * videoTrack.left) + i * maxSelectDuration - scroll) / (float) scrollDuration * sw;
                             canvas.drawRect(x, h - py - videoHeight, x + dp(1), h - py, regionPaint);
                             canvas.drawText("#" + (1 + i), x + dp(2), h - py - videoHeight + dp(14), countTextPaint);
                         }

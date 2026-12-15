@@ -2305,7 +2305,11 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                                     String rawQuery = data.getEncodedQuery();
                                     if (segs != null && segs.size() >= 2 && "u".equalsIgnoreCase(segs.get(0)) && !TextUtils.isEmpty(segs.get(1))) {
                                         StringBuilder sb = new StringBuilder("tg://resolve?domain=").append(Uri.encode(segs.get(1)));
-                                        if (segs.size() >= 3 && AndroidUtilities.isNumeric(segs.get(2))) {
+                                        if (segs.size() >= 4 && "s".equalsIgnoreCase(segs.get(2)) && AndroidUtilities.isNumeric(segs.get(3))) {
+                                            sb.append("&story=").append(Uri.encode(segs.get(3)));
+                                        } else if (segs.size() >= 4 && "a".equalsIgnoreCase(segs.get(2)) && AndroidUtilities.isNumeric(segs.get(3))) {
+                                            sb.append("&album=").append(Uri.encode(segs.get(3)));
+                                        } else if (segs.size() >= 3 && AndroidUtilities.isNumeric(segs.get(2))) {
                                             sb.append("&post=").append(Uri.encode(segs.get(2)));
                                         }
                                         if (!TextUtils.isEmpty(rawQuery)) {
@@ -2321,13 +2325,23 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                                         }
                                         data = Uri.parse(sb.toString());
                                     } else {
-                                        String rootUsername = Browser.extractFdbRootUsernamePath(data.getPath());
-                                        if (!TextUtils.isEmpty(rootUsername)) {
-                                            StringBuilder sb = new StringBuilder("tg://resolve?domain=").append(Uri.encode(rootUsername));
+                                        String[] multi = Browser.parseFdbMultiSegmentUsernamePath(data.getPath());
+                                        if (multi != null && multi.length == 3) {
+                                            StringBuilder sb = new StringBuilder("tg://resolve?domain=").append(Uri.encode(multi[0]))
+                                                    .append('&').append(multi[1]).append('=').append(Uri.encode(multi[2]));
                                             if (!TextUtils.isEmpty(rawQuery)) {
                                                 sb.append('&').append(rawQuery);
                                             }
                                             data = Uri.parse(sb.toString());
+                                        } else {
+                                            String rootUsername = Browser.extractFdbRootUsernamePath(data.getPath());
+                                            if (!TextUtils.isEmpty(rootUsername)) {
+                                                StringBuilder sb = new StringBuilder("tg://resolve?domain=").append(Uri.encode(rootUsername));
+                                                if (!TextUtils.isEmpty(rawQuery)) {
+                                                    sb.append('&').append(rawQuery);
+                                                }
+                                                data = Uri.parse(sb.toString());
+                                            }
                                         }
                                     }
                                 }
@@ -2349,14 +2363,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                                     boolean isFdbLinkHost = host.equals("fdb.im") || host.equals("fadianbao.im");
                                     if (!isFdbLinkHost && !TextUtils.isEmpty(host)) {
                                         String rawPath = data.getPath();
-                                        String pathLower = rawPath != null ? rawPath.toLowerCase(java.util.Locale.US) : "";
-                                        boolean isKnownImPath = pathLower.startsWith("/u/") || pathLower.startsWith("/join/")
-                                                || pathLower.startsWith("/contact/") || pathLower.startsWith("/+")
-                                                || pathLower.startsWith("/joinchat/") || pathLower.startsWith("/addlist/")
-                                                || pathLower.startsWith("/folder/") || pathLower.startsWith("/addstickers/")
-                                                || pathLower.startsWith("/addemoji/") || pathLower.startsWith("/addtheme/")
-                                                || pathLower.startsWith("/bg/") || pathLower.startsWith("/c/")
-                                                || Browser.extractFdbRootUsernamePath(rawPath) != null;
+                                        boolean isKnownImPath = Browser.isFdbBrandedPath(rawPath);
                                         if (isKnownImPath) {
                                             String configuredHost = MessagesController.getLinkHost(MessagesController.getInstance(currentAccount).linkPrefix);
                                             String pubBase = org.telegram.messenger.FdbConfig.getPublicBaseUrl();
@@ -3648,7 +3655,8 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                     AlertDialog progressDialog = new AlertDialog(LaunchActivity.this, AlertDialog.ALERT_TYPE_SPINNER);
                     progressDialog.setCanCancel(false);
                     progressDialog.show();
-                    byte[] token = Base64.decode(code.substring("tg://login?token=".length()), Base64.URL_SAFE);
+                    String prefix = code.startsWith("fdb://login?token=") ? "fdb://login?token=" : "tg://login?token=";
+                    byte[] token = Base64.decode(code.substring(prefix.length()), Base64.URL_SAFE);
                     TLRPC.TL_auth_acceptLoginToken req = new TLRPC.TL_auth_acceptLoginToken();
                     req.token = token;
                     ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {

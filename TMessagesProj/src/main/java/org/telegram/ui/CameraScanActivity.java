@@ -690,7 +690,18 @@ public class CameraScanActivity extends BaseFragment {
                         return;
                     }
                     final Activity activity = getParentActivity();
-                    if (Build.VERSION.SDK_INT >= 33) {
+                    if (Build.VERSION.SDK_INT >= 34) {
+                        boolean hasImages = activity.checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED;
+                        boolean hasSelected = activity.checkSelfPermission(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED;
+                        if (!hasImages && !hasSelected) {
+                            activity.requestPermissions(new String[]{
+                                Manifest.permission.READ_MEDIA_IMAGES,
+                                Manifest.permission.READ_MEDIA_VIDEO,
+                                Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+                            }, BasePermissionsActivity.REQUEST_CODE_EXTERNAL_STORAGE);
+                            return;
+                        }
+                    } else if (Build.VERSION.SDK_INT >= 33) {
                         if (activity.checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) != PackageManager.PERMISSION_GRANTED) {
                             activity.requestPermissions(new String[]{Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO}, BasePermissionsActivity.REQUEST_CODE_EXTERNAL_STORAGE);
                             return;
@@ -714,11 +725,18 @@ public class CameraScanActivity extends BaseFragment {
                                         Point screenSize = AndroidUtilities.getRealScreenSize();
                                         Bitmap bitmap = ImageLoader.loadBitmap(info.path, null, screenSize.x, screenSize.y, true);
                                         QrResult res = tryReadQr(null, null, 0, 0, 0, bitmap);
-                                        if (res != null) {
-                                            if (delegate != null) {
-                                                delegate.didFindQr(res.text);
-                                            }
-                                            removeSelfFromStack();
+                                        if (res != null && !TextUtils.isEmpty(res.text)) {
+                                            deliverGalleryQrResult(res.text);
+                                        } else {
+                                            AndroidUtilities.runOnUIThread(() -> {
+                                                org.telegram.ui.Components.BulletinFactory factory = org.telegram.ui.Components.BulletinFactory.global();
+                                                if (factory != null) {
+                                                    factory.createSimpleBulletin(
+                                                        LocaleController.getString(R.string.ScanQrCode),
+                                                        currentType == TYPE_QR_LOGIN ? "未识别到有效的发电报登录二维码" : "未在图片中识别到有效二维码"
+                                                    ).show();
+                                                }
+                                            });
                                         }
                                     }
                                 }
@@ -1000,6 +1018,23 @@ public class CameraScanActivity extends BaseFragment {
         return recognizedPoints;
     }
 
+    private void deliverGalleryQrResult(String text) {
+        if (delegate == null) {
+            finishFragment();
+            return;
+        }
+        boolean async = delegate.processQr(text, () -> AndroidUtilities.runOnUIThread(() -> {
+            if (delegate != null) {
+                delegate.didFindQr(text);
+            }
+            finishFragment();
+        }));
+        if (!async) {
+            delegate.didFindQr(text);
+            finishFragment();
+        }
+    }
+
     @Override
     public void onActivityResultFragment(int requestCode, int resultCode, Intent data) {
         if (resultCode == Activity.RESULT_OK && requestCode == 11 && data != null && data.getData() != null) {
@@ -1007,11 +1042,18 @@ public class CameraScanActivity extends BaseFragment {
                 Point screenSize = AndroidUtilities.getRealScreenSize();
                 Bitmap bitmap = ImageLoader.loadBitmap(null, data.getData(), screenSize.x, screenSize.y, true);
                 QrResult res = tryReadQr(null, null, 0, 0, 0, bitmap);
-                if (res != null) {
-                    if (delegate != null) {
-                        delegate.didFindQr(res.text);
-                    }
-                    finishFragment();
+                if (res != null && !TextUtils.isEmpty(res.text)) {
+                    deliverGalleryQrResult(res.text);
+                } else {
+                    AndroidUtilities.runOnUIThread(() -> {
+                        org.telegram.ui.Components.BulletinFactory factory = org.telegram.ui.Components.BulletinFactory.global();
+                        if (factory != null) {
+                            factory.createSimpleBulletin(
+                                LocaleController.getString(R.string.ScanQrCode),
+                                currentType == TYPE_QR_LOGIN ? "未识别到有效的发电报登录二维码" : "未在图片中识别到有效二维码"
+                            ).show();
+                        }
+                    });
                 }
             } catch (Throwable e) {
                 FileLog.e(e);
@@ -1308,12 +1350,13 @@ public class CameraScanActivity extends BaseFragment {
                             bounds.set(minX, minY, maxX, maxY);
                         }
                     } else {
+                        width = inverted.getWidth();
+                        height = inverted.getHeight();
                         Bitmap monochrome = monochrome(inverted, 90);
                         inverted.recycle();
                         frame = new Frame.Builder().setBitmap(monochrome).build();
-                        width = inverted.getWidth();
-                        height = inverted.getHeight();
                         codes = visionQrReader.detect(frame);
+                        monochrome.recycle();
                         if (codes != null && codes.size() > 0) {
                             Barcode code = codes.valueAt(0);
                             text = code.rawValue;
@@ -1354,7 +1397,26 @@ public class CameraScanActivity extends BaseFragment {
                     height = size.getHeight();
                 }
 
-                Result result = qrReader.decode(new BinaryBitmap(new GlobalHistogramBinarizer(source)));
+                // FaDianBao Round 16 (AND-2): multi-pass ZXing decode (GlobalHistogram + HybridBinarizer + inverted dark-QR retry)
+                Result result = null;
+                LuminanceSource[] candidates = new LuminanceSource[]{ source, source.invert() };
+                for (LuminanceSource candidate : candidates) {
+                    for (int pass = 0; pass < 2 && result == null; pass++) {
+                        try {
+                            com.google.zxing.Binarizer binarizer = pass == 0
+                                    ? new GlobalHistogramBinarizer(candidate)
+                                    : new com.google.zxing.common.HybridBinarizer(candidate);
+                            result = qrReader.decode(new BinaryBitmap(binarizer));
+                        } catch (Throwable ignored) {
+                            result = null;
+                        } finally {
+                            qrReader.reset();
+                        }
+                    }
+                    if (result != null) {
+                        break;
+                    }
+                }
                 if (result == null) {
                     onNoQrFound();
                     return null;
@@ -1391,11 +1453,9 @@ public class CameraScanActivity extends BaseFragment {
                 onNoQrFound();
                 return null;
             }
-            if (!needGalleryButton) {
-                if (currentType == TYPE_QR_LOGIN && !text.startsWith("tg://login?token=") && !text.startsWith("fdb://login?token=")) {
-                    onNoQrFound();
-                    return null;
-                }
+            if (currentType == TYPE_QR_LOGIN && !text.startsWith("tg://login?token=") && !text.startsWith("fdb://login?token=")) {
+                onNoQrFound();
+                return null;
             }
             QrResult qrResult = new QrResult();
             if (bounds != null) {

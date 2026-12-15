@@ -331,7 +331,7 @@ public class PreviewView extends FrameLayout {
                     duration = entry.audioDuration;
                 }
                 final int maxCount = timelineView == null ? 1 : timelineView.getMaxCount();
-                entry.audioRight = entry.audioDuration == 0 ? 1 : Math.min(1, Math.min(duration, maxCount * TimelineView.MAX_SELECT_DURATION) / (float) entry.audioDuration);
+                entry.audioRight = entry.audioDuration == 0 ? 1 : Math.min(1, Math.min(duration, maxCount * TimelineView.getMaxSelectDuration()) / (float) entry.audioDuration);
             }
         }
         setupAudio(entry, animated);

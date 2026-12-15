@@ -49,14 +49,15 @@ public class StoryModeTabs extends FrameLayout implements FlashViews.Invertable 
             private final RectF a = new RectF(), b = new RectF(), c = new RectF();
             private final Paint backgroundPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
             private void setRect(int mode, RectF rect) {
-                View view = mode <= -1 ? liveLayout : mode >= 1 ? videoLayout : photoLayout;
+                View view = mode >= 1 ? videoLayout : photoLayout;
                 rect.set(view.getLeft(), view.getBottom() - dp(30), view.getRight(), view.getBottom());
             }
             @Override
             protected void dispatchDraw(@NonNull Canvas canvas) {
-                setRect((int) Math.floor(mode), a);
-                setRect((int) Math.ceil(mode), b);
-                lerp(a, b, mode - (float) Math.floor(mode), c);
+                float clampedMode = Utilities.clamp(mode, 1f, 0f);
+                setRect((int) Math.floor(clampedMode), a);
+                setRect((int) Math.ceil(clampedMode), b);
+                lerp(a, b, clampedMode - (float) Math.floor(clampedMode), c);
                 backgroundPaint.setColor(Theme.multAlpha(ColorUtils.blendARGB(Color.WHITE, Color.BLACK, invert), 0.15f));
                 canvas.drawRoundRect(c, c.height() / 2f, c.height() / 2f, backgroundPaint);
 
@@ -65,6 +66,7 @@ public class StoryModeTabs extends FrameLayout implements FlashViews.Invertable 
         };
         layout.setOrientation(LinearLayout.HORIZONTAL);
 
+        // FaDianBao Round 16 (D7): Livestream tab hidden (keep view initialized but GONE to avoid null refs)
         liveLayout = new FrameLayout(context);
         live = new TextView(context);
         live.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
@@ -72,9 +74,7 @@ public class StoryModeTabs extends FrameLayout implements FlashViews.Invertable 
         live.setTextColor(0xFFFFFFFF);
         live.setText(getString(R.string.StoryLive));
         liveLayout.addView(live, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.BOTTOM, 16, 0, 16, 7));
-        layout.addView(liveLayout, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.MATCH_PARENT, Gravity.FILL_VERTICAL, 0, 0, 6.66f, 0));
-        liveLayout.setOnClickListener(v -> switchModeInternal(-1));
-        ScaleStateListAnimator.apply(liveLayout);
+        liveLayout.setVisibility(View.GONE);
 
         photoLayout = new FrameLayout(context);
         photo = new TextView(context);
@@ -116,6 +116,7 @@ public class StoryModeTabs extends FrameLayout implements FlashViews.Invertable 
     }
 
     private void switchModeInternal(int targetMode) {
+        if (targetMode < 0) targetMode = 0;
         if (toMode == targetMode) return;
         switchMode(targetMode);
         if (onSwitchModeListener != null) {
@@ -124,6 +125,7 @@ public class StoryModeTabs extends FrameLayout implements FlashViews.Invertable 
     }
 
     public void switchMode(int newMode) {
+        if (newMode < 0) newMode = 0;
         if (toMode == newMode) return;
         toMode = newMode;
         if (animator != null) {
@@ -133,7 +135,7 @@ public class StoryModeTabs extends FrameLayout implements FlashViews.Invertable 
         animator.addUpdateListener(anm -> {
             mode = (float) anm.getAnimatedValue();
             if (onSwitchingModeListener != null) {
-                onSwitchingModeListener.run(Utilities.clamp(mode, 1, -1));
+                onSwitchingModeListener.run(Utilities.clamp(mode, 1, 0));
             }
             layout.invalidate();
         });

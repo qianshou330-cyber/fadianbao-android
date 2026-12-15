@@ -2074,18 +2074,11 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
 
             @Override
             public boolean canShowWidget(Integer widgetId) {
+                if (widgetId == WIDGET_LOCATION || widgetId == WIDGET_WEATHER) {
+                    return false;
+                }
                 if (isBot) {
                     return widgetId == WIDGET_PHOTO;
-                }
-                if (widgetId == WIDGET_WEATHER) {
-                    boolean hasWeather = false;
-                    for (int i = 0; i < entitiesView.getChildCount(); ++i) {
-                        if (entitiesView.getChildAt(i) instanceof WeatherView) {
-                            hasWeather = true;
-                            break;
-                        }
-                    }
-                    return !hasWeather;
                 }
                 if (widgetId == WIDGET_CAPTIONS) {
                     return captions != null && captions.canAdd();
@@ -2101,10 +2094,6 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
                         if (entitiesView.getChildAt(i) instanceof ReactionWidgetEntityView) {
                             widgetsCount++;
                         }
-                    }
-                    if (widgetsCount >= MessagesController.getInstance(currentAccount).config.storiesSuggestedReactionsLimitDefault.get() && !UserConfig.getInstance(currentAccount).isPremium()) {
-                        showPremiumBulletin(LocaleController.formatPluralString("StoryPremiumWidgets2", MessagesController.getInstance(currentAccount).config.storiesSuggestedReactionsLimitPremium.get()));
-                        return false;
                     }
                     if (widgetsCount >= MessagesController.getInstance(currentAccount).config.storiesSuggestedReactionsLimitPremium.get()) {
                         try {
@@ -2145,19 +2134,7 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
             return true;
         });
         alert.whenWidgetSelected(widgetId -> {
-            if (widgetId == EmojiBottomSheet.WIDGET_LOCATION) {
-                closing[0] = false;
-                showLocationAlert(null, (location, area) -> appearAnimation(createLocationSticker(location, area, false)));
-                return true;
-            } else if (widgetId == EmojiBottomSheet.WIDGET_WEATHER) {
-                closing[0] = false;
-                Weather.fetch(true, weather -> {
-                    if (weather != null) {
-                        alert.dismiss();
-                        onOpenCloseStickersAlert(false);
-                        appearAnimation(createWeatherView(weather, false));
-                    }
-                });
+            if (widgetId == EmojiBottomSheet.WIDGET_LOCATION || widgetId == EmojiBottomSheet.WIDGET_WEATHER) {
                 return false;
             } else if (widgetId == EmojiBottomSheet.WIDGET_CAPTIONS) {
                 if (captions != null) {
@@ -2178,47 +2155,6 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
                 appearAnimation(reactionWidget);
                 return true;
             } else if (widgetId == EmojiBottomSheet.WIDGET_LINK) {
-                if (!UserConfig.getInstance(currentAccount).isPremium()) {
-                    try {
-                        alert.container.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-                    } catch (Exception ignored) {}
-                    BulletinFactory.of(alert.container, resourcesProvider).createSimpleBulletin(R.raw.star_premium_2,
-                        AndroidUtilities.premiumText(getString(R.string.StoryLinkPremium), () -> {
-                            BaseFragment fragment = new BaseFragment() {
-                                @Override
-                                public int getCurrentAccount() {
-                                    return currentAccount;
-                                }
-                                @Override
-                                public Context getContext() {
-                                    return PaintView.this.getContext();
-                                }
-                                @Override
-                                public Activity getParentActivity() {
-                                    return AndroidUtilities.findActivity(PaintView.this.getContext());
-                                }
-
-                                @Override
-                                public Theme.ResourcesProvider getResourceProvider() {
-                                    return PaintView.this.resourcesProvider;
-                                }
-
-                                @Override
-                                public boolean presentFragment(BaseFragment fragment) {
-                                    BaseFragment fragment1 = LaunchActivity.getLastFragment();
-                                    if (fragment1 == null) return false;
-                                    BaseFragment.BottomSheetParams bottomSheetParams = new BaseFragment.BottomSheetParams();
-                                    bottomSheetParams.transitionFromLeft = true;
-                                    bottomSheetParams.allowNestedScroll = false;
-                                    fragment1.showAsSheet(fragment, bottomSheetParams);
-                                    return true;
-                                }
-                            };
-                            new PremiumFeatureBottomSheet(fragment, PremiumPreviewFragment.PREMIUM_FEATURE_STORIES, true).show();
-                        })
-                    ).show(true);
-                    return false;
-                }
 
                 int linksCount = 0;
                 for (int i = 0; i < entitiesView.getChildCount(); ++i) {

@@ -3004,7 +3004,7 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
             }
         };
         modeSwitcherView.setOnSwitchModeListener(newMode -> {
-            if (takingPhoto || takingVideo) {
+            if (takingPhoto || takingVideo || newMode == MODE_LIVE) {
                 return;
             }
 
@@ -4031,7 +4031,12 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
 
         @Override
         public long getMaxVideoDuration() {
-            return 3 * TimelineView.MAX_SELECT_DURATION;
+            return org.telegram.messenger.FdbConfig.getMaxStoryVideoDurationMs(currentAccount);
+        }
+
+        @Override
+        public long getMaxVisibleVideoDuration() {
+            return org.telegram.messenger.FdbConfig.getMaxStoryVideoDurationMs(currentAccount);
         }
 
         private void startRecording(boolean byLongPress, Runnable whenStarted) {
@@ -7515,46 +7520,10 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
     }
 
     private void openPremium() {
-        if (previewView != null) {
-            previewView.updatePauseReason(4, true);
-        }
         if (captionEdit != null) {
             captionEdit.hidePeriodPopup();
         }
-        PremiumFeatureBottomSheet sheet = new PremiumFeatureBottomSheet(new BaseFragment() {
-            { currentAccount = StoryRecorder.this.currentAccount; }
-            @Override
-            public Dialog showDialog(Dialog dialog) {
-                dialog.show();
-                return dialog;
-            }
-            @Override
-            public Activity getParentActivity() {
-                return StoryRecorder.this.activity;
-            }
-
-            @Override
-            public Theme.ResourcesProvider getResourceProvider() {
-                return new WrappedResourceProvider(resourcesProvider) {
-                    @Override
-                    public void appendColors() {
-                        sparseIntArray.append(Theme.key_dialogBackground, 0xFF1E1E1E);
-                        sparseIntArray.append(Theme.key_windowBackgroundGray, 0xFF000000);
-                    }
-                };
-            }
-
-            @Override
-            public boolean isLightStatusBar() {
-                return false;
-            }
-        }, PremiumPreviewFragment.PREMIUM_FEATURE_STORIES, false);
-        sheet.setOnDismissListener(d -> {
-            if (previewView != null) {
-                previewView.updatePauseReason(4, false);
-            }
-        });
-        sheet.show();
+        // FaDianBao Round 16 (D3): Premium wall disabled in StoryRecorder
     }
 
     private CharSequence premiumText(String text) {

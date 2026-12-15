@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
 """
 Automated KVM Android Emulator interactive screenshot & smoke verification harness
-for FaDianBao v4.0.14 (com.fadianbao.im).
+for FaDianBao v4.0.15 (com.fadianbao.im).
 
-Round 15 / v4.0.14: >= 50 screenshots covering first-launch privacy consent dialog,
-6-page official OpenGL Intro (page 1/2/4 with pure-Java obsidian disc & lightning badge, zero Telegram leaks),
+Round 16 / v4.0.15: >= 55 screenshots covering first-launch privacy consent dialog,
+6-page official OpenGL Intro (verified swipe across page 1/2/4 with pure-Java obsidian disc & lightning badge, zero Telegram leaks),
 dynamic Light/Dark login theme toggle (including dark system nav bar), animated Lottie login logo,
-login phone, OTP, password login, chat list, chat list more menu, Mini App WebView, search,
+login phone, OTP, password login, chat list, Stories top ribbon ("我的动态" + friend story circles),
+StoryViewer & StoryRecorder (no Livestream tab / no Premium wall), chat list more menu, Mini App WebView, search,
 1v1 chat & header menu, official 777000 Service Notifications, sticker & emoji panels,
 P0 consecutive voice send & play/pause + offline persistence, long-press context menu, multi-select,
 group chat & group info (node-located), peer profiles, profile QR code card (for zbarimg verification),
-16-vector App Links / deep-link / malicious URI injection & zero-FATAL logcat verification,
-settings sub-pages, about & update v4.0.14, and admin views.
+18-vector App Links / Stories / deep-link / malicious URI injection & zero-FATAL logcat verification,
+settings sub-pages, about & update v4.0.15, and admin views.
 
 Navigation prefers `am start -d fdb://...` deeplinks (fdb:// is mapped to tg:// internally).
 uiautomator dumps are skipped or fast-timed-out on Lottie/GL/flicker-heavy screens (Intro, login logo, OTP,
@@ -453,9 +454,42 @@ def accept_privacy_consent(w: int, h: int, dp: float, *, capture_fn=None) -> boo
     return True
 
 
-def swipe_left(w: int, h: int, wait: float = 1.2) -> None:
-    run_adb(["shell", "input", "swipe", str(int(w * 0.82)), str(int(h * 0.45)), str(int(w * 0.18)), str(int(h * 0.45)), "320"])
+def swipe_left(w: int, h: int, wait: float = 1.4, duration_ms: int = 650, y_ratio: float = 0.56) -> None:
+    run_adb([
+        "shell", "input", "touchscreen", "swipe",
+        str(int(w * 0.85)), str(int(h * y_ratio)),
+        str(int(w * 0.15)), str(int(h * y_ratio)),
+        str(duration_ms),
+    ])
     time.sleep(wait)
+
+
+def _advance_intro_steps(w: int, h: int, steps: int, expected_titles: tuple[str, ...]) -> bool:
+    """Swipe Intro ViewPager forward by `steps` pages, retrying with slower drag or DPAD_RIGHT if needed."""
+    for _ in range(steps):
+        swipe_left(w, h, wait=1.3, duration_ms=650, y_ratio=0.56)
+    root = dump_ui_xml(timeout_sec=3, attempts=1)
+    texts = collect_texts(root)
+    if any(t in texts for t in expected_titles):
+        print(f"[CHECK] Intro swipe verified via UI text: {expected_titles} in {texts[:6]}")
+        return True
+    # Retry with slower drag higher on ViewPager, then DPAD_RIGHT (focusable ViewPager native arrowScroll)
+    for _ in range(steps):
+        swipe_left(w, h, wait=1.3, duration_ms=900, y_ratio=0.46)
+    root = dump_ui_xml(timeout_sec=3, attempts=1)
+    texts = collect_texts(root)
+    if any(t in texts for t in expected_titles):
+        print(f"[CHECK] Intro retry-swipe verified via UI text: {expected_titles} in {texts[:6]}")
+        return True
+    print(f"[WARN] Intro touch swipe did not match {expected_titles} (texts={texts[:6]}); falling back to KEYCODE_DPAD_RIGHT")
+    for _ in range(steps):
+        run_adb(["shell", "input", "keyevent", "22"])  # KEYCODE_DPAD_RIGHT
+        time.sleep(1.1)
+    root = dump_ui_xml(timeout_sec=3, attempts=1)
+    texts = collect_texts(root)
+    matched = any(t in texts for t in expected_titles)
+    print(f"[CHECK] Intro post-DPAD matched={matched} texts={texts[:6]}")
+    return matched
 
 
 def advance_intro_if_present(
@@ -467,26 +501,21 @@ def advance_intro_if_present(
     capture_pages: bool = False,
     shot_fn=None,
 ) -> bool:
-    """Capture (optionally) Intro pages 1/2/4 and safely advance past 6-page OpenGL Intro to FdbLoginActivity.
-
-    Uses dump=False and coordinate fallback (w//2, int(h*0.875)) because startMessagingButton draws
-    CellFlickerDrawable via per-frame invalidate(), which stalls uiautomator idle-wait.
-    """
-    time.sleep(2.2)
+    """Capture (optionally) Intro pages 1/2/4 and safely advance past 6-page OpenGL Intro to FdbLoginActivity."""
+    time.sleep(2.5)
     if capture_pages and shot_fn is not None:
         shot_fn(
             "intro_page1",
             "首次冷启动 6 页官方 OpenGL Intro 第 1 页（发电报黑曜石渐变底盘 + 脉冲闪电徽标 / 零纸飞机 / 零 Telegram 穿帮）",
             dump=False,
         )
-        swipe_left(w, h, wait=1.5)
+        _advance_intro_steps(w, h, 1, ("快速", "Fast"))
         shot_fn(
             "intro_page2",
             "官方 OpenGL Intro 第 2 页（快速 / 仪表盘指针动画 / 零 Telegram 穿帮）",
             dump=False,
         )
-        swipe_left(w, h, wait=0.9)
-        swipe_left(w, h, wait=1.5)
+        _advance_intro_steps(w, h, 2, ("强大", "Powerful", "安全", "Secure"))
         shot_fn(
             "intro_page4",
             "官方 OpenGL Intro 第 4 页（强大 / 无限星云动画 / 零 Telegram 穿帮）",
@@ -584,6 +613,8 @@ def run_qr_and_deeplink_matrix(
         ("aiwl_joinchat_invalid", "https://aiwl2027.com/joinchat/invalid_ci_hash", "safe_error", False),
         ("aiwl_contact_invalid", "https://aiwl2027.com/contact/invalid_ci_token", "safe_error", False),
         ("aiwl_channel_post", "https://aiwl2027.com/c/123456/1", "safe_error", False),
+        ("aiwl_u_story_link", f"https://aiwl2027.com/u/{peer_user}/s/1", "safe_error", True),
+        ("aiwl_root_story_link", f"https://aiwl2027.com/{peer_user}/s/1", "safe_error", False),
         ("fdb_resolve_user", f"fdb://resolve?domain={peer_user}", "positive", False),
         ("fdb_resolve_profile", f"fdb://resolve?domain={peer_user}&profile=1", "positive", False),
         ("foreign_tme_blocked", f"https://t.me/{peer_user}", "negative", False),
@@ -904,7 +935,7 @@ def main() -> int:
     coords = login_coords(w, status_bar_h, dp)
     run_adb(["shell", "cmd", "uimode", "night", "no"])
     launch_app(clear_data=True)
-    # v4.0.14: capture first-launch privacy consent modal and tap '同意并继续'
+    # v4.0.15: capture first-launch privacy consent modal and tap '同意并继续'
     accept_privacy_consent(
         w,
         h,
@@ -914,14 +945,14 @@ def main() -> int:
             "首次冷启动《用户协议与隐私政策》合规弹窗（服务条款/隐私政策外链 + 未同意前门禁）",
         ),
     )
-    # v4.0.14: capture 6-page official OpenGL Intro (pages 1, 2, 4) and advance to FdbLoginActivity
+    # v4.0.15: capture 6-page official OpenGL Intro (pages 1, 2, 4) and advance to FdbLoginActivity
     advance_intro_if_present(w, h, dp, nav_bar_h=nav_bar_h, capture_pages=True, shot_fn=shot)
     # Login page now plays 60fps Lottie logo (Style 3: Soar Flyby); capture two frames 1.1s apart.
     shot("login_phone_cold_launch", "冷启动 +86 手机号登录页（动态 Lottie 徽标首帧 / 浅色模式 / 零 IP / 零技术术语）", dump=False)
     time.sleep(1.1)
     shot("login_phone_logo_anim_motion", "登录页动态 Lottie 徽标（凌空掠影·纸翼巡航 1.1s 连续动画帧）", dump=False)
 
-    # v4.0.14: verify dynamic Light <-> Dark theme switching on login screen (including dark system navigation bar)
+    # v4.0.15: verify dynamic Light <-> Dark theme switching on login screen (including dark system navigation bar)
     run_adb(["shell", "cmd", "uimode", "night", "yes"])
     time.sleep(2.0)
     shot("login_phone_dark_mode", "登录页跟随系统切换深色模式（含深色系统导航栏适配）", dump=False)
@@ -1010,6 +1041,60 @@ def main() -> int:
     shot("chat_list", "主界面聊天列表（24 小时制 / 777000 发电报服务通知）" if logged_in else "未登录（未配置测试账号）", check_ampm=True)
 
     if logged_in:
+        # Round 16 check: Stories top ribbon ("我的动态" + friend story circle), StoryViewer, and StoryRecorder (no Livestream tab)
+        gentle_swipe_down(w, h, wait=1.5)
+        stories_root = shot("stories_top_ribbon", "聊天列表顶部动态栏（我的动态 + 好友动态头像环 + 动态发布按钮）")
+        stories_texts = collect_texts(stories_root)
+        stories_descs = collect_descs(stories_root)
+        has_my_story = any("我的动态" in s or "My Story" in s for s in stories_texts + stories_descs)
+        print(f"[CHECK] stories_top_ribbon has_my_story={has_my_story} texts={stories_texts[:10]}")
+
+        # Try opening a friend's active story circle from the top ribbon into StoryViewer
+        story_viewer_opened = False
+        if stories_root is not None:
+            ribbon_max_y = status_bar_h + int(dp * 175)
+            skip_labels = {"我的动态", "My Story", "搜索聊天", "搜索", "Search", "编辑", "Edit", "聊天", "Chats", "发电报", "更多选项"}
+            for elem in stories_root.iter("node"):
+                b = parse_bounds(elem.attrib.get("bounds", ""))
+                if not b:
+                    continue
+                cy = (b[1] + b[3]) // 2
+                if not (action_bar_y <= cy <= ribbon_max_y):
+                    continue
+                lbl = (elem.attrib.get("text") or elem.attrib.get("content-desc") or "").strip()
+                if lbl and lbl not in skip_labels and ("动态" in lbl or "Story" in lbl or (b[2] - b[0] <= int(dp * 95) and b[3] - b[1] <= int(dp * 105))):
+                    if tap_node(elem, wait=2.2):
+                        sv_root = dump_ui_xml(timeout_sec=3, attempts=1)
+                        sv_texts = collect_texts(sv_root)
+                        if not any(k in sv_texts for k in ("搜索聊天", "我的动态")):
+                            story_viewer_opened = True
+                            shot("story_viewer", "动态播放器 StoryViewer（全屏浏览 / 无隐身模式 / 无高级版付费墙 / 受控防保存）", dump=False)
+                            key_back(wait=1.2)
+                            break
+                        back_to_chat_list()
+        if not story_viewer_opened:
+            # Fallback: invoke branded Story deep link (/u/<peer>/s/1) to verify StoryViewer / safe error handling
+            deeplink(f"https://aiwl2027.com/u/{peer_user}/s/1", wait=2.5)
+            shot("story_viewer", f"品牌动态深链 /u/{peer_user}/s/1 响应（StoryViewer 或无动态优雅提示 / 零崩溃）", dump=False)
+            key_back(wait=1.0)
+            back_to_chat_list()
+
+        # Verify StoryRecorder bottom mode tabs (Photo/Video only, NO Livestream tab, NO Premium wall)
+        fab_root = dump_ui_xml(timeout_sec=4, attempts=1)
+        story_fab = first_node(
+            find_node(fab_root, desc_contains="发布动态"),
+            find_node(fab_root, desc_contains="新动态"),
+            find_node(fab_root, desc_contains="Post a Story"),
+            find_node(fab_root, text_exact="我的动态"),
+            find_node(fab_root, desc_contains="我的动态"),
+        )
+        if tap_node(story_fab, wait=2.4):
+            dismiss_system_popups()
+            shot("story_recorder_no_livestream", "动态发布器 StoryRecorder（底部仅保留拍照/视频，零直播页签 / 无高级版弹窗）", dump=False)
+            key_back(wait=1.0)
+            key_back(wait=0.8)
+            back_to_chat_list()
+
         # Round 6/7 check: Chat list top-right menu (Voice/Video Calls hidden + Mini App item visible)
         tap(overflow_xy[0], overflow_xy[1], wait=1.8)
         menu_root = shot("chat_list_more_menu_no_calls_miniapp", "聊天列表更多菜单（默认隐藏通话入口 + 展示小程序入口）")
@@ -1258,13 +1343,13 @@ def main() -> int:
         swipe_up(w, h, wait=0.9)
         swipe_up(w, h, wait=0.9)
         swipe_up(w, h, wait=0.9)
-        footer_root = shot("about_version_footer", "设置底部：发电报 Android 版 v4.0.14（含检查更新 / 导出脱敏诊断日志 / 隐私政策）")
+        footer_root = shot("about_version_footer", "设置底部：发电报 Android 版 v4.0.15（含检查更新 / 导出脱敏诊断日志 / 隐私政策）")
         footer_texts = collect_texts(footer_root)
         if any(k in footer_texts for k in ("使用账号密码登录", "请输入手机号", "下一步")):
             raise RuntimeError(f"P0 REGRESSION: about_version_footer dropped to login screen! texts={footer_texts[:12]}")
         if not tap_text(["检查发电报版本更新"], wait=2.4, root=footer_root):
             tap(int(w * 0.50), int(h * 0.78), wait=2.4)
-        shot("update_check", "点击检查更新后的结果提示（当前版本已是最新 v4.0.14）", dump=False)
+        shot("update_check", "点击检查更新后的结果提示（当前版本已是最新 v4.0.15）", dump=False)
         back_to_chat_list()
 
     # ── C. Admin account ───────────────────────────────────────────────────
