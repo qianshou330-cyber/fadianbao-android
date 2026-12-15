@@ -275,6 +275,19 @@ public final class FdbPrivacyConsentDialog {
         }
     }
 
+    public static void dismissIfShowing() {
+        Dialog dlg = activeDialog;
+        activeDialog = null;
+        if (dlg != null) {
+            try {
+                if (dlg.isShowing()) {
+                    dlg.dismiss();
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
     private static void openExternalLegalUrl(Activity activity, String url) {
         if (activity == null) {
             return;

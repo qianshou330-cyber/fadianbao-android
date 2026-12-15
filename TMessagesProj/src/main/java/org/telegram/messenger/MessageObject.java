@@ -12151,6 +12151,9 @@ public class MessageObject {
         if (message == null) {
             return false;
         }
+        if (message.action instanceof TLRPC.TL_messageActionScreenshotTaken && !FdbConfig.isAdmin(currentAccount)) {
+            return false;
+        }
         if (ChatObject.isChannelAndNotMegaGroup(chat) && message.action instanceof TLRPC.TL_messageActionChatJoinedByRequest) {
             return false;
         }

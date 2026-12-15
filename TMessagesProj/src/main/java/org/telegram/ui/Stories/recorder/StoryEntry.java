@@ -1284,8 +1284,15 @@ public class StoryEntry {
                 }
                 FileLog.d("story bitrate, original = " + info.originalBitrate + " => " + info.bitrate);
                 info.originalDuration = (duration = params[0][AnimatedFileInfo.PARAM_NUM_DURATION]) * 1000L;
+                final long maxStoryDurationMs = org.telegram.messenger.FdbConfig.getMaxStoryVideoDurationMs(currentAccount);
+                if (duration > 0 && maxStoryDurationMs > 0 && (right - left) * duration > maxStoryDurationMs) {
+                    right = Math.min(1f, left + (float) maxStoryDurationMs / duration);
+                }
                 info.startTime = (long) (left * duration) * 1000L;
                 info.endTime = (long) (right * duration) * 1000L;
+                if (maxStoryDurationMs > 0 && info.endTime - info.startTime > maxStoryDurationMs * 1000L) {
+                    info.endTime = info.startTime + maxStoryDurationMs * 1000L;
+                }
                 info.estimatedDuration = info.endTime - info.startTime;
                 info.volume = videoVolume;
                 info.muted = muted;

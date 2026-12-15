@@ -188,6 +188,8 @@ public class ApplicationLoader extends Application {
         return null;
     }
 
+    private static final Object POST_INIT_LOCK = new Object();
+
     public static void postInitApplication() {
         if (applicationInited || applicationContext == null) {
             return;
@@ -195,85 +197,93 @@ public class ApplicationLoader extends Application {
         if (!org.telegram.ui.FdbPrivacyConsentDialog.hasConsented()) {
             return;
         }
-        applicationInited = true;
-        NativeLoader.initNativeLibs(ApplicationLoader.applicationContext);
+        synchronized (POST_INIT_LOCK) {
+            if (applicationInited || applicationContext == null) {
+                return;
+            }
+            if (!org.telegram.ui.FdbPrivacyConsentDialog.hasConsented()) {
+                return;
+            }
+            NativeLoader.initNativeLibs(ApplicationLoader.applicationContext);
 
-        try {
-            LocaleController.getInstance(); //TODO improve
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
+            try {
+                LocaleController.getInstance(); //TODO improve
+            } catch (Exception e) {
+                e.printStackTrace();
+            }
 
-        try {
-            connectivityManager = (ConnectivityManager) ApplicationLoader.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE);
-            BroadcastReceiver networkStateReceiver = new BroadcastReceiver() {
-                @Override
-                public void onReceive(Context context, Intent intent) {
-                    try {
-                        currentNetworkInfo = connectivityManager.getActiveNetworkInfo();
-                    } catch (Throwable ignore) {
+            try {
+                connectivityManager = (ConnectivityManager) ApplicationLoader.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE);
+                BroadcastReceiver networkStateReceiver = new BroadcastReceiver() {
+                    @Override
+                    public void onReceive(Context context, Intent intent) {
+                        try {
+                            currentNetworkInfo = connectivityManager.getActiveNetworkInfo();
+                        } catch (Throwable ignore) {
 
+                        }
+
+                        boolean isSlow = isConnectionSlow();
+                        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+                            ConnectionsManager.getInstance(a).checkConnection();
+                            FileLoader.getInstance(a).onNetworkChanged(isSlow);
+                        }
                     }
+                };
+                IntentFilter filter = new IntentFilter(ConnectivityManager.CONNECTIVITY_ACTION);
+                ApplicationLoader.applicationContext.registerReceiver(networkStateReceiver, filter);
+            } catch (Exception e) {
+                e.printStackTrace();
+            }
 
-                    boolean isSlow = isConnectionSlow();
-                    for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-                        ConnectionsManager.getInstance(a).checkConnection();
-                        FileLoader.getInstance(a).onNetworkChanged(isSlow);
-                    }
+            try {
+                final IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_ON);
+                filter.addAction(Intent.ACTION_SCREEN_OFF);
+                final BroadcastReceiver mReceiver = new ScreenReceiver();
+                applicationContext.registerReceiver(mReceiver, filter);
+            } catch (Exception e) {
+                e.printStackTrace();
+            }
+
+            LiteMode.registerBatteryReceiver();
+
+            try {
+                PowerManager pm = (PowerManager) ApplicationLoader.applicationContext.getSystemService(Context.POWER_SERVICE);
+                isScreenOn = pm.isScreenOn();
+                if (BuildVars.LOGS_ENABLED) {
+                    FileLog.d("screen state = " + isScreenOn);
                 }
-            };
-            IntentFilter filter = new IntentFilter(ConnectivityManager.CONNECTIVITY_ACTION);
-            ApplicationLoader.applicationContext.registerReceiver(networkStateReceiver, filter);
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
-
-        try {
-            final IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_ON);
-            filter.addAction(Intent.ACTION_SCREEN_OFF);
-            final BroadcastReceiver mReceiver = new ScreenReceiver();
-            applicationContext.registerReceiver(mReceiver, filter);
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
-
-        LiteMode.registerBatteryReceiver();
-
-        try {
-            PowerManager pm = (PowerManager) ApplicationLoader.applicationContext.getSystemService(Context.POWER_SERVICE);
-            isScreenOn = pm.isScreenOn();
-            if (BuildVars.LOGS_ENABLED) {
-                FileLog.d("screen state = " + isScreenOn);
+            } catch (Exception e) {
+                e.printStackTrace();
             }
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
 
-        SharedConfig.loadConfig();
-        SharedPrefsHelper.init(applicationContext);
-        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) { //TODO improve account
-            UserConfig.getInstance(a).loadConfig();
-            MessagesController.getInstance(a);
-            if (a == 0) {
-                SharedConfig.pushStringStatus = "__FIREBASE_GENERATING_SINCE_" + ConnectionsManager.getInstance(a).getCurrentTime() + "__";
-            } else {
-                ConnectionsManager.getInstance(a);
+            SharedConfig.loadConfig();
+            SharedPrefsHelper.init(applicationContext);
+            for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) { //TODO improve account
+                UserConfig.getInstance(a).loadConfig();
+                MessagesController.getInstance(a);
+                if (a == 0) {
+                    SharedConfig.pushStringStatus = "__FIREBASE_GENERATING_SINCE_" + ConnectionsManager.getInstance(a).getCurrentTime() + "__";
+                } else {
+                    ConnectionsManager.getInstance(a);
+                }
+                TLRPC.User user = UserConfig.getInstance(a).getCurrentUser();
+                if (user != null) {
+                    MessagesController.getInstance(a).putUser(user, true);
+                    SendMessagesHelper.getInstance(a).checkUnsentMessages();
+                    FeedReports.resume(a);
+                }
             }
-            TLRPC.User user = UserConfig.getInstance(a).getCurrentUser();
-            if (user != null) {
-                MessagesController.getInstance(a).putUser(user, true);
-                SendMessagesHelper.getInstance(a).checkUnsentMessages();
-                FeedReports.resume(a);
-            }
-        }
 
-        MediaController.getInstance();
-        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) { //TODO improve account
-            ContactsController.getInstance(a).checkAppAccount();
-            DownloadController.getInstance(a);
-        }
-        if (org.telegram.ui.FdbPrivacyConsentDialog.hasConsented()) {
-            initNonEssentialServicesAfterConsent();
+            MediaController.getInstance();
+            for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) { //TODO improve account
+                ContactsController.getInstance(a).checkAppAccount();
+                DownloadController.getInstance(a);
+            }
+            applicationInited = true;
+            if (org.telegram.ui.FdbPrivacyConsentDialog.hasConsented()) {
+                initNonEssentialServicesAfterConsent();
+            }
         }
     }
 
@@ -290,10 +300,12 @@ public class ApplicationLoader extends Application {
     }
 
     private static void initNonEssentialServicesAfterConsent() {
-        if (nonEssentialServicesInitialized) {
-            return;
+        synchronized (POST_INIT_LOCK) {
+            if (nonEssentialServicesInitialized) {
+                return;
+            }
+            nonEssentialServicesInitialized = true;
         }
-        nonEssentialServicesInitialized = true;
         if (ApplicationLoader.applicationContext instanceof ApplicationLoader) {
             ApplicationLoader app = (ApplicationLoader) ApplicationLoader.applicationContext;
             app.initPushServices();

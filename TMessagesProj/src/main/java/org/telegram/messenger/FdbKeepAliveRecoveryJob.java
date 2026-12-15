@@ -93,15 +93,29 @@ public class FdbKeepAliveRecoveryJob extends JobService {
 
     @Override
     public boolean onStartJob(JobParameters params) {
+        if (!org.telegram.ui.FdbPrivacyConsentDialog.hasConsented()) {
+            jobFinished(params, false);
+            return false;
+        }
+        try {
+            ApplicationLoader.postInitApplication();
+        } catch (Throwable e) {
+            if (BuildVars.LOGS_ENABLED) {
+                FileLog.e("FdbKeepAliveRecoveryJob postInit error", e);
+            }
+        }
+        final boolean isForeground = !ApplicationLoader.mainInterfacePaused && !ApplicationLoader.mainInterfaceStopped;
         Utilities.globalQueue.postRunnable(() -> {
             try {
                 if (org.telegram.ui.FdbPrivacyConsentDialog.hasConsented()) {
-                    ApplicationLoader.postInitApplication();
                     int account = UserConfig.selectedAccount;
-                    if (UserConfig.getInstance(account).isClientActivated()) {
+                    if (UserConfig.isValidAccount(account) && UserConfig.getInstance(account).isClientActivated()) {
                         ConnectionsManager.getInstance(account).resumeNetworkMaybe();
+                        ConnectionsManager.getInstance(account).checkConnection();
                     }
-                    ApplicationLoader.startPushService();
+                    if (isForeground) {
+                        AndroidUtilities.runOnUIThread(ApplicationLoader::startPushService);
+                    }
                 }
             } catch (Throwable e) {
                 if (BuildVars.LOGS_ENABLED) {

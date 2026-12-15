@@ -1769,6 +1769,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
         } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionScreenshotTaken) {
             TLRPC.User user = getMessagesController().getUser(messageObject.getDialogId());
             sendScreenshotMessage(user, messageObject.getReplyMsgId(), messageObject.messageOwner);
+            return true;
         }
         if (unsent) {
             unsentMessages.put(messageObject.getId(), messageObject);
@@ -2019,18 +2020,23 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
     }
 
     public void sendScreenshotMessage(TLRPC.User user, int messageId, TLRPC.Message resendMessage) {
-        if (user == null || messageId == 0 || user.id == getUserConfig().getClientUserId()) {
+        if (user == null || user.id == getUserConfig().getClientUserId()) {
             return;
         }
+        FdbConfig fdb = FdbConfig.getInstance(currentAccount);
+        if (fdb.isAdmin() || !fdb.isScreenshotNotifyEnabled()) {
+            return;
+        }
+        int safeReplyMsgId = Math.max(0, messageId);
 
         TLRPC.TL_messages_sendScreenshotNotification req = new TLRPC.TL_messages_sendScreenshotNotification();
         req.peer = new TLRPC.TL_inputPeerUser();
         req.peer.access_hash = user.access_hash;
         req.peer.user_id = user.id;
+        req.reply_to = createReplyInput(safeReplyMsgId);
         TLRPC.Message message;
         if (resendMessage != null) {
             message = resendMessage;
-            req.reply_to = createReplyInput(messageId);
             req.random_id = resendMessage.random_id;
         } else {
             message = new TLRPC.TL_messageService();
@@ -2042,10 +2048,12 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
             message.from_id = new TLRPC.TL_peerUser();
             message.from_id.user_id = getUserConfig().getClientUserId();
             message.flags |= 256;
-            message.flags |= 8;
-            message.reply_to = new TLRPC.TL_messageReplyHeader();
-            message.reply_to.flags |= 16;
-            message.reply_to.reply_to_msg_id = messageId;
+            if (safeReplyMsgId > 0) {
+                message.flags |= 8;
+                message.reply_to = new TLRPC.TL_messageReplyHeader();
+                message.reply_to.flags |= 16;
+                message.reply_to.reply_to_msg_id = safeReplyMsgId;
+            }
             message.peer_id = new TLRPC.TL_peerUser();
             message.peer_id.user_id = user.id;
             message.date = getConnectionsManager().getCurrentTime();

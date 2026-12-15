@@ -428,8 +428,8 @@
     <string name="ActionTTLDisabled">un1 已停用自动删除计时器</string>
     <string name="ActionTTLYouChanged">您已设置消息在 %1$s 后自动删除</string>
     <string name="ActionTTLYouDisabled">您关闭了自动删除定时器</string>
-    <string name="ActionTakeScreenshoot">un1 截了一张图！</string>
-    <string name="ActionTakeScreenshootYou">您截了一张图！</string>
+    <string name="ActionTakeScreenshoot">un1 截取了屏幕截图</string>
+    <string name="ActionTakeScreenshootYou">您截取了屏幕截图</string>
     <string name="ActionUniqueGiftCrafted">您制作了一件新礼物！</string>
     <string name="ActionUniqueGiftResaleInboundTON">**un1** 已为您购买一份价值 %s Gram 的礼物！</string>
     <string name="ActionUniqueGiftResaleInbound_one">**un1** 购买了一份价格为 %d 颗星星的礼物给您！</string>

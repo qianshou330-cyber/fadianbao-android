@@ -9372,6 +9372,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             updateProfileData(false);
         } else if (id == NotificationCenter.contactsDidLoad || id == NotificationCenter.channelRightsUpdated || id == NotificationCenter.fdbFlagsUpdated) {
             createActionBarMenu(true);
+            if (id == NotificationCenter.fdbFlagsUpdated && flagSecure != null) {
+                flagSecure.invalidate();
+            }
         } else if (id == NotificationCenter.encryptedChatCreated) {
             if (creatingChat) {
                 AndroidUtilities.runOnUIThread(() -> {

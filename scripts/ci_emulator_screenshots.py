@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
 """
 Automated KVM Android Emulator interactive screenshot & smoke verification harness
-for FaDianBao v4.0.15 (com.fadianbao.im).
+for FaDianBao v4.0.16 (com.fadianbao.im).
 
-Round 16 / v4.0.15: >= 55 screenshots covering first-launch privacy consent dialog,
+Round 17 / v4.0.16: >= 55 screenshots covering first-launch privacy consent dialog,
 6-page official OpenGL Intro (verified swipe across page 1/2/4 with pure-Java obsidian disc & lightning badge, zero Telegram leaks),
-dynamic Light/Dark login theme toggle (including dark system nav bar), animated Lottie login logo,
+dynamic Light/Dark login theme toggle (including dark system nav bar & Intro status bar), animated Lottie login logo,
 login phone, OTP, password login, chat list, Stories top ribbon ("我的动态" + friend story circles),
 StoryViewer & StoryRecorder (no Livestream tab / no Premium wall), chat list more menu, Mini App WebView, search,
-1v1 chat & header menu, official 777000 Service Notifications, sticker & emoji panels,
+1v1 chat & header menu, Android 14 1v1 screenshot notification (member notify + admin silent bypass),
+official 777000 Service Notifications, sticker & emoji panels,
 P0 consecutive voice send & play/pause + offline persistence, long-press context menu, multi-select,
 group chat & group info (node-located), peer profiles, profile QR code card (for zbarimg verification),
-18-vector App Links / Stories / deep-link / malicious URI injection & zero-FATAL logcat verification,
-settings sub-pages, about & update v4.0.15, and admin views.
+19-vector App Links / Stories / fdb://u/<user>/s/<id> / deep-link / malicious URI injection & zero-FATAL logcat verification,
+settings sub-pages, about & HTTPS updater v4.0.16, and admin views.
 
 Navigation prefers `am start -d fdb://...` deeplinks (fdb:// is mapped to tg:// internally).
 uiautomator dumps are skipped or fast-timed-out on Lottie/GL/flicker-heavy screens (Intro, login logo, OTP,
@@ -615,6 +616,7 @@ def run_qr_and_deeplink_matrix(
         ("aiwl_channel_post", "https://aiwl2027.com/c/123456/1", "safe_error", False),
         ("aiwl_u_story_link", f"https://aiwl2027.com/u/{peer_user}/s/1", "safe_error", True),
         ("aiwl_root_story_link", f"https://aiwl2027.com/{peer_user}/s/1", "safe_error", False),
+        ("fdb_u_story_link", f"fdb://u/{peer_user}/s/1", "safe_error", False),
         ("fdb_resolve_user", f"fdb://resolve?domain={peer_user}", "positive", False),
         ("fdb_resolve_profile", f"fdb://resolve?domain={peer_user}&profile=1", "positive", False),
         ("foreign_tme_blocked", f"https://t.me/{peer_user}", "negative", False),
@@ -935,7 +937,7 @@ def main() -> int:
     coords = login_coords(w, status_bar_h, dp)
     run_adb(["shell", "cmd", "uimode", "night", "no"])
     launch_app(clear_data=True)
-    # v4.0.15: capture first-launch privacy consent modal and tap '同意并继续'
+    # v4.0.16: capture first-launch privacy consent modal and tap '同意并继续'
     accept_privacy_consent(
         w,
         h,
@@ -945,14 +947,14 @@ def main() -> int:
             "首次冷启动《用户协议与隐私政策》合规弹窗（服务条款/隐私政策外链 + 未同意前门禁）",
         ),
     )
-    # v4.0.15: capture 6-page official OpenGL Intro (pages 1, 2, 4) and advance to FdbLoginActivity
+    # v4.0.16: capture 6-page official OpenGL Intro (pages 1, 2, 4) and advance to FdbLoginActivity
     advance_intro_if_present(w, h, dp, nav_bar_h=nav_bar_h, capture_pages=True, shot_fn=shot)
     # Login page now plays 60fps Lottie logo (Style 3: Soar Flyby); capture two frames 1.1s apart.
     shot("login_phone_cold_launch", "冷启动 +86 手机号登录页（动态 Lottie 徽标首帧 / 浅色模式 / 零 IP / 零技术术语）", dump=False)
     time.sleep(1.1)
     shot("login_phone_logo_anim_motion", "登录页动态 Lottie 徽标（凌空掠影·纸翼巡航 1.1s 连续动画帧）", dump=False)
 
-    # v4.0.15: verify dynamic Light <-> Dark theme switching on login screen (including dark system navigation bar)
+    # v4.0.16: verify dynamic Light <-> Dark theme switching on login screen (including dark system navigation bar)
     run_adb(["shell", "cmd", "uimode", "night", "yes"])
     time.sleep(2.0)
     shot("login_phone_dark_mode", "登录页跟随系统切换深色模式（含深色系统导航栏适配）", dump=False)
@@ -1148,7 +1150,14 @@ def main() -> int:
         # 1v1 chat via deeplink (leave compose box empty so the right button stays the Mic button!)
         deeplink(f"fdb://resolve?domain={peer_user}", wait=3.5)
         shot("private_chat", f"与 @{peer_user} 的单聊（无顶部通话图标 / 贴纸 / 防撤回 / 语音消息气泡）", dump=False, check_ampm=False)
-        chat_root = dump_ui_xml(timeout_sec=4, attempts=1)
+        # Round 17: Trigger Android 14 system screenshot key (KEYCODE_SYSRQ=120) in member 1v1 chat
+        run_adb(["shell", "input", "keyevent", "120"], timeout=15)
+        time.sleep(2.5)
+        r17_member_ss_root = shot("r17_member_screenshot_notify", f"Round 17：普通成员与 @{peer_user} 单聊触发系统截屏 → 应弹出「您截取了屏幕截图」灰条")
+        r17_member_ss_texts = collect_texts(r17_member_ss_root)
+        r17_member_ss_seen = any("截取了屏幕截图" in t or "took a screenshot" in t.lower() for t in r17_member_ss_texts)
+        print(f"[CHECK] r17_member_screenshot_notify seen={r17_member_ss_seen}")
+        chat_root = r17_member_ss_root if r17_member_ss_root is not None else dump_ui_xml(timeout_sec=4, attempts=1)
         # Round 6 check: 1v1 chat header menu (node-located overflow button to prevent drift)
         more_btn = first_node(
             find_node(chat_root, desc_contains="更多选项"),
@@ -1343,13 +1352,13 @@ def main() -> int:
         swipe_up(w, h, wait=0.9)
         swipe_up(w, h, wait=0.9)
         swipe_up(w, h, wait=0.9)
-        footer_root = shot("about_version_footer", "设置底部：发电报 Android 版 v4.0.15（含检查更新 / 导出脱敏诊断日志 / 隐私政策）")
+        footer_root = shot("about_version_footer", "设置底部：发电报 Android 版 v4.0.16（含检查更新 / 导出脱敏诊断日志 / 隐私政策）")
         footer_texts = collect_texts(footer_root)
         if any(k in footer_texts for k in ("使用账号密码登录", "请输入手机号", "下一步")):
             raise RuntimeError(f"P0 REGRESSION: about_version_footer dropped to login screen! texts={footer_texts[:12]}")
         if not tap_text(["检查发电报版本更新"], wait=2.4, root=footer_root):
             tap(int(w * 0.50), int(h * 0.78), wait=2.4)
-        shot("update_check", "点击检查更新后的结果提示（当前版本已是最新 v4.0.15）", dump=False)
+        shot("update_check", "点击检查更新后的结果提示（HTTPS 链路正常返回当前版本已是最新 v4.0.16）", dump=False)
         back_to_chat_list()
 
     # ── C. Admin account ───────────────────────────────────────────────────
@@ -1379,6 +1388,15 @@ def main() -> int:
 
         deeplink(f"fdb://resolve?domain={remark_user}", wait=3.5)
         shot("admin_chat_protect_content", "管理员与该联系人的单聊（防转发 / 禁止保存状态）", dump=False)
+        # Round 17: Trigger Android 14 system screenshot key in admin 1v1 chat -> MUST stay silent (no self screenshot notice)
+        run_adb(["shell", "input", "keyevent", "120"], timeout=15)
+        time.sleep(2.2)
+        r17_admin_ss_root = shot("r17_admin_screenshot_silent", "Round 17：管理员单聊触发系统截屏 → 静默豁免（零「您截取了屏幕截图」提示）")
+        r17_admin_ss_texts = collect_texts(r17_admin_ss_root)
+        r17_admin_self_ss_seen = any("您截取了屏幕截图" in t or "you took a screenshot" in t.lower() for t in r17_admin_ss_texts)
+        print(f"[CHECK] r17_admin_screenshot_silent self_notice_seen={r17_admin_self_ss_seen}")
+        if r17_admin_self_ss_seen:
+            raise RuntimeError("P0 REGRESSION (R17-D3): Admin screenshot emitted a self screenshot notification!")
         tap(overflow_xy[0], overflow_xy[1], wait=1.4)
         shot("chat_header_menu", "聊天右上角更多菜单", dump=False)
         key_back(wait=0.8)

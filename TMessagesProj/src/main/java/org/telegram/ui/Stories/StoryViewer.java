@@ -2635,6 +2635,11 @@ public class StoryViewer implements NotificationCenter.NotificationCenterDelegat
         lastUri = null;
         setInTouchMode(false);
         allowScreenshots(true);
+        if (flagSecureReason != null) {
+            flagSecureReason.detach();
+            flagSecureReason = null;
+        }
+        this.allowScreenshots = true;
         if (playerHolder != null) {
             playerHolder.release(null);
             playerHolder = null;
@@ -2871,6 +2876,8 @@ public class StoryViewer implements NotificationCenter.NotificationCenterDelegat
         return !isInSilentMode;
     }
 
+    private org.telegram.messenger.FlagSecureReason flagSecureReason;
+
     public void allowScreenshots(boolean allowScreenshots) {
         if (BuildVars.DEBUG_PRIVATE_VERSION) {
             return;
@@ -2887,13 +2894,15 @@ public class StoryViewer implements NotificationCenter.NotificationCenterDelegat
                 liveView.setSecure(!allowScreenshots);
             }
             if (ATTACH_TO_FRAGMENT) {
-                if (fragment.getParentActivity() != null) {
-                    if (allowScreenshots && !forceSecure) {
-                        fragment.getParentActivity().getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
-                        AndroidUtilities.logFlagSecure();
+                if (fragment != null && fragment.getParentActivity() != null) {
+                    if (flagSecureReason == null) {
+                        flagSecureReason = new org.telegram.messenger.FlagSecureReason(
+                                fragment.getParentActivity().getWindow(),
+                                () -> !this.allowScreenshots
+                        );
+                        flagSecureReason.attach();
                     } else {
-                        fragment.getParentActivity().getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-                        AndroidUtilities.logFlagSecure();
+                        flagSecureReason.invalidate();
                     }
                 }
             } else {

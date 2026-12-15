@@ -929,49 +929,59 @@ public class StickerMakerView extends FrameLayout implements NotificationCenter.
 
     private void segment(Bitmap bitmap, int orientation, Utilities.Callback<List<SubjectMock>> whenDone, Utilities.Callback<SegmentedObject> whenEmpty) {
         segmentingLoading = true;
-        SubjectSegmenter segmenter = SubjectSegmentation.getClient(
-            new SubjectSegmenterOptions.Builder()
-                .enableMultipleSubjects(
-                    new SubjectSegmenterOptions.SubjectResultOptions.Builder()
-                        .enableSubjectBitmap()
-                        .build()
-                )
-                .build()
-        );
-        InputImage inputImage = InputImage.fromBitmap(bitmap, orientation);
-        segmenter.process(inputImage)
-            .addOnSuccessListener(result -> {
-                ArrayList<SubjectMock> list = new ArrayList<>();
-                for (int i = 0; i < result.getSubjects().size(); ++i) {
-                    list.add(SubjectMock.of(result.getSubjects().get(i)));
-                }
-                whenDone.run(list);
-            })
-            .addOnFailureListener(error -> {
-                segmentingLoading = false;
-                FileLog.e(error);
-                if (isWaitingMlKitError(error) && isAttachedToWindow()) {
-                    AndroidUtilities.runOnUIThread(() -> segmentImage(bitmap, orientation, containerWidth, containerHeight, whenEmpty), 2000);
-                } else {
-                    whenDone.run(new ArrayList<>());
-                }
-            });
-
-
-        if (detectedEmoji == null) {
-            ImageLabeling.getClient(ImageLabelerOptions.DEFAULT_OPTIONS)
-                .process(inputImage)
-                .addOnSuccessListener(labels -> {
-                    if (labels.size() <= 0) {
-                        FileLog.d("objimg: no objects");
-                        return;
+        InputImage inputImage = null;
+        try {
+            SubjectSegmenter segmenter = SubjectSegmentation.getClient(
+                new SubjectSegmenterOptions.Builder()
+                    .enableMultipleSubjects(
+                        new SubjectSegmenterOptions.SubjectResultOptions.Builder()
+                            .enableSubjectBitmap()
+                            .build()
+                    )
+                    .build()
+            );
+            inputImage = InputImage.fromBitmap(bitmap, orientation);
+            segmenter.process(inputImage)
+                .addOnSuccessListener(result -> {
+                    ArrayList<SubjectMock> list = new ArrayList<>();
+                    for (int i = 0; i < result.getSubjects().size(); ++i) {
+                        list.add(SubjectMock.of(result.getSubjects().get(i)));
                     }
-                    detectedEmoji = ObjectDetectionEmojis.labelToEmoji(labels.get(0).getIndex());
-                    FileLog.d("objimg: detected #" + labels.get(0).getIndex() + " " + detectedEmoji + " " + labels.get(0).getText());
-                    Emoji.getEmojiDrawable(detectedEmoji); // preload
+                    whenDone.run(list);
                 })
-                .addOnFailureListener(e -> {
+                .addOnFailureListener(error -> {
+                    segmentingLoading = false;
+                    FileLog.e(error);
+                    if (isWaitingMlKitError(error) && isAttachedToWindow()) {
+                        AndroidUtilities.runOnUIThread(() -> segmentImage(bitmap, orientation, containerWidth, containerHeight, whenEmpty), 2000);
+                    } else {
+                        whenDone.run(new ArrayList<>());
+                    }
                 });
+        } catch (Throwable t) {
+            segmentingLoading = false;
+            FileLog.e(t);
+            whenDone.run(new ArrayList<>());
+        }
+
+        if (detectedEmoji == null && inputImage != null) {
+            try {
+                ImageLabeling.getClient(ImageLabelerOptions.DEFAULT_OPTIONS)
+                    .process(inputImage)
+                    .addOnSuccessListener(labels -> {
+                        if (labels.size() <= 0) {
+                            FileLog.d("objimg: no objects");
+                            return;
+                        }
+                        detectedEmoji = ObjectDetectionEmojis.labelToEmoji(labels.get(0).getIndex());
+                        FileLog.d("objimg: detected #" + labels.get(0).getIndex() + " " + detectedEmoji + " " + labels.get(0).getText());
+                        Emoji.getEmojiDrawable(detectedEmoji); // preload
+                    })
+                    .addOnFailureListener(e -> {
+                    });
+            } catch (Throwable t) {
+                FileLog.e(t);
+            }
         }
 
         // preload emojis

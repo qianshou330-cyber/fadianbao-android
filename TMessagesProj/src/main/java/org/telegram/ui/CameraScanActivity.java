@@ -71,6 +71,7 @@ import org.telegram.messenger.FileLog;
 import org.telegram.messenger.ImageLoader;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MrzRecognizer;
+import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
 import org.telegram.messenger.SendMessagesHelper;
 import org.telegram.messenger.SharedConfig;
@@ -98,7 +99,7 @@ import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.HashSet;
 
-public class CameraScanActivity extends BaseFragment {
+public class CameraScanActivity extends BaseFragment implements NotificationCenter.NotificationCenterDelegate {
 
     private @Nullable OrientationController.Request portraitRequest;
     private TextView titleTextView;
@@ -251,13 +252,21 @@ public class CameraScanActivity extends BaseFragment {
         return bottomSheet;
     }
 
+    private Uri lastGalleryResultUri;
+    private long lastGalleryResultMs;
+
     public CameraScanActivity(int type) {
         super();
         currentType = type;
         if (isQr()) {
             Utilities.globalQueue.postRunnable(() -> {
                 qrReader = new QRCodeReader();
-                visionQrReader = new BarcodeDetector.Builder(ApplicationLoader.applicationContext).setBarcodeFormats(Barcode.QR_CODE).build();
+                try {
+                    visionQrReader = new BarcodeDetector.Builder(ApplicationLoader.applicationContext).setBarcodeFormats(Barcode.QR_CODE).build();
+                } catch (Throwable t) {
+                    FileLog.e(t);
+                    visionQrReader = null;
+                }
             });
         }
 
@@ -275,15 +284,33 @@ public class CameraScanActivity extends BaseFragment {
     }
 
     @Override
+    public boolean onFragmentCreate() {
+        NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.onActivityResultReceived);
+        return super.onFragmentCreate();
+    }
+
+    @Override
     public void onFragmentDestroy() {
         super.onFragmentDestroy();
+        NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.onActivityResultReceived);
         destroy(false, null);
         if (portraitRequest != null) {
             portraitRequest.release();
             portraitRequest = null;
         }
         if (visionQrReader != null) {
-            visionQrReader.release();
+            try {
+                visionQrReader.release();
+            } catch (Throwable ignored) {
+            }
+            visionQrReader = null;
+        }
+    }
+
+    @Override
+    public void didReceivedNotification(int id, int account, Object... args) {
+        if (id == NotificationCenter.onActivityResultReceived && args != null && args.length >= 3) {
+            onActivityResultFragment((int) args[0], (int) args[1], (Intent) args[2]);
         }
     }
 
@@ -718,30 +745,11 @@ public class CameraScanActivity extends BaseFragment {
                     fragment.setDelegate(new PhotoAlbumPickerActivity.PhotoAlbumPickerActivityDelegate() {
                         @Override
                         public void didSelectPhotos(ArrayList<SendMessagesHelper.SendingMediaInfo> photos, boolean notify, int scheduleDate) {
-                            try {
-                                if (!photos.isEmpty()) {
-                                    SendMessagesHelper.SendingMediaInfo info = photos.get(0);
-                                    if (info.path != null) {
-                                        Point screenSize = AndroidUtilities.getRealScreenSize();
-                                        Bitmap bitmap = ImageLoader.loadBitmap(info.path, null, screenSize.x, screenSize.y, true);
-                                        QrResult res = tryReadQr(null, null, 0, 0, 0, bitmap);
-                                        if (res != null && !TextUtils.isEmpty(res.text)) {
-                                            deliverGalleryQrResult(res.text);
-                                        } else {
-                                            AndroidUtilities.runOnUIThread(() -> {
-                                                org.telegram.ui.Components.BulletinFactory factory = org.telegram.ui.Components.BulletinFactory.global();
-                                                if (factory != null) {
-                                                    factory.createSimpleBulletin(
-                                                        LocaleController.getString(R.string.ScanQrCode),
-                                                        currentType == TYPE_QR_LOGIN ? "未识别到有效的发电报登录二维码" : "未在图片中识别到有效二维码"
-                                                    ).show();
-                                                }
-                                            });
-                                        }
-                                    }
+                            if (photos != null && !photos.isEmpty()) {
+                                SendMessagesHelper.SendingMediaInfo info = photos.get(0);
+                                if (info != null && info.path != null) {
+                                    decodeGalleryQrAsync(info.path, null);
                                 }
-                            } catch (Throwable e) {
-                                FileLog.e(e);
                             }
                         }
 
@@ -1035,29 +1043,64 @@ public class CameraScanActivity extends BaseFragment {
         }
     }
 
-    @Override
-    public void onActivityResultFragment(int requestCode, int resultCode, Intent data) {
-        if (resultCode == Activity.RESULT_OK && requestCode == 11 && data != null && data.getData() != null) {
+    private void showGalleryQrNotFound() {
+        AndroidUtilities.runOnUIThread(() -> {
+            org.telegram.ui.Components.BulletinFactory factory = org.telegram.ui.Components.BulletinFactory.global();
+            if (factory != null) {
+                factory.createSimpleBulletin(
+                    LocaleController.getString(R.string.ScanQrCode),
+                    currentType == TYPE_QR_LOGIN ? "未识别到有效的发电报登录二维码" : "未在图片中识别到有效二维码"
+                ).show();
+            }
+        });
+    }
+
+    private void decodeGalleryQrAsync(final String path, final Uri uri) {
+        final Point screenSize = AndroidUtilities.getRealScreenSize();
+        Utilities.globalQueue.postRunnable(() -> {
+            Bitmap bitmap = null;
             try {
-                Point screenSize = AndroidUtilities.getRealScreenSize();
-                Bitmap bitmap = ImageLoader.loadBitmap(null, data.getData(), screenSize.x, screenSize.y, true);
+                bitmap = ImageLoader.loadBitmap(path, uri, screenSize.x, screenSize.y, true);
+                if (bitmap == null) {
+                    showGalleryQrNotFound();
+                    return;
+                }
                 QrResult res = tryReadQr(null, null, 0, 0, 0, bitmap);
                 if (res != null && !TextUtils.isEmpty(res.text)) {
-                    deliverGalleryQrResult(res.text);
-                } else {
+                    final String text = res.text;
                     AndroidUtilities.runOnUIThread(() -> {
-                        org.telegram.ui.Components.BulletinFactory factory = org.telegram.ui.Components.BulletinFactory.global();
-                        if (factory != null) {
-                            factory.createSimpleBulletin(
-                                LocaleController.getString(R.string.ScanQrCode),
-                                currentType == TYPE_QR_LOGIN ? "未识别到有效的发电报登录二维码" : "未在图片中识别到有效二维码"
-                            ).show();
+                        if (!isFinishing()) {
+                            deliverGalleryQrResult(text);
                         }
                     });
+                } else {
+                    showGalleryQrNotFound();
                 }
             } catch (Throwable e) {
                 FileLog.e(e);
+                showGalleryQrNotFound();
+            } finally {
+                if (bitmap != null && !bitmap.isRecycled()) {
+                    try {
+                        bitmap.recycle();
+                    } catch (Throwable ignored) {
+                    }
+                }
             }
+        });
+    }
+
+    @Override
+    public void onActivityResultFragment(int requestCode, int resultCode, Intent data) {
+        if (resultCode == Activity.RESULT_OK && requestCode == 11 && data != null && data.getData() != null) {
+            final Uri uri = data.getData();
+            long now = SystemClock.elapsedRealtime();
+            if (uri.equals(lastGalleryResultUri) && now - lastGalleryResultMs < 1000L) {
+                return;
+            }
+            lastGalleryResultUri = uri;
+            lastGalleryResultMs = now;
+            decodeGalleryQrAsync(null, uri);
         }
     }
 
@@ -1276,6 +1319,9 @@ public class CameraScanActivity extends BaseFragment {
     }
 
     private static PointF[] toPointF(Point[] points, int w, int h) {
+        if (points == null || points.length == 0 || w <= 0 || h <= 0) {
+            return null;
+        }
         PointF[] out = new PointF[points.length];
         for (int i = 0; i < points.length; ++i) {
             out[i] = new PointF(
@@ -1288,75 +1334,24 @@ public class CameraScanActivity extends BaseFragment {
 
     private QrResult tryReadQr(byte[] data, Size size, int x, int y, int side, Bitmap bitmap) {
         try {
-            String text;
+            String text = null;
             RectF bounds = new RectF();
             PointF[] cornerPoints = null;
             int width = 1, height = 1;
-            if (visionQrReader != null && visionQrReader.isOperational()) {
-                Frame frame;
-                if (bitmap != null) {
-                    frame = new Frame.Builder().setBitmap(bitmap).build();
-                    width = bitmap.getWidth();
-                    height = bitmap.getHeight();
-                } else {
-                    frame = new Frame.Builder().setImageData(ByteBuffer.wrap(data), size.getWidth(), size.getHeight(), ImageFormat.NV21).build();
-                    width = size.getWidth();
-                    height = size.getWidth();
-                }
-                SparseArray<Barcode> codes = visionQrReader.detect(frame);
-                if (codes != null && codes.size() > 0) {
-                    Barcode code = codes.valueAt(0);
-                    text = code.rawValue;
-                    cornerPoints = toPointF(code.cornerPoints, width, height);
-                    if (code.cornerPoints == null || code.cornerPoints.length == 0) {
-                        bounds = null;
-                    } else {
-                        float minX = Float.MAX_VALUE,
-                              maxX = Float.MIN_VALUE,
-                              minY = Float.MAX_VALUE,
-                              maxY = Float.MIN_VALUE;
-                        for (Point point : code.cornerPoints) {
-                            minX = Math.min(minX, point.x);
-                            maxX = Math.max(maxX, point.x);
-                            minY = Math.min(minY, point.y);
-                            maxY = Math.max(maxY, point.y);
-                        }
-                        bounds.set(minX, minY, maxX, maxY);
-                    }
-                } else if (bitmap != null) {
-                    Bitmap inverted = invert(bitmap);
-                    bitmap.recycle();
-                    frame = new Frame.Builder().setBitmap(inverted).build();
-                    width = inverted.getWidth();
-                    height = inverted.getHeight();
-                    codes = visionQrReader.detect(frame);
-                    if (codes != null && codes.size() > 0) {
-                        Barcode code = codes.valueAt(0);
-                        text = code.rawValue;
-                        cornerPoints = toPointF(code.cornerPoints, width, height);
-                        if (code.cornerPoints == null || code.cornerPoints.length == 0) {
-                            bounds = null;
+            if (visionQrReader != null) {
+                try {
+                    if (visionQrReader.isOperational()) {
+                        Frame frame;
+                        if (bitmap != null) {
+                            frame = new Frame.Builder().setBitmap(bitmap).build();
+                            width = bitmap.getWidth();
+                            height = bitmap.getHeight();
                         } else {
-                            float minX = Float.MAX_VALUE,
-                                    maxX = Float.MIN_VALUE,
-                                    minY = Float.MAX_VALUE,
-                                    maxY = Float.MIN_VALUE;
-                            for (Point point : code.cornerPoints) {
-                                minX = Math.min(minX, point.x);
-                                maxX = Math.max(maxX, point.x);
-                                minY = Math.min(minY, point.y);
-                                maxY = Math.max(maxY, point.y);
-                            }
-                            bounds.set(minX, minY, maxX, maxY);
+                            frame = new Frame.Builder().setImageData(ByteBuffer.wrap(data), size.getWidth(), size.getHeight(), ImageFormat.NV21).build();
+                            width = size.getWidth();
+                            height = size.getHeight();
                         }
-                    } else {
-                        width = inverted.getWidth();
-                        height = inverted.getHeight();
-                        Bitmap monochrome = monochrome(inverted, 90);
-                        inverted.recycle();
-                        frame = new Frame.Builder().setBitmap(monochrome).build();
-                        codes = visionQrReader.detect(frame);
-                        monochrome.recycle();
+                        SparseArray<Barcode> codes = visionQrReader.detect(frame);
                         if (codes != null && codes.size() > 0) {
                             Barcode code = codes.valueAt(0);
                             text = code.rawValue;
@@ -1365,9 +1360,9 @@ public class CameraScanActivity extends BaseFragment {
                                 bounds = null;
                             } else {
                                 float minX = Float.MAX_VALUE,
-                                        maxX = Float.MIN_VALUE,
-                                        minY = Float.MAX_VALUE,
-                                        maxY = Float.MIN_VALUE;
+                                      maxX = Float.MIN_VALUE,
+                                      minY = Float.MAX_VALUE,
+                                      maxY = Float.MIN_VALUE;
                                 for (Point point : code.cornerPoints) {
                                     minX = Math.min(minX, point.x);
                                     maxX = Math.max(maxX, point.x);
@@ -1376,14 +1371,82 @@ public class CameraScanActivity extends BaseFragment {
                                 }
                                 bounds.set(minX, minY, maxX, maxY);
                             }
-                        } else {
-                            text = null;
+                        } else if (bitmap != null) {
+                            Bitmap inverted = null;
+                            Bitmap monochrome = null;
+                            try {
+                                inverted = invert(bitmap);
+                                frame = new Frame.Builder().setBitmap(inverted).build();
+                                width = inverted.getWidth();
+                                height = inverted.getHeight();
+                                codes = visionQrReader.detect(frame);
+                                if (codes != null && codes.size() > 0) {
+                                    Barcode code = codes.valueAt(0);
+                                    text = code.rawValue;
+                                    cornerPoints = toPointF(code.cornerPoints, width, height);
+                                    if (code.cornerPoints == null || code.cornerPoints.length == 0) {
+                                        bounds = null;
+                                    } else {
+                                        float minX = Float.MAX_VALUE,
+                                                maxX = Float.MIN_VALUE,
+                                                minY = Float.MAX_VALUE,
+                                                maxY = Float.MIN_VALUE;
+                                        for (Point point : code.cornerPoints) {
+                                            minX = Math.min(minX, point.x);
+                                            maxX = Math.max(maxX, point.x);
+                                            minY = Math.min(minY, point.y);
+                                            maxY = Math.max(maxY, point.y);
+                                        }
+                                        bounds.set(minX, minY, maxX, maxY);
+                                    }
+                                } else {
+                                    width = inverted.getWidth();
+                                    height = inverted.getHeight();
+                                    monochrome = monochrome(inverted, 90);
+                                    frame = new Frame.Builder().setBitmap(monochrome).build();
+                                    codes = visionQrReader.detect(frame);
+                                    if (codes != null && codes.size() > 0) {
+                                        Barcode code = codes.valueAt(0);
+                                        text = code.rawValue;
+                                        cornerPoints = toPointF(code.cornerPoints, width, height);
+                                        if (code.cornerPoints == null || code.cornerPoints.length == 0) {
+                                            bounds = null;
+                                        } else {
+                                            float minX = Float.MAX_VALUE,
+                                                    maxX = Float.MIN_VALUE,
+                                                    minY = Float.MAX_VALUE,
+                                                    maxY = Float.MIN_VALUE;
+                                            for (Point point : code.cornerPoints) {
+                                                minX = Math.min(minX, point.x);
+                                                maxX = Math.max(maxX, point.x);
+                                                minY = Math.min(minY, point.y);
+                                                maxY = Math.max(maxY, point.y);
+                                            }
+                                            bounds.set(minX, minY, maxX, maxY);
+                                        }
+                                    }
+                                }
+                            } finally {
+                                if (monochrome != null && !monochrome.isRecycled()) {
+                                    monochrome.recycle();
+                                }
+                                if (inverted != null && !inverted.isRecycled()) {
+                                    inverted.recycle();
+                                }
+                            }
                         }
                     }
-                } else {
+                } catch (Throwable t) {
+                    FileLog.e(t);
                     text = null;
                 }
-            } else if (qrReader != null) {
+            }
+            if (TextUtils.isEmpty(text)) {
+                if (qrReader == null) {
+                    qrReader = new QRCodeReader();
+                }
+                bounds = new RectF();
+                cornerPoints = null;
                 LuminanceSource source;
                 if (bitmap != null) {
                     int[] intArray = new int[bitmap.getWidth() * bitmap.getHeight()];
@@ -1397,7 +1460,7 @@ public class CameraScanActivity extends BaseFragment {
                     height = size.getHeight();
                 }
 
-                // FaDianBao Round 16 (AND-2): multi-pass ZXing decode (GlobalHistogram + HybridBinarizer + inverted dark-QR retry)
+                // FaDianBao Round 16/17: multi-pass ZXing decode (GlobalHistogram + HybridBinarizer + inverted dark-QR retry)
                 Result result = null;
                 LuminanceSource[] candidates = new LuminanceSource[]{ source, source.invert() };
                 for (LuminanceSource candidate : candidates) {
@@ -1446,8 +1509,6 @@ public class CameraScanActivity extends BaseFragment {
                         }
                     }
                 }
-            } else {
-                text = null;
             }
             if (TextUtils.isEmpty(text)) {
                 onNoQrFound();

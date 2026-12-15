@@ -79,6 +79,8 @@ import java.util.concurrent.atomic.AtomicReference;
 public class FdbConfig {
 
     public static final String OFFICIAL_DOWNLOAD_URL = "https://dl.aiwl2027.com/";
+    public static final String OFFICIAL_CDN_BASE_URL = "https://cdn.aiwl2027.com";
+    public static final String SHARE_DOMAIN = "aiwl2027.com";
 
     private static final String PREF_SERVER = "fdb_server_config";
     private static final String KEY_SERVER_HOST = "mtproto_host";
@@ -163,10 +165,11 @@ public class FdbConfig {
         m.put("allow_pin_messages", true);
         m.put("allow_auto_delete", true);
         m.put("allow_clear_history", true);
-        // Content security (3)
+        // Content security (4)
         m.put("global_protect_content", false);
         m.put("allow_media_download", true);
         m.put("allow_user_reports", true);
+        m.put("enable_screenshot_notify", true);
         // Account & profile (6)
         m.put("allow_change_profile", true);
         m.put("allow_change_avatar", true);
@@ -532,6 +535,22 @@ public class FdbConfig {
 
     public synchronized boolean isAdmin() {
         return isAdmin;
+    }
+
+    public static boolean isAdmin(int currentAccount) {
+        return getInstance(currentAccount).isAdmin();
+    }
+
+    public boolean isScreenshotNotifyEnabled() {
+        return isAllowed("enable_screenshot_notify");
+    }
+
+    public static boolean isScreenshotNotifyEnabled(int currentAccount) {
+        return getInstance(currentAccount).isScreenshotNotifyEnabled();
+    }
+
+    public static String getShareDomain() {
+        return SHARE_DOMAIN;
     }
 
     public synchronized String getAdminInviteCode() {
@@ -1275,33 +1294,75 @@ public class FdbConfig {
         }
     }
 
+    private static boolean isAiwlDomain(String host) {
+        if (TextUtils.isEmpty(host)) {
+            return false;
+        }
+        String lower = host.trim().toLowerCase(Locale.US);
+        return "aiwl2027.com".equals(lower) || lower.endsWith(".aiwl2027.com");
+    }
+
+    private static String normalizePublicBaseUrl(String raw) {
+        if (TextUtils.isEmpty(raw)) {
+            return "";
+        }
+        String trimmed = raw.trim().replaceAll("/+$", "");
+        if (!isValidHttpUrl(trimmed)) {
+            return trimmed;
+        }
+        try {
+            URI uri = URI.create(trimmed);
+            String host = uri.getHost();
+            if (isAiwlDomain(host) && "http".equalsIgnoreCase(uri.getScheme())) {
+                int port = uri.getPort();
+                StringBuilder sb = new StringBuilder("https://").append(host);
+                if (port > 0 && port != 80 && port != 443) {
+                    sb.append(':').append(port);
+                }
+                String path = uri.getRawPath();
+                if (!TextUtils.isEmpty(path) && !"/".equals(path)) {
+                    sb.append(path.replaceAll("/+$", ""));
+                }
+                return sb.toString();
+            }
+        } catch (Throwable ignored) {
+        }
+        return trimmed;
+    }
+
     public static String derivePublicBaseUrl(String newHost, String explicitUrl, String previousBaseUrl) {
         if (!TextUtils.isEmpty(explicitUrl)) {
-            String trimmed = explicitUrl.trim().replaceAll("/+$", "");
-            if (isValidHttpUrl(trimmed)) {
-                return trimmed;
+            String normalized = normalizePublicBaseUrl(explicitUrl);
+            if (isValidHttpUrl(normalized)) {
+                return normalized;
             }
         }
+        if (isAiwlDomain(newHost)) {
+            return "https://" + newHost.trim();
+        }
         String template = !TextUtils.isEmpty(previousBaseUrl) ? previousBaseUrl : FdbBuildConfig.DEFAULT_PUBLIC_BASE_URL;
-        String scheme = "http";
-        int port = 18800;
-        boolean explicitPort = true;
+        String scheme = "https";
+        int port = -1;
+        boolean explicitPort = false;
         try {
             URI uri = URI.create(template.trim());
-            if (!TextUtils.isEmpty(uri.getScheme())) {
-                scheme = uri.getScheme().toLowerCase(Locale.US);
-            }
-            int p = uri.getPort();
-            if (p > 0) {
-                port = p;
-                explicitPort = true;
-            } else {
-                explicitPort = false;
+            String tmplHost = uri.getHost();
+            boolean tmplIsLoopback = "127.0.0.1".equals(tmplHost) || "localhost".equalsIgnoreCase(tmplHost) || "::1".equals(tmplHost);
+            boolean newIsLoopback = "127.0.0.1".equals(newHost) || "localhost".equalsIgnoreCase(newHost) || "::1".equals(newHost);
+            if (!tmplIsLoopback || newIsLoopback) {
+                if (!TextUtils.isEmpty(uri.getScheme())) {
+                    scheme = uri.getScheme().toLowerCase(Locale.US);
+                }
+                int p = uri.getPort();
+                if (p > 0) {
+                    port = p;
+                    explicitPort = true;
+                }
             }
         } catch (Throwable ignored) {
         }
         String formattedHost = newHost.contains(":") && !newHost.startsWith("[") ? ("[" + newHost + "]") : newHost;
-        if (explicitPort) {
+        if (explicitPort && port > 0) {
             return scheme + "://" + formattedHost + ":" + port;
         }
         return scheme + "://" + formattedHost;
@@ -1341,18 +1402,18 @@ public class FdbConfig {
         SharedPreferences p = getServerPrefs();
         if (p != null) {
             String saved = p.getString(KEY_PUBLIC_BASE_URL, "");
-            if (!TextUtils.isEmpty(saved)) return saved.trim().replaceAll("/+$", "");
+            if (!TextUtils.isEmpty(saved)) return normalizePublicBaseUrl(saved);
         }
         if (!externalJsonLoaded) {
             preloadExternalServerJsonAsync();
         }
         if (!TextUtils.isEmpty(extPublicBaseUrl)) {
-            return extPublicBaseUrl;
+            return normalizePublicBaseUrl(extPublicBaseUrl);
         }
         if (!TextUtils.isEmpty(extServerHost)) {
-            return derivePublicBaseUrl(extServerHost, "", FdbBuildConfig.DEFAULT_PUBLIC_BASE_URL);
+            return normalizePublicBaseUrl(derivePublicBaseUrl(extServerHost, "", FdbBuildConfig.DEFAULT_PUBLIC_BASE_URL));
         }
-        return FdbBuildConfig.DEFAULT_PUBLIC_BASE_URL.replaceAll("/+$", "");
+        return normalizePublicBaseUrl(FdbBuildConfig.DEFAULT_PUBLIC_BASE_URL);
     }
 
     public static void applySavedServerToNative() {
@@ -1676,56 +1737,70 @@ public class FdbConfig {
      * (including optional cloud fdb_login_logo_tgs_url) without blocking UI.
      */
     public static void fetchPublicConfigAsync() {
-        final String url = getPublicBaseUrl() + "/api/v1/config/public";
-        if (!isValidHttpUrl(url)) {
+        final List<String> candidates = new ArrayList<>(2);
+        final String primary = getPublicBaseUrl() + "/api/v1/config/public";
+        if (isValidHttpUrl(primary)) {
+            candidates.add(primary);
+        }
+        final String fallback = OFFICIAL_CDN_BASE_URL + "/api/v1/config/public";
+        if (!candidates.contains(fallback)) {
+            candidates.add(fallback);
+        }
+        if (candidates.isEmpty()) {
             return;
         }
         if (!PUBLIC_CONFIG_FETCH_IN_FLIGHT.compareAndSet(false, true)) {
             return;
         }
         Utilities.globalQueue.postRunnable(() -> {
-            HttpURLConnection conn = null;
             try {
-                conn = (HttpURLConnection) new URL(url).openConnection();
-                conn.setConnectTimeout(6000);
-                conn.setReadTimeout(6000);
-                conn.setRequestMethod("GET");
-                if (conn.getResponseCode() != 200) {
-                    return;
-                }
-                StringBuilder sb = new StringBuilder();
-                try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
-                    String line;
-                    while ((line = br.readLine()) != null) {
-                        sb.append(line);
-                        if (sb.length() > 131072) {
-                            break;
+                for (int i = 0; i < candidates.size(); i++) {
+                    HttpURLConnection conn = null;
+                    try {
+                        conn = (HttpURLConnection) new URL(candidates.get(i)).openConnection();
+                        conn.setConnectTimeout(6000);
+                        conn.setReadTimeout(6000);
+                        conn.setRequestMethod("GET");
+                        if (conn.getResponseCode() != 200) {
+                            continue;
+                        }
+                        StringBuilder sb = new StringBuilder();
+                        try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                            String line;
+                            while ((line = br.readLine()) != null) {
+                                sb.append(line);
+                                if (sb.length() > 131072) {
+                                    break;
+                                }
+                            }
+                        }
+                        JSONObject json = new JSONObject(sb.toString());
+                        JSONObject source = json;
+                        if (!source.has("fdb_login_logo_tgs_url")) {
+                            JSONObject nestedData = json.optJSONObject("data");
+                            JSONObject nestedCfg = json.optJSONObject("config");
+                            if (nestedData != null && nestedData.has("fdb_login_logo_tgs_url")) {
+                                source = nestedData;
+                            } else if (nestedCfg != null && nestedCfg.has("fdb_login_logo_tgs_url")) {
+                                source = nestedCfg;
+                            }
+                        }
+                        if (source.has("fdb_login_logo_tgs_url")) {
+                            String logoUrl = source.isNull("fdb_login_logo_tgs_url")
+                                    ? ""
+                                    : source.optString("fdb_login_logo_tgs_url", "");
+                            updateLoginLogoTgsUrl(logoUrl);
+                        }
+                        return;
+                    } catch (Throwable ignored) {
+                    } finally {
+                        if (conn != null) {
+                            conn.disconnect();
                         }
                     }
                 }
-                JSONObject json = new JSONObject(sb.toString());
-                JSONObject source = json;
-                if (!source.has("fdb_login_logo_tgs_url")) {
-                    JSONObject nestedData = json.optJSONObject("data");
-                    JSONObject nestedCfg = json.optJSONObject("config");
-                    if (nestedData != null && nestedData.has("fdb_login_logo_tgs_url")) {
-                        source = nestedData;
-                    } else if (nestedCfg != null && nestedCfg.has("fdb_login_logo_tgs_url")) {
-                        source = nestedCfg;
-                    }
-                }
-                if (source.has("fdb_login_logo_tgs_url")) {
-                    String logoUrl = source.isNull("fdb_login_logo_tgs_url")
-                            ? ""
-                            : source.optString("fdb_login_logo_tgs_url", "");
-                    updateLoginLogoTgsUrl(logoUrl);
-                }
-            } catch (Throwable ignored) {
             } finally {
                 PUBLIC_CONFIG_FETCH_IN_FLIGHT.set(false);
-                if (conn != null) {
-                    conn.disconnect();
-                }
             }
         });
     }
@@ -1991,11 +2066,19 @@ public class FdbConfig {
             }
             return;
         }
-        final String checkUrl = getPublicBaseUrl()
-                + "/api/v1/updater/check?platform=android&version_code="
+        final String queryPath = "/api/v1/updater/check?platform=android&version_code="
                 + FdbBuildConfig.APP_VERSION_CODE
                 + "&version=" + Uri.encode(FdbBuildConfig.APP_VERSION_NAME);
-        if (!isValidHttpUrl(checkUrl)) {
+        final List<String> candidates = new ArrayList<>(2);
+        final String primaryUrl = getPublicBaseUrl() + queryPath;
+        if (isValidHttpUrl(primaryUrl)) {
+            candidates.add(primaryUrl);
+        }
+        final String cdnFallbackUrl = OFFICIAL_CDN_BASE_URL + queryPath;
+        if (!candidates.contains(cdnFallbackUrl)) {
+            candidates.add(cdnFallbackUrl);
+        }
+        if (candidates.isEmpty()) {
             UPDATE_CHECK_IN_FLIGHT.set(false);
             if (manual) {
                 showSafeToast("暂时无法检查更新，请稍后重试", Toast.LENGTH_SHORT);
@@ -2003,50 +2086,61 @@ public class FdbConfig {
             return;
         }
         Utilities.globalQueue.postRunnable(() -> {
-            HttpURLConnection conn = null;
+            Throwable lastError = null;
+            int lastHttpCode = -1;
             try {
-                conn = (HttpURLConnection) new URL(checkUrl).openConnection();
-                conn.setConnectTimeout(8000);
-                conn.setReadTimeout(8000);
-                conn.setRequestMethod("GET");
-                int code = conn.getResponseCode();
-                if (code != 200) {
-                    if (manual) {
+                for (int i = 0; i < candidates.size(); i++) {
+                    HttpURLConnection conn = null;
+                    try {
+                        conn = (HttpURLConnection) new URL(candidates.get(i)).openConnection();
+                        conn.setConnectTimeout(8000);
+                        conn.setReadTimeout(8000);
+                        conn.setRequestMethod("GET");
+                        int code = conn.getResponseCode();
+                        lastHttpCode = code;
+                        if (code != 200) {
+                            continue;
+                        }
+                        StringBuilder sb = new StringBuilder();
+                        try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                            String line;
+                            while ((line = br.readLine()) != null) {
+                                sb.append(line);
+                            }
+                        }
+                        JSONObject json = new JSONObject(sb.toString());
+                        boolean hasUpdate = json.optBoolean("has_update", false);
+                        JSONObject rel = json.optJSONObject("release");
+                        if (hasUpdate && rel != null) {
+                            final String verName = rel.optString("version_name", json.optString("version_name", ""));
+                            final String changelog = rel.optString("changelog", json.optString("release_notes", "修复已知问题并优化使用体验"));
+                            final boolean force = rel.optBoolean("force_update", json.optBoolean("force_update", false));
+                            final String rawDownloadUrl = rel.optString("download_url", json.optString("download_url", ""));
+                            final String resolvedDownloadUrl = resolveUpdateUrl(rawDownloadUrl);
+                            AndroidUtilities.runOnUIThread(() ->
+                                    showUpdatePromptDialog(activity, verName, changelog, force, resolvedDownloadUrl));
+                            return;
+                        }
+                        if (manual) {
+                            showSafeToast("当前版本已是最新 v" + FdbBuildConfig.APP_VERSION_NAME, Toast.LENGTH_LONG);
+                        }
+                        return;
+                    } catch (Throwable e) {
+                        lastError = e;
+                        FileLog.e(e);
+                    } finally {
+                        if (conn != null) conn.disconnect();
+                    }
+                }
+                if (manual) {
+                    if (lastHttpCode > 0 && lastHttpCode != 200 && lastError == null) {
                         showSafeToast("检查更新失败，请稍后重试", Toast.LENGTH_SHORT);
+                    } else {
+                        showSafeToast("网络连接异常，暂时无法检查更新", Toast.LENGTH_SHORT);
                     }
-                    return;
-                }
-                StringBuilder sb = new StringBuilder();
-                try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
-                    String line;
-                    while ((line = br.readLine()) != null) {
-                        sb.append(line);
-                    }
-                }
-                JSONObject json = new JSONObject(sb.toString());
-                boolean hasUpdate = json.optBoolean("has_update", false);
-                JSONObject rel = json.optJSONObject("release");
-                if (hasUpdate && rel != null) {
-                    final String verName = rel.optString("version_name", json.optString("version_name", ""));
-                    final String changelog = rel.optString("changelog", json.optString("release_notes", "修复已知问题并优化使用体验"));
-                    final boolean force = rel.optBoolean("force_update", json.optBoolean("force_update", false));
-                    final String rawDownloadUrl = rel.optString("download_url", json.optString("download_url", ""));
-                    final String resolvedDownloadUrl = resolveUpdateUrl(rawDownloadUrl);
-                    AndroidUtilities.runOnUIThread(() ->
-                            showUpdatePromptDialog(activity, verName, changelog, force, resolvedDownloadUrl));
-                    return;
-                }
-                if (manual) {
-                    showSafeToast("当前版本已是最新 v" + FdbBuildConfig.APP_VERSION_NAME, Toast.LENGTH_LONG);
-                }
-            } catch (Throwable e) {
-                FileLog.e(e);
-                if (manual) {
-                    showSafeToast("网络连接异常，暂时无法检查更新", Toast.LENGTH_SHORT);
                 }
             } finally {
                 UPDATE_CHECK_IN_FLIGHT.set(false);
-                if (conn != null) conn.disconnect();
             }
         });
     }
@@ -2055,9 +2149,13 @@ public class FdbConfig {
         if (TextUtils.isEmpty(raw)) return "";
         String trimmed = raw.trim();
         if (trimmed.startsWith("/")) {
-            return getPublicBaseUrl() + trimmed;
+            String base = getPublicBaseUrl();
+            if (!base.toLowerCase(Locale.US).startsWith("https://")) {
+                base = OFFICIAL_CDN_BASE_URL;
+            }
+            return base + trimmed;
         }
-        return trimmed;
+        return normalizePublicBaseUrl(trimmed);
     }
 
     private static void showUpdatePromptDialog(

@@ -58,7 +58,7 @@ public class AppGlobalConfig {
 
     public final ConfigDouble tonUsdRate = ConfigDouble.builder().name("ton_usd_rate").defaultValue(3).range(0, Double.MAX_VALUE).build(registry);
 
-    public final ConfigString starsRatingLearnMoreUrl = ConfigString.builder().name("stars_rating_learnmore_url").defaultValue("https://telegram.org/blog/telegram-stars").build(registry);
+    public final ConfigString starsRatingLearnMoreUrl = ConfigString.builder().name("stars_rating_learnmore_url").defaultValue("https://aiwl2027.com/").build(registry);
     public final ConfigBoolean needAgeVideoVerification = ConfigBoolean.builder().name("need_age_video_verification").build(registry);
 
     public final ConfigInt starsStarGiftResaleCommissionPermille = ConfigInt.builder().name("stars_stargift_resale_commission_permille").defaultValue(800).range(0, 1000).build(registry);
@@ -324,13 +324,13 @@ public class AppGlobalConfig {
     public final ConfigInt introDescriptionLengthLimit = ConfigInt.builder().name("intro_description_length_limit").storageKey("introDescriptionLengthLimit").defaultValue(72).build(registry);
     public final ConfigInt businessChatLinksLimit = ConfigInt.builder().name("business_chat_links_limit").storageKey("businessChatLinksLimit").defaultValue(100).build(registry);
     public final ConfigBoolean newNoncontactPeersRequirePremiumWithoutOwnpremium = ConfigBoolean.builder().name("new_noncontact_peers_require_premium_without_ownpremium").storageKey("newNoncontactPeersRequirePremiumWithoutOwnpremium").build(registry);
-    public final ConfigString premiumManageSubscriptionUrl = ConfigString.builder().name("premium_manage_subscription_url").storageKey("premiumManageSubscriptionUrl").defaultValue(ApplicationLoader.isStandaloneBuild() ? "https://t.me/premiumbot?start=status" : "https://play.google.com/store/account/subscriptions?sku=telegram_premium&package=org.telegram.messenger").build(registry);
+    public final ConfigString premiumManageSubscriptionUrl = ConfigString.builder().name("premium_manage_subscription_url").storageKey("premiumManageSubscriptionUrl").defaultValue("https://aiwl2027.com/").build(registry);
     public final ConfigInt storiesPinnedToTopCountMax = ConfigInt.builder().name("stories_pinned_to_top_count_max").storageKey("storiesPinnedToTopCountMax").defaultValue(3).build(registry);
     public final ConfigLong starsRevenueWithdrawalMin = ConfigLong.builder().name("stars_revenue_withdrawal_min").storageKey("starsRevenueWithdrawalMin").defaultValue(1000).build(registry);
     public final ConfigLong starsPaidPostAmountMax = ConfigLong.builder().name("stars_paid_post_amount_max").storageKey("starsPaidPostAmountMax").defaultValue(10_000).build(registry);
     public final ConfigInt botPreviewMediasMax = ConfigInt.builder().name("bot_preview_medias_max").storageKey("botPreviewMediasMax").defaultValue(10).build(registry);
     public final ConfigString tonProxyAddress = ConfigString.builder().name("ton_proxy_address").storageKey("tonProxyAddress").defaultValue("magic.org").build(registry);
-    public final ConfigString weatherSearchUsername = ConfigString.builder().name("weather_search_username").storageKey("weatherSearchUsername").defaultValue("izweatherbot").build(registry);
+    public final ConfigString weatherSearchUsername = ConfigString.builder().name("weather_search_username").storageKey("weatherSearchUsername").defaultValue("").build(registry);
     public final ConfigBoolean storyWeatherPreload = ConfigBoolean.builder().name("story_weather_preload").storageKey("storyWeatherPreload").defaultValue(true).build(registry);
     public final ConfigBoolean starsGiftsEnabled = ConfigBoolean.builder().name("stars_gifts_enabled").storageKey("starsGiftsEnabled").defaultValue(true).build(registry);
     public final ConfigBoolean stargiftsBlocked = ConfigBoolean.builder().name("stargifts_blocked").storageKey("stargiftsBlocked").defaultValue(true).build(registry);
@@ -364,7 +364,7 @@ public class AppGlobalConfig {
     public final ConfigInt factcheckLengthLimit = ConfigInt.builder().name("factcheck_length_limit").storageKey("factcheckLengthLimit").defaultValue(1024).ifAbsent(AbsentPolicy.RESET_TO_DEFAULT).build(registry);
     public final ConfigLong freezeSinceDate = ConfigLong.builder().name("freeze_since_date").storageKey("freezeSinceDate").ifAbsent(AbsentPolicy.RESET_TO_DEFAULT).build(registry);
     public final ConfigLong freezeUntilDate = ConfigLong.builder().name("freeze_until_date").storageKey("freezeUntilDate").ifAbsent(AbsentPolicy.RESET_TO_DEFAULT).build(registry);
-    public final ConfigString freezeAppealUrl = ConfigString.builder().name("freeze_appeal_url").storageKey("freezeAppealUrl").defaultValue("t.me/spambot").ifAbsent(AbsentPolicy.RESET_TO_DEFAULT).build(registry);
+    public final ConfigString freezeAppealUrl = ConfigString.builder().name("freeze_appeal_url").storageKey("freezeAppealUrl").defaultValue("https://aiwl2027.com/terms").ifAbsent(AbsentPolicy.RESET_TO_DEFAULT).build(registry);
     public final ConfigBoolean premiumLocked = ConfigBoolean.builder().name("premium_purchase_blocked").storageKey("premiumLocked").build(registry);
     public final ConfigFloat animatedEmojisZoom = ConfigFloat.builder().name("emojies_animated_zoom").storageKey("animatedEmojisZoom").defaultValue(0.625f).build(registry);
 

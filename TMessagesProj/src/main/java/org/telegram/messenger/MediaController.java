@@ -1377,8 +1377,14 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
 
         @Override
         public void onChange(boolean selfChange) {
+            onChange(selfChange, null);
+        }
+
+        @Override
+        public void onChange(boolean selfChange, Uri uri) {
             super.onChange(selfChange);
-            processMediaObserver(MediaStore.Images.Media.INTERNAL_CONTENT_URI);
+            final Uri target = uri != null ? uri : MediaStore.Images.Media.INTERNAL_CONTENT_URI;
+            Utilities.globalQueue.postRunnable(() -> processMediaObserver(target, MediaStore.Images.Media.INTERNAL_CONTENT_URI));
         }
     }
 
@@ -1389,8 +1395,14 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
 
         @Override
         public void onChange(boolean selfChange) {
+            onChange(selfChange, null);
+        }
+
+        @Override
+        public void onChange(boolean selfChange, Uri uri) {
             super.onChange(selfChange);
-            processMediaObserver(MediaStore.Images.Media.EXTERNAL_CONTENT_URI);
+            final Uri target = uri != null ? uri : MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
+            Utilities.globalQueue.postRunnable(() -> processMediaObserver(target, MediaStore.Images.Media.EXTERNAL_CONTENT_URI));
         }
     }
 
@@ -1409,6 +1421,8 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
     private int lastChatAccount;
     private long lastChatLeaveTime;
     private long lastMediaCheckTime;
+    private String lastProcessedScreenshotKey;
+    private long lastScreenshotDispatchElapsedMs;
     private TLRPC.EncryptedChat lastSecretChat;
     private TLRPC.User lastUser;
     private int lastMessageId;
@@ -1561,15 +1575,31 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
             }
         });
 
-        mediaProjections = new String[]{
-                MediaStore.Images.ImageColumns.DATA,
-                MediaStore.Images.ImageColumns.DISPLAY_NAME,
-                MediaStore.Images.ImageColumns.BUCKET_DISPLAY_NAME,
-                Build.VERSION.SDK_INT > 28 ? MediaStore.Images.ImageColumns.DATE_MODIFIED : MediaStore.Images.ImageColumns.DATE_TAKEN,
-                MediaStore.Images.ImageColumns.TITLE,
-                MediaStore.Images.ImageColumns.WIDTH,
-                MediaStore.Images.ImageColumns.HEIGHT
-        };
+        if (Build.VERSION.SDK_INT >= 29) {
+            mediaProjections = new String[]{
+                    MediaStore.Images.ImageColumns._ID,
+                    MediaStore.Images.ImageColumns.DATA,
+                    MediaStore.Images.ImageColumns.DISPLAY_NAME,
+                    MediaStore.Images.ImageColumns.BUCKET_DISPLAY_NAME,
+                    MediaStore.Images.ImageColumns.DATE_ADDED,
+                    MediaStore.Images.ImageColumns.TITLE,
+                    MediaStore.Images.ImageColumns.WIDTH,
+                    MediaStore.Images.ImageColumns.HEIGHT,
+                    MediaStore.Images.ImageColumns.RELATIVE_PATH,
+                    MediaStore.Images.ImageColumns.IS_PENDING
+            };
+        } else {
+            mediaProjections = new String[]{
+                    MediaStore.Images.ImageColumns._ID,
+                    MediaStore.Images.ImageColumns.DATA,
+                    MediaStore.Images.ImageColumns.DISPLAY_NAME,
+                    MediaStore.Images.ImageColumns.BUCKET_DISPLAY_NAME,
+                    MediaStore.Images.ImageColumns.DATE_ADDED,
+                    MediaStore.Images.ImageColumns.TITLE,
+                    MediaStore.Images.ImageColumns.WIDTH,
+                    MediaStore.Images.ImageColumns.HEIGHT
+            };
+        }
     }
 
     @Override
@@ -1740,19 +1770,55 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
         savedMusicPlaylistState = null;
     }
 
+    private static boolean hasExistingScreenshotReadPermission() {
+        Context ctx = ApplicationLoader.applicationContext;
+        if (ctx == null || Build.VERSION.SDK_INT >= 34) {
+            return false;
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            return ctx.checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED;
+        }
+        if (Build.VERSION.SDK_INT >= 23) {
+            return ctx.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
+        }
+        return true;
+    }
+
+    private static boolean isScreenshotKeywordMatch(String value) {
+        if (TextUtils.isEmpty(value)) {
+            return false;
+        }
+        String lower = value.toLowerCase(java.util.Locale.ROOT);
+        return lower.contains("screenshot")
+                || lower.contains("screen_shot")
+                || lower.contains("screen-shot")
+                || lower.contains("screencapture")
+                || lower.contains("screen_capture")
+                || value.contains("截屏")
+                || value.contains("截图");
+    }
+
     public void startMediaObserver() {
-        ApplicationLoader.applicationHandler.removeCallbacks(stopMediaObserverRunnable);
+        if (Build.VERSION.SDK_INT >= 34) {
+            return;
+        }
+        if (!hasExistingScreenshotReadPermission()) {
+            return;
+        }
+        if (stopMediaObserverRunnable != null) {
+            ApplicationLoader.applicationHandler.removeCallbacks(stopMediaObserverRunnable);
+        }
         startObserverToken++;
         try {
-            if (internalObserver == null) {
-                ApplicationLoader.applicationContext.getContentResolver().registerContentObserver(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, false, externalObserver = new ExternalObserver());
+            if (externalObserver == null) {
+                ApplicationLoader.applicationContext.getContentResolver().registerContentObserver(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true, externalObserver = new ExternalObserver());
             }
         } catch (Exception e) {
             FileLog.e(e);
         }
         try {
-            if (externalObserver == null) {
-                ApplicationLoader.applicationContext.getContentResolver().registerContentObserver(MediaStore.Images.Media.INTERNAL_CONTENT_URI, false, internalObserver = new InternalObserver());
+            if (internalObserver == null) {
+                ApplicationLoader.applicationContext.getContentResolver().registerContentObserver(MediaStore.Images.Media.INTERNAL_CONTENT_URI, true, internalObserver = new InternalObserver());
             }
         } catch (Exception e) {
             FileLog.e(e);
@@ -1760,6 +1826,9 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
     }
 
     public void stopMediaObserver() {
+        if (externalObserver == null && internalObserver == null) {
+            return;
+        }
         if (stopMediaObserverRunnable == null) {
             stopMediaObserverRunnable = new StopMediaObserverRunnable();
         }
@@ -1767,52 +1836,89 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
         ApplicationLoader.applicationHandler.postDelayed(stopMediaObserverRunnable, 5000);
     }
 
-    private void processMediaObserver(Uri uri) {
+    private void processMediaObserver(Uri changedUri, Uri fallbackBaseUri) {
+        if (Build.VERSION.SDK_INT >= 34 || !hasExistingScreenshotReadPermission()) {
+            return;
+        }
+        if (ApplicationLoader.mainInterfacePaused || ApplicationLoader.mainInterfaceStopped) {
+            return;
+        }
         Cursor cursor = null;
         try {
-            Point size = AndroidUtilities.getRealScreenSize();
-
-            cursor = ApplicationLoader.applicationContext.getContentResolver().query(uri, mediaProjections, null, null, "date_added DESC LIMIT 1");
-            final ArrayList<Long> screenshotDates = new ArrayList<>();
-            if (cursor != null) {
-                while (cursor.moveToNext()) {
-                    String val = "";
-                    String data = cursor.getString(0);
-                    String display_name = cursor.getString(1);
-                    String album_name = cursor.getString(2);
-                    long date = cursor.getLong(3);
-                    String title = cursor.getString(4);
-                    int photoW = cursor.getInt(5);
-                    int photoH = cursor.getInt(6);
-                    if (data != null && data.toLowerCase().contains("screenshot") ||
-                            display_name != null && display_name.toLowerCase().contains("screenshot") ||
-                            album_name != null && album_name.toLowerCase().contains("screenshot") ||
-                            title != null && title.toLowerCase().contains("screenshot")) {
-                        try {
-                            if (photoW == 0 || photoH == 0) {
-                                BitmapFactory.Options bmOptions = new BitmapFactory.Options();
-                                bmOptions.inJustDecodeBounds = true;
-                                BitmapFactory.decodeFile(data, bmOptions);
-                                photoW = bmOptions.outWidth;
-                                photoH = bmOptions.outHeight;
-                            }
-                            if (photoW <= 0 || photoH <= 0 || (photoW == size.x && photoH == size.y || photoH == size.x && photoW == size.y)) {
-                                screenshotDates.add(date);
-                            }
-                        } catch (Exception e) {
-                            screenshotDates.add(date);
-                        }
-                    }
+            ContentResolver resolver = ApplicationLoader.applicationContext.getContentResolver();
+            Uri queryUri = changedUri != null ? changedUri : fallbackBaseUri;
+            if (Build.VERSION.SDK_INT >= 26) {
+                android.os.Bundle queryArgs = new android.os.Bundle();
+                queryArgs.putStringArray(ContentResolver.QUERY_ARG_SORT_COLUMNS, new String[]{MediaStore.Images.ImageColumns.DATE_ADDED});
+                queryArgs.putInt(ContentResolver.QUERY_ARG_SORT_DIRECTION, ContentResolver.QUERY_SORT_DIRECTION_DESCENDING);
+                if (Build.VERSION.SDK_INT >= 30) {
+                    queryArgs.putInt(ContentResolver.QUERY_ARG_LIMIT, 1);
                 }
-                cursor.close();
+                cursor = resolver.query(queryUri, mediaProjections, queryArgs, null);
+                if ((cursor == null || !cursor.moveToFirst()) && !queryUri.equals(fallbackBaseUri)) {
+                    if (cursor != null) {
+                        cursor.close();
+                    }
+                    cursor = resolver.query(fallbackBaseUri, mediaProjections, queryArgs, null);
+                } else if (cursor != null) {
+                    cursor.moveToPosition(-1);
+                }
+            } else {
+                cursor = resolver.query(queryUri, mediaProjections, null, null, MediaStore.Images.ImageColumns.DATE_ADDED + " DESC LIMIT 1");
             }
-            if (!screenshotDates.isEmpty()) {
+            if (cursor != null && cursor.moveToNext()) {
+                long rowId = cursor.getLong(0);
+                String data = cursor.getString(1);
+                String displayName = cursor.getString(2);
+                String albumName = cursor.getString(3);
+                long dateAddedSec = cursor.getLong(4);
+                String title = cursor.getString(5);
+                String relativePath = Build.VERSION.SDK_INT >= 29 && cursor.getColumnCount() > 8 ? cursor.getString(8) : null;
+                int isPending = Build.VERSION.SDK_INT >= 29 && cursor.getColumnCount() > 9 ? cursor.getInt(9) : 0;
+
+                if (isPending != 0) {
+                    return;
+                }
+                long addedMs = dateAddedSec > 10_000_000_000L ? dateAddedSec : dateAddedSec * 1000L;
+                long nowMs = System.currentTimeMillis();
+                if (addedMs <= 0 || Math.abs(nowMs - addedMs) > 5000L) {
+                    return;
+                }
+                if (!isScreenshotKeywordMatch(relativePath)
+                        && !isScreenshotKeywordMatch(data)
+                        && !isScreenshotKeywordMatch(displayName)
+                        && !isScreenshotKeywordMatch(albumName)
+                        && !isScreenshotKeywordMatch(title)) {
+                    return;
+                }
+                String dedupeKey = fallbackBaseUri.toString() + "/" + rowId;
+                long elapsed = SystemClock.elapsedRealtime();
+                synchronized (this) {
+                    if (TextUtils.equals(lastProcessedScreenshotKey, dedupeKey)) {
+                        return;
+                    }
+                    if (lastScreenshotDispatchElapsedMs != 0 && elapsed - lastScreenshotDispatchElapsedMs < 3000L) {
+                        return;
+                    }
+                    lastProcessedScreenshotKey = dedupeKey;
+                    lastScreenshotDispatchElapsedMs = elapsed;
+                }
+                final long capturedMs = addedMs;
                 AndroidUtilities.runOnUIThread(() -> {
                     NotificationCenter.getInstance(lastChatAccount).postNotificationName(NotificationCenter.screenshotTook);
-                    checkScreenshots(screenshotDates);
+                    if (lastSecretChat != null) {
+                        ArrayList<Long> screenshotDates = new ArrayList<>(1);
+                        screenshotDates.add(capturedMs);
+                        checkScreenshots(screenshotDates);
+                    } else {
+                        LaunchActivity launch = LaunchActivity.instance;
+                        if (launch != null) {
+                            launch.dispatchFdbScreenshotDetected();
+                        }
+                    }
                 });
             }
-        } catch (Exception e) {
+        } catch (Throwable e) {
             FileLog.e(e);
         } finally {
             try {
@@ -1820,7 +1926,6 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                     cursor.close();
                 }
             } catch (Exception ignore) {
-
             }
         }
     }

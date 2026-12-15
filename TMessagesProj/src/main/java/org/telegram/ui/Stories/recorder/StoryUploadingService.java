@@ -37,7 +37,9 @@ public class StoryUploadingService extends Service implements NotificationCenter
         } catch (Exception ignore) {}
         NotificationManagerCompat.from(ApplicationLoader.applicationContext).cancel(33);
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.uploadStoryEnd);
-        NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.uploadStoryProgress);
+        if (UserConfig.isValidAccount(currentAccount)) {
+            NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.uploadStoryProgress);
+        }
         if (BuildVars.LOGS_ENABLED) {
             FileLog.d("upload story destroy");
         }
@@ -70,18 +72,23 @@ public class StoryUploadingService extends Service implements NotificationCenter
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        path = intent.getStringExtra("path");
-        int oldAccount = currentAccount;
-        currentAccount = intent.getIntExtra("currentAccount", UserConfig.selectedAccount);
-        if (!UserConfig.isValidAccount(currentAccount)) {
+        if (intent == null) {
             stopSelf();
             return Service.START_NOT_STICKY;
         }
+        path = intent.getStringExtra("path");
+        int oldAccount = currentAccount;
+        int newAccount = intent.getIntExtra("currentAccount", UserConfig.selectedAccount);
+        if (!UserConfig.isValidAccount(newAccount)) {
+            stopSelf();
+            return Service.START_NOT_STICKY;
+        }
+        currentAccount = newAccount;
         if (oldAccount != currentAccount) {
-            if (oldAccount != -1) {
+            if (UserConfig.isValidAccount(oldAccount)) {
                 NotificationCenter.getInstance(oldAccount).removeObserver(this, NotificationCenter.uploadStoryProgress);
             }
-            if (currentAccount != -1) {
+            if (UserConfig.isValidAccount(currentAccount)) {
                 NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.uploadStoryProgress);
             }
         }

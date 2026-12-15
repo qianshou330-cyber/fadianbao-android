@@ -9,4 +9,9 @@
     <external-media-path name="external_app_media" path="."/>
     <external-path name="legacy_telegram" path="Telegram/"/>
     <external-path name="legacy_pictures" path="Pictures/Telegram/"/>
+    <external-path name="fdb_root" path="FaDianBao/"/>
+    <external-path name="fdb_pictures" path="Pictures/FaDianBao/"/>
+    <external-path name="fdb_movies" path="Movies/FaDianBao/"/>
+    <external-path name="fdb_download" path="Download/FaDianBao/"/>
+    <external-path name="fdb_music" path="Music/FaDianBao/"/>
 </paths>

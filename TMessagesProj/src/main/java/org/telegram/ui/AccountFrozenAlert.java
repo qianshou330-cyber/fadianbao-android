@@ -50,7 +50,7 @@ public class AccountFrozenAlert {
             return false;
         }
         try {
-            final Matcher m = Pattern.compile("t\\.me/([a-zA-Z0-9]+)/?").matcher(MessagesController.getInstance(currentAccount).config.freezeAppealUrl.get());
+            final Matcher m = Pattern.compile("(?:aiwl2027\\.com/u|fdb://u)/([a-zA-Z0-9_]+)/?").matcher(MessagesController.getInstance(currentAccount).config.freezeAppealUrl.get());
             return m.find() && username.equalsIgnoreCase(m.group(1));
         } catch (Exception e) {
             FileLog.e(e);

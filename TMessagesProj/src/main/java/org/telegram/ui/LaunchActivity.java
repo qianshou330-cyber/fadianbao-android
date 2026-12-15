@@ -2261,7 +2261,11 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                                 String rawQuery = data.getEncodedQuery();
                                 if ("u".equals(fdbHost) && fdbSegs != null && !fdbSegs.isEmpty() && !TextUtils.isEmpty(fdbSegs.get(0))) {
                                     StringBuilder sb = new StringBuilder("tg://resolve?domain=").append(Uri.encode(fdbSegs.get(0)));
-                                    if (fdbSegs.size() >= 2 && AndroidUtilities.isNumeric(fdbSegs.get(1))) {
+                                    if (fdbSegs.size() >= 3 && "s".equalsIgnoreCase(fdbSegs.get(1)) && AndroidUtilities.isNumeric(fdbSegs.get(2))) {
+                                        sb.append("&story=").append(Uri.encode(fdbSegs.get(2)));
+                                    } else if (fdbSegs.size() >= 3 && "a".equalsIgnoreCase(fdbSegs.get(1)) && AndroidUtilities.isNumeric(fdbSegs.get(2))) {
+                                        sb.append("&album=").append(Uri.encode(fdbSegs.get(2)));
+                                    } else if (fdbSegs.size() >= 2 && AndroidUtilities.isNumeric(fdbSegs.get(1))) {
                                         sb.append("&post=").append(Uri.encode(fdbSegs.get(1)));
                                     }
                                     if (!TextUtils.isEmpty(rawQuery)) {
@@ -7376,6 +7380,69 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     }
 
     private boolean isStarted;
+    private Object fdbScreenCaptureCallback;
+    private boolean fdbScreenCaptureRegistered;
+
+    @androidx.annotation.RequiresApi(api = 34)
+    private void registerFdbScreenCaptureCallbackApi34() {
+        if (fdbScreenCaptureRegistered) {
+            return;
+        }
+        try {
+            android.app.Activity.ScreenCaptureCallback cb = (android.app.Activity.ScreenCaptureCallback) fdbScreenCaptureCallback;
+            if (cb == null) {
+                cb = this::dispatchFdbScreenshotDetected;
+                fdbScreenCaptureCallback = cb;
+            }
+            registerScreenCaptureCallback(getMainExecutor(), cb);
+            fdbScreenCaptureRegistered = true;
+        } catch (Throwable e) {
+            FileLog.e(e);
+        }
+    }
+
+    @androidx.annotation.RequiresApi(api = 34)
+    private void unregisterFdbScreenCaptureCallbackApi34() {
+        if (!fdbScreenCaptureRegistered || fdbScreenCaptureCallback == null) {
+            return;
+        }
+        try {
+            unregisterScreenCaptureCallback((android.app.Activity.ScreenCaptureCallback) fdbScreenCaptureCallback);
+        } catch (Throwable e) {
+            FileLog.e(e);
+        } finally {
+            fdbScreenCaptureRegistered = false;
+        }
+    }
+
+    public void dispatchFdbScreenshotDetected() {
+        if (fdbPendingPrivacyConsent || isFinishing() || isDestroyed() || !isStarted || !isActive) {
+            return;
+        }
+        if (ApplicationLoader.mainInterfacePaused || ApplicationLoader.mainInterfaceStopped) {
+            return;
+        }
+        if (SharedConfig.isWaitingForPasscodeEnter) {
+            return;
+        }
+        if (passcodeDialog != null && passcodeDialog.passcodeView != null && passcodeDialog.passcodeView.getVisibility() == View.VISIBLE) {
+            return;
+        }
+        Window window = getWindow();
+        if (window != null) {
+            if (FlagSecureReason.isSecuredNow(window)
+                    || (window.getAttributes() != null && (window.getAttributes().flags & WindowManager.LayoutParams.FLAG_SECURE) != 0)) {
+                return;
+            }
+        }
+        BaseFragment lastFragment = getLastFragment();
+        if (lastFragment instanceof ChatActivity) {
+            if (lastFragment.getLastStoryViewer() != null && lastFragment.getLastStoryViewer().isShown()) {
+                return;
+            }
+            ((ChatActivity) lastFragment).onFdbScreenshotDetected();
+        }
+    }
 
     @Override
     protected void onStart() {
@@ -7384,6 +7451,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             return;
         }
         isStarted = true;
+        if (Build.VERSION.SDK_INT >= 34 && org.telegram.ui.FdbPrivacyConsentDialog.hasConsented()) {
+            registerFdbScreenCaptureCallbackApi34();
+        }
         PipCoordinator.getInstance().onActivityStart(this);
         Browser.bindCustomTabsService(this);
         ApplicationLoader.mainInterfaceStopped = false;
@@ -7399,6 +7469,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     @Override
     protected void onStop() {
         super.onStop();
+        if (Build.VERSION.SDK_INT >= 34) {
+            unregisterFdbScreenCaptureCallbackApi34();
+        }
         if (fdbPendingPrivacyConsent) {
             return;
         }
@@ -7540,6 +7613,16 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
 
     @Override
     protected void onDestroy() {
+        org.telegram.ui.FdbPrivacyConsentDialog.dismissIfShowing();
+        if (Build.VERSION.SDK_INT >= 34) {
+            unregisterFdbScreenCaptureCallbackApi34();
+        }
+        if (instance == this) {
+            instance = null;
+        }
+        if (staticInstanceForAlerts == this) {
+            staticInstanceForAlerts = null;
+        }
         if (fdbPendingPrivacyConsent) {
             super.onDestroy();
             return;
@@ -7644,6 +7727,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         if (ContentPreviewViewer.hasInstance()) {
             ContentPreviewViewer.getInstance().destroy();
         }
+        StoryRecorder.destroyInstance();
         if (GroupCallActivity.groupCallInstance != null) {
             GroupCallActivity.groupCallInstance.dismissInternal();
         }
@@ -7965,9 +8049,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             }
             if (reason != 2 && reason != 3) {
                 builder.setNegativeButton(LocaleController.getString(R.string.MoreInfo), (dialogInterface, i) -> {
-                    if (!mainFragmentsStack.isEmpty()) {
-                        MessagesController.getInstance(account).openByUserName("spambot", mainFragmentsStack.get(mainFragmentsStack.size() - 1), 1);
-                    }
+                    Browser.openUrl(LaunchActivity.this, org.telegram.ui.FdbPrivacyConsentDialog.TERMS_URL);
                 });
             }
             if (reason == 5) {

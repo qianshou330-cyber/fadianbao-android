@@ -167,25 +167,31 @@ public class PhotoView extends EntityView {
     public void segmentImage(Bitmap source) {
         if (segmentingLoaded || segmentingLoading || source == null) return;
         if (Build.VERSION.SDK_INT < 24) return;
-        SubjectSegmenter segmenter = SubjectSegmentation.getClient(new SubjectSegmenterOptions.Builder().enableForegroundBitmap().build());
         segmentingLoading = true;
-        InputImage inputImage = InputImage.fromBitmap(source, orientation);
-        segmenter.process(inputImage)
-            .addOnSuccessListener(result -> {
-                segmentingLoaded = true;
-                segmentingLoading = false;
-//                segmentedImage = result.getForegroundBitmap();
-//                highlightSegmented();
-            })
-            .addOnFailureListener(error -> {
-                segmentingLoading = false;
-                FileLog.e(error);
-                if (isWaitingMlKitError(error) && isAttachedToWindow()) {
-                    AndroidUtilities.runOnUIThread(() -> segmentImage(source), 2000);
-                } else {
+        try {
+            SubjectSegmenter segmenter = SubjectSegmentation.getClient(new SubjectSegmenterOptions.Builder().enableForegroundBitmap().build());
+            InputImage inputImage = InputImage.fromBitmap(source, orientation);
+            segmenter.process(inputImage)
+                .addOnSuccessListener(result -> {
                     segmentingLoaded = true;
-                }
-            });
+                    segmentingLoading = false;
+//                    segmentedImage = result.getForegroundBitmap();
+//                    highlightSegmented();
+                })
+                .addOnFailureListener(error -> {
+                    segmentingLoading = false;
+                    FileLog.e(error);
+                    if (isWaitingMlKitError(error) && isAttachedToWindow()) {
+                        AndroidUtilities.runOnUIThread(() -> segmentImage(source), 2000);
+                    } else {
+                        segmentingLoaded = true;
+                    }
+                });
+        } catch (Throwable t) {
+            segmentingLoading = false;
+            segmentingLoaded = true;
+            FileLog.e(t);
+        }
     }
 
     public boolean hasSegmentedImage() {

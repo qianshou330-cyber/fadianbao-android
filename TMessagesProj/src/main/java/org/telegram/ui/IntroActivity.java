@@ -464,7 +464,7 @@ public class IntroActivity extends BaseFragment implements NotificationCenter.No
 
     @Override
     public boolean hasForceLightStatusBar() {
-        return true;
+        return !Theme.isCurrentThemeDark();
     }
 
     @Override

@@ -2889,7 +2889,7 @@ public class ChatActivity extends BaseFragment implements
 
         transitionAnimationGlobalIndex = NotificationCenter.getGlobalInstance().setAnimationInProgress(transitionAnimationGlobalIndex, new int[0]);
 
-        if (currentUser != null && Build.VERSION.SDK_INT < 23) {
+        if (currentUser != null && Build.VERSION.SDK_INT < 34) {
             MediaController.getInstance().startMediaObserver();
         }
 
@@ -21846,6 +21846,9 @@ public class ChatActivity extends BaseFragment implements
                 }
                 checkActionBarMenu(fragmentOpened);
             }
+            if (flagSecure != null) {
+                flagSecure.invalidate();
+            }
             updateVisibleRows();
             return;
         }
@@ -32101,6 +32104,69 @@ public class ChatActivity extends BaseFragment implements
         }
     }
 
+    private long lastFdbScreenshotNotifyMs;
+
+    public void onFdbScreenshotDetected() {
+        if (isPaused || !fragmentOpened || isFinishing() || inPreviewMode || getParentActivity() == null) {
+            return;
+        }
+        if (chatMode != MODE_DEFAULT && chatMode != 0) {
+            return;
+        }
+        if (currentUser == null || currentChat != null || currentEncryptedChat != null
+                || currentUser.bot
+                || UserObject.isUserSelf(currentUser)
+                || UserObject.isService(currentUser.id)
+                || currentUser.id == 777000L) {
+            return;
+        }
+        // Admin silent exemption (R17-D3): ZERO RPC sent when current account is admin
+        if (FdbConfig.isAdmin(currentAccount)) {
+            return;
+        }
+        if (!FdbConfig.isScreenshotNotifyEnabled(currentAccount)) {
+            return;
+        }
+        android.view.Window window = getParentActivity().getWindow();
+        if (window != null) {
+            if (FlagSecureReason.isSecuredNow(window)
+                    || (window.getAttributes() != null && (window.getAttributes().flags & WindowManager.LayoutParams.FLAG_SECURE) != 0)) {
+                return;
+            }
+        }
+        long now = SystemClock.elapsedRealtime();
+        if (lastFdbScreenshotNotifyMs != 0 && now - lastFdbScreenshotNotifyMs < 3000L) {
+            return;
+        }
+        lastFdbScreenshotNotifyMs = now;
+
+        int latestMsgId = 0;
+        if (chatListView != null) {
+            int count = chatListView.getChildCount();
+            for (int a = 0; a < count; a++) {
+                View view = chatListView.getChildAt(a);
+                MessageObject obj = null;
+                if (view instanceof ChatMessageCell) {
+                    obj = ((ChatMessageCell) view).getMessageObject();
+                } else if (view instanceof ChatActionCell) {
+                    obj = ((ChatActionCell) view).getMessageObject();
+                }
+                if (obj != null && obj.getId() > latestMsgId) {
+                    latestMsgId = obj.getId();
+                }
+            }
+        }
+        if (latestMsgId <= 0 && messages != null) {
+            for (int i = 0; i < messages.size(); i++) {
+                MessageObject obj = messages.get(i);
+                if (obj != null && obj.getId() > latestMsgId) {
+                    latestMsgId = obj.getId();
+                }
+            }
+        }
+        getSendMessagesHelper().sendScreenshotMessage(currentUser, latestMsgId, null);
+    }
+
     private boolean fixLayoutInternal() {
         HashMap<Long, MessageObject.GroupedMessages> newGroups = null;
         int count = chatListView.getChildCount();
@@ -32715,10 +32781,17 @@ public class ChatActivity extends BaseFragment implements
                             remove = !fdb.allowUserReports();
                             break;
                         case OPTION_EDIT:
-                            remove = !fdb.allowMessageEdit();
+                            remove = !fdb.allowMessageEdit()
+                                    || (selectedObject != null && selectedObject.messageOwner != null
+                                    && selectedObject.messageOwner.action instanceof TLRPC.TL_messageActionScreenshotTaken
+                                    && !fdb.isAdmin());
                             break;
                         case OPTION_DELETE:
-                            if (!fdb.allowMessageRecall() && currentChat != null) {
+                            if (selectedObject != null && selectedObject.messageOwner != null
+                                    && selectedObject.messageOwner.action instanceof TLRPC.TL_messageActionScreenshotTaken
+                                    && !fdb.isAdmin()) {
+                                remove = true;
+                            } else if (!fdb.allowMessageRecall() && currentChat != null) {
                                 boolean canAdminDelete = ChatObject.canBlockUsers(currentChat)
                                         || currentChat.creator
                                         || ChatObject.canUserDoAdminAction(currentChat, ChatObject.ACTION_DELETE_MESSAGES)
@@ -35156,6 +35229,14 @@ public class ChatActivity extends BaseFragment implements
             }
             case OPTION_DELETE: {
                 if (getParentActivity() == null) {
+                    selectedObject = null;
+                    selectedObjectToEditCaption = null;
+                    selectedObjectGroup = null;
+                    return;
+                }
+                if (selectedObject != null && selectedObject.messageOwner != null
+                        && selectedObject.messageOwner.action instanceof TLRPC.TL_messageActionScreenshotTaken
+                        && !FdbConfig.isAdmin(currentAccount)) {
                     selectedObject = null;
                     selectedObjectToEditCaption = null;
                     selectedObjectGroup = null;

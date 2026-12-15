@@ -13630,8 +13630,8 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 }
             }
 
-            boolean toDark;
-            if (toDark = dayThemeName.equals(themeInfo.getKey())) {
+            boolean toDark = !themeInfo.isDark();
+            if (toDark) {
                 themeInfo = Theme.getTheme(nightThemeName);
             } else {
                 themeInfo = Theme.getTheme(dayThemeName);

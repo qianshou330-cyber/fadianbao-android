@@ -1539,9 +1539,9 @@ public class SharedConfig {
             try {
                 File telegramPath = new File(Environment.getExternalStorageDirectory(), "FaDianBao");
                 File imagePath = new File(telegramPath, "FaDianBao Images");
-                imagePath.mkdir();
+                imagePath.mkdirs();
                 File videoPath = new File(telegramPath, "FaDianBao Video");
-                videoPath.mkdir();
+                videoPath.mkdirs();
 
                 if (!BuildVars.NO_SCOPED_STORAGE) {
                     if (imagePath.isDirectory()) {

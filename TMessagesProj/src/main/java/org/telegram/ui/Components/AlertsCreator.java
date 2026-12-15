@@ -6863,7 +6863,7 @@ public class AlertsCreator {
         switch (error.text) {
             case "PEER_FLOOD":
                 builder.setMessage(LocaleController.getString(R.string.NobodyLikesSpam2));
-                builder.setNegativeButton(LocaleController.getString(R.string.MoreInfo), (dialogInterface, i) -> MessagesController.getInstance(fragment.getCurrentAccount()).openByUserName("spambot", fragment, 1));
+                builder.setNegativeButton(LocaleController.getString(R.string.MoreInfo), (dialogInterface, i) -> Browser.openUrl(fragment.getParentActivity(), org.telegram.ui.FdbPrivacyConsentDialog.TERMS_URL));
                 break;
             case "USER_BLOCKED":
             case "USER_BOT":
