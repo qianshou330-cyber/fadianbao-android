@@ -4324,7 +4324,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                     TLRPC.PhotoSize sizeFull = FileLoader.getClosestPhotoSizeWithSize(photo.sizes, 640);
                     TLRPC.VideoSize videoSize = photo.video_sizes.isEmpty() ? null :  FileLoader.getClosestVideoSizeWithSize(photo.video_sizes, 1000);
                     if (sizeFull != null) {
-                        if (setToImage == -1 && currentFileLocation != null) {
+                        if (setToImage == -1 && currentFileLocation != null && currentFileLocation.location != null) {
                             for (int b = 0; b < photo.sizes.size(); b++) {
                                 TLRPC.PhotoSize size = photo.sizes.get(b);
                                 if (size.location != null && size.location.local_id == currentFileLocation.location.local_id && size.location.volume_id == currentFileLocation.location.volume_id) {
@@ -4333,7 +4333,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                                 }
                             }
                         }
-                        if (setToImage == -1 && currentFileLocation != null) {
+                        if (setToImage == -1 && currentFileLocation != null && currentFileLocation.location != null) {
                             for (int b = 0; b < photo.video_sizes.size(); b++) {
                                 TLRPC.VideoSize size = photo.video_sizes.get(b);
                                 if (size.location != null && size.location.local_id == currentFileLocation.location.local_id && size.location.volume_id == currentFileLocation.location.volume_id) {
@@ -4341,6 +4341,12 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                                     break;
                                 }
                             }
+                        }
+                        if (setToImage == -1 && photo.id != 0 && (
+                                (currentFileLocation != null && (currentFileLocation.photoId == photo.id || (currentFileLocation.location != null && -currentFileLocation.location.volume_id == photo.id))) ||
+                                (currentFileLocationVideo != null && currentFileLocationVideo.photoId == photo.id)
+                        )) {
+                            setToImage = imagesArrLocations.size();
                         }
                         if (photo.dc_id != 0) {
                             sizeFull.location.dc_id = photo.dc_id;
@@ -4382,18 +4388,29 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                             location = ImageLocation.getForUserOrChat(currentAccount, chat, ImageLocation.TYPE_BIG);
                         }
                         if (location != null) {
-                            if (!imagesArrLocations.isEmpty() && imagesArrLocations.get(0) != null && imagesArrLocations.get(0).photoId == location.photoId) {
-                                imagesArrLocations.remove(0);
-                                avatarsArr.remove(0);
-                                imagesArrLocationsSizes.remove(0);
-                                imagesArrLocationsVideo.remove(0);
-                                imagesArrMessages.remove(0);
+                            boolean keepExistingVideo = !imagesArrLocations.isEmpty()
+                                    && imagesArrLocations.get(0) != null
+                                    && location.photoId != 0
+                                    && imagesArrLocations.get(0).photoId == location.photoId
+                                    && !avatarsArr.isEmpty()
+                                    && avatarsArr.get(0) instanceof TLRPC.TL_photo
+                                    && !imagesArrLocationsVideo.isEmpty()
+                                    && imagesArrLocationsVideo.get(0) != null
+                                    && imagesArrLocationsVideo.get(0).imageType == FileLoader.IMAGE_TYPE_ANIMATION;
+                            if (!keepExistingVideo) {
+                                if (!imagesArrLocations.isEmpty() && imagesArrLocations.get(0) != null && imagesArrLocations.get(0).photoId == location.photoId) {
+                                    imagesArrLocations.remove(0);
+                                    avatarsArr.remove(0);
+                                    imagesArrLocationsSizes.remove(0);
+                                    imagesArrLocationsVideo.remove(0);
+                                    imagesArrMessages.remove(0);
+                                }
+                                imagesArrLocations.add(0, location);
+                                avatarsArr.add(0, new TLRPC.TL_photoEmpty());
+                                imagesArrLocationsSizes.add(0, currentFileLocationVideo != null ? currentFileLocationVideo.currentSize : null);
+                                imagesArrLocationsVideo.add(0, currentFileLocationVideo);
+                                imagesArrMessages.add(0, null);
                             }
-                            imagesArrLocations.add(0, location);
-                            avatarsArr.add(0, new TLRPC.TL_photoEmpty());
-                            imagesArrLocationsSizes.add(0, currentFileLocationVideo != null ? currentFileLocationVideo.currentSize : null);
-                            imagesArrLocationsVideo.add(0, currentFileLocationVideo);
-                            imagesArrMessages.add(0, null);
                             setImageIndex(0);
                         }
                     }
@@ -14348,7 +14365,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
             imagesArrLocations.add(imageLocation);
             imagesArrLocationsVideo.add(videoLocation != null ? videoLocation : imageLocation);
             currentAvatarLocation = imageLocation;
-            imagesArrLocationsSizes.add(object != null ? object.size : 0);
+            imagesArrLocationsSizes.add(videoLocation != null && videoLocation.currentSize > 0 ? videoLocation.currentSize : (object != null ? object.size : 0));
             imagesArrMessages.add(null);
             avatarsArr.add(new TLRPC.TL_photoEmpty());
 //            bottomButtonsLayout.setVisibility(!videoPlayerControlVisible ? View.VISIBLE : View.GONE);
@@ -15898,12 +15915,19 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                 return;
             }
             ImageLocation old = currentFileLocation;
+            ImageLocation oldVideo = currentFileLocationVideo;
             ImageLocation newLocation = imagesArrLocations.get(index);
-            if (init && old != null && newLocation != null && old.location.local_id == newLocation.location.local_id && old.location.volume_id == newLocation.location.volume_id) {
+            ImageLocation newVideoLocation = imagesArrLocationsVideo.get(index);
+            boolean upgradedToVideo = (oldVideo == null || oldVideo.imageType != FileLoader.IMAGE_TYPE_ANIMATION)
+                    && newVideoLocation != null && newVideoLocation.imageType == FileLoader.IMAGE_TYPE_ANIMATION;
+            if (init && !upgradedToVideo && old != null && newLocation != null
+                    && old.location != null && newLocation.location != null
+                    && old.location.local_id == newLocation.location.local_id
+                    && old.location.volume_id == newLocation.location.volume_id) {
                 sameImage = true;
             }
-            currentFileLocation = imagesArrLocations.get(index);
-            currentFileLocationVideo = imagesArrLocationsVideo.get(index);
+            currentFileLocation = newLocation;
+            currentFileLocationVideo = newVideoLocation;
             menuItem.setSubItemShown(gallery_menu_create_sticker, false);
         } else if (!imagesArrLocals.isEmpty()) {
             if (index < 0 || index >= imagesArrLocals.size()) {
@@ -17097,7 +17121,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                     imageReceiver.setAllowStartAnimation(true);
                 } else {
                     String filter;
-                    if (avatarsDialogId != 0) {
+                    if (avatarsDialogId != 0 || imageLocation.imageType == FileLoader.IMAGE_TYPE_ANIMATION) {
                         filter = imageLocation.imageType == FileLoader.IMAGE_TYPE_ANIMATION ? ImageLoader.AUTOPLAY_FILTER : null;
                     } else {
                         filter = null;

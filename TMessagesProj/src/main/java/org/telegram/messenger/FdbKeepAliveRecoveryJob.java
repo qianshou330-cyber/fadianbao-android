@@ -13,19 +13,24 @@ import androidx.annotation.RequiresApi;
 
 import org.telegram.tgnet.ConnectionsManager;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
- * FaDianBao Round 16 (AND-5): Exponential-backoff recovery job scheduled when
+ * FaDianBao Round 16/18 (AND-5 / P1-AND-2): Exponential-backoff recovery job scheduled when
  * NotificationsService hits Android 14/15 foreground service onTimeout().
  * Uses JobScheduler (zero forbidden permissions, safe on Android 12-15 background).
  */
 @RequiresApi(api = Build.VERSION_CODES.LOLLIPOP)
-public class FdbKeepAliveRecoveryJob extends JobService {
+public class FdbKeepAliveRecoveryJob extends JobService implements NotificationCenter.NotificationCenterDelegate {
 
     public static final int JOB_ID = 777002;
     private static final String PREF_NAME = "fdb_keepalive_recovery";
     private static final String KEY_ATTEMPT = "timeout_attempt";
     private static final String KEY_LAST_TIMEOUT_MS = "last_timeout_ms";
     private static final long RESET_WINDOW_MS = 6L * 60L * 60L * 1000L; // 6 hours
+    private static final long RECOVERY_MAX_WAIT_MS = 12_000L;
+    private static final long CONNECTED_GRACE_MS = 1_000L;
     private static final long[] BACKOFF_DELAYS_MS = new long[]{
             30_000L,       // 30s
             60_000L,       // 1m
@@ -33,6 +38,13 @@ public class FdbKeepAliveRecoveryJob extends JobService {
             600_000L,      // 10m
             1_800_000L     // 30m
     };
+
+    private JobParameters activeParams;
+    private boolean jobCompleted;
+    private boolean jobStopped;
+    private Runnable finishTimeoutRunnable;
+    private Runnable connectedGraceRunnable;
+    private final List<Integer> observedAccounts = new ArrayList<>();
 
     public static void resetBackoff(Context context) {
         if (context == null) return;
@@ -91,12 +103,82 @@ public class FdbKeepAliveRecoveryJob extends JobService {
         }
     }
 
+    private void cleanupObserversAndTimers() {
+        if (finishTimeoutRunnable != null) {
+            AndroidUtilities.cancelRunOnUIThread(finishTimeoutRunnable);
+            finishTimeoutRunnable = null;
+        }
+        if (connectedGraceRunnable != null) {
+            AndroidUtilities.cancelRunOnUIThread(connectedGraceRunnable);
+            connectedGraceRunnable = null;
+        }
+        for (int i = 0; i < observedAccounts.size(); i++) {
+            int acc = observedAccounts.get(i);
+            try {
+                NotificationCenter.getInstance(acc).removeObserver(this, NotificationCenter.didUpdateConnectionState);
+            } catch (Throwable ignored) {
+            }
+        }
+        observedAccounts.clear();
+    }
+
+    private boolean areAllObservedAccountsConnected() {
+        if (observedAccounts.isEmpty()) {
+            return true;
+        }
+        for (int i = 0; i < observedAccounts.size(); i++) {
+            int acc = observedAccounts.get(i);
+            if (ConnectionsManager.getInstance(acc).getConnectionState() != ConnectionsManager.ConnectionStateConnected) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private void completeJob(boolean fromStop) {
+        if (jobCompleted) {
+            return;
+        }
+        jobCompleted = true;
+        cleanupObserversAndTimers();
+        JobParameters params = activeParams;
+        activeParams = null;
+        if (!fromStop) {
+            boolean isForeground = !ApplicationLoader.mainInterfacePaused && !ApplicationLoader.mainInterfaceStopped;
+            if (!isForeground && org.telegram.ui.FdbPrivacyConsentDialog.hasConsented()) {
+                scheduleExponentialBackoff(FdbKeepAliveRecoveryJob.this);
+            }
+            if (params != null) {
+                try {
+                    jobFinished(params, false);
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
+
+    @Override
+    public void didReceivedNotification(int id, int account, Object... args) {
+        if (id == NotificationCenter.didUpdateConnectionState && !jobCompleted && !jobStopped) {
+            if (areAllObservedAccountsConnected()) {
+                if (connectedGraceRunnable == null) {
+                    connectedGraceRunnable = () -> completeJob(false);
+                    AndroidUtilities.runOnUIThread(connectedGraceRunnable, CONNECTED_GRACE_MS);
+                }
+            }
+        }
+    }
+
     @Override
     public boolean onStartJob(JobParameters params) {
         if (!org.telegram.ui.FdbPrivacyConsentDialog.hasConsented()) {
             jobFinished(params, false);
             return false;
         }
+        cleanupObserversAndTimers();
+        jobCompleted = false;
+        jobStopped = false;
+        activeParams = params;
         try {
             ApplicationLoader.postInitApplication();
         } catch (Throwable e) {
@@ -105,34 +187,47 @@ public class FdbKeepAliveRecoveryJob extends JobService {
             }
         }
         final boolean isForeground = !ApplicationLoader.mainInterfacePaused && !ApplicationLoader.mainInterfaceStopped;
-        Utilities.globalQueue.postRunnable(() -> {
-            try {
-                if (org.telegram.ui.FdbPrivacyConsentDialog.hasConsented()) {
-                    int account = UserConfig.selectedAccount;
-                    if (UserConfig.isValidAccount(account) && UserConfig.getInstance(account).isClientActivated()) {
-                        ConnectionsManager.getInstance(account).resumeNetworkMaybe();
-                        ConnectionsManager.getInstance(account).checkConnection();
-                    }
-                    if (isForeground) {
-                        AndroidUtilities.runOnUIThread(ApplicationLoader::startPushService);
-                    }
-                }
-            } catch (Throwable e) {
-                if (BuildVars.LOGS_ENABLED) {
-                    FileLog.e("FdbKeepAliveRecoveryJob execution error", e);
-                }
-            } finally {
-                try {
-                    jobFinished(params, false);
-                } catch (Throwable ignored) {
+        try {
+            for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+                if (UserConfig.isValidAccount(a) && UserConfig.getInstance(a).isClientActivated()) {
+                    observedAccounts.add(a);
+                    NotificationCenter.getInstance(a).addObserver(this, NotificationCenter.didUpdateConnectionState);
                 }
             }
-        });
-        return true;
+            if (observedAccounts.isEmpty()) {
+                completeJob(false);
+                return false;
+            }
+            ConnectionsManager.clearDnsCache();
+            for (int i = 0; i < observedAccounts.size(); i++) {
+                int acc = observedAccounts.get(i);
+                ConnectionsManager.getInstance(acc).resumeNetworkMaybe();
+                ConnectionsManager.getInstance(acc).checkConnection();
+            }
+            if (isForeground) {
+                ApplicationLoader.startPushService();
+                resetBackoff(this);
+            }
+            finishTimeoutRunnable = () -> completeJob(false);
+            AndroidUtilities.runOnUIThread(finishTimeoutRunnable, RECOVERY_MAX_WAIT_MS);
+            if (areAllObservedAccountsConnected()) {
+                connectedGraceRunnable = () -> completeJob(false);
+                AndroidUtilities.runOnUIThread(connectedGraceRunnable, CONNECTED_GRACE_MS);
+            }
+            return true;
+        } catch (Throwable e) {
+            if (BuildVars.LOGS_ENABLED) {
+                FileLog.e("FdbKeepAliveRecoveryJob execution error", e);
+            }
+            completeJob(false);
+            return false;
+        }
     }
 
     @Override
     public boolean onStopJob(JobParameters params) {
+        jobStopped = true;
+        completeJob(true);
         return true;
     }
 }

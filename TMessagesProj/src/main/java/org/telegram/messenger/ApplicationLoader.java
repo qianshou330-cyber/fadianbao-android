@@ -214,20 +214,11 @@ public class ApplicationLoader extends Application {
 
             try {
                 connectivityManager = (ConnectivityManager) ApplicationLoader.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE);
+                ensureCurrentNetworkGet(true);
                 BroadcastReceiver networkStateReceiver = new BroadcastReceiver() {
                     @Override
                     public void onReceive(Context context, Intent intent) {
-                        try {
-                            currentNetworkInfo = connectivityManager.getActiveNetworkInfo();
-                        } catch (Throwable ignore) {
-
-                        }
-
-                        boolean isSlow = isConnectionSlow();
-                        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-                            ConnectionsManager.getInstance(a).checkConnection();
-                            FileLoader.getInstance(a).onNetworkChanged(isSlow);
-                        }
+                        scheduleNetworkStateChanged(true);
                     }
                 };
                 IntentFilter filter = new IntentFilter(ConnectivityManager.CONNECTIVITY_ACTION);
@@ -389,6 +380,15 @@ public class ApplicationLoader extends Application {
                 super.onActivityStarted(activity);
                 if (wasInBackground && org.telegram.ui.FdbPrivacyConsentDialog.hasConsented()) {
                     ensureCurrentNetworkGet(true);
+                    if (applicationInited) {
+                        ConnectionsManager.clearDnsCache();
+                        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+                            if (UserConfig.getInstance(a).isClientActivated()) {
+                                ConnectionsManager.getInstance(a).resumeNetworkMaybe();
+                                ConnectionsManager.getInstance(a).checkConnection();
+                            }
+                        }
+                    }
                 }
             }
         };
@@ -463,6 +463,9 @@ public class ApplicationLoader extends Application {
             AndroidUtilities.checkDisplaySize(applicationContext, newConfig);
             VideoCapturerDevice.checkScreenCapturerSize();
             AndroidUtilities.resetTabletFlag();
+            if (org.telegram.ui.ActionBar.Theme.selectedAutoNightType == org.telegram.ui.ActionBar.Theme.AUTO_NIGHT_TYPE_SYSTEM) {
+                org.telegram.ui.ActionBar.Theme.checkAutoNightThemeConditions(true, newConfig);
+            }
         } catch (Exception e) {
             e.printStackTrace();
         }
@@ -492,6 +495,41 @@ public class ApplicationLoader extends Application {
         return true;
     }
 
+    private static volatile long lastNetworkNotifyElapsedMs = 0L;
+    private static final Runnable notifyNetworkChangedRunnable = () -> {
+        try {
+            if (connectivityManager != null) {
+                currentNetworkInfo = connectivityManager.getActiveNetworkInfo();
+            }
+        } catch (Throwable ignore) {
+        }
+        ConnectionsManager.clearDnsCache();
+        boolean isSlow = isConnectionSlow();
+        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+            if (UserConfig.getInstance(a).isClientActivated()) {
+                ConnectionsManager.getInstance(a).checkConnection();
+                FileLoader.getInstance(a).onNetworkChanged(isSlow);
+            }
+        }
+    };
+
+    private static void scheduleNetworkStateChanged(boolean immediate) {
+        lastKnownNetworkType = -1;
+        ConnectionsManager.clearDnsCache();
+        if (!applicationInited || !org.telegram.ui.FdbPrivacyConsentDialog.hasConsented()) {
+            return;
+        }
+        long now = SystemClock.elapsedRealtime();
+        long delay = immediate ? 0L : (now - lastNetworkNotifyElapsedMs < 500L ? 500L : 150L);
+        lastNetworkNotifyElapsedMs = now;
+        AndroidUtilities.cancelRunOnUIThread(notifyNetworkChangedRunnable);
+        if (delay == 0L) {
+            AndroidUtilities.runOnUIThread(notifyNetworkChangedRunnable);
+        } else {
+            AndroidUtilities.runOnUIThread(notifyNetworkChangedRunnable, delay);
+        }
+    }
+
     private static long lastNetworkCheck = -1;
     private static void ensureCurrentNetworkGet() {
         final long now = System.currentTimeMillis();
@@ -509,14 +547,52 @@ public class ApplicationLoader extends Application {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                     if (networkCallback == null) {
                         networkCallback = new ConnectivityManager.NetworkCallback() {
+                            private volatile long lastNetworkHandle = -1L;
+                            private volatile int lastTransportMask = -1;
+                            private volatile boolean lastValidated = false;
+
+                            private int transportMask(NetworkCapabilities caps) {
+                                if (caps == null) {
+                                    return 0;
+                                }
+                                int mask = 0;
+                                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) mask |= 1;
+                                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) mask |= 2;
+                                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) mask |= 4;
+                                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) mask |= 8;
+                                return mask;
+                            }
+
                             @Override
                             public void onAvailable(@NonNull Network network) {
-                                lastKnownNetworkType = -1;
+                                lastNetworkHandle = network.getNetworkHandle();
+                                scheduleNetworkStateChanged(false);
+                            }
+
+                            @Override
+                            public void onLost(@NonNull Network network) {
+                                if (lastNetworkHandle == network.getNetworkHandle()) {
+                                    lastNetworkHandle = -1L;
+                                    lastTransportMask = -1;
+                                    lastValidated = false;
+                                }
+                                scheduleNetworkStateChanged(false);
                             }
 
                             @Override
                             public void onCapabilitiesChanged(@NonNull Network network, @NonNull NetworkCapabilities networkCapabilities) {
-                                lastKnownNetworkType = -1;
+                                long handle = network.getNetworkHandle();
+                                int mask = transportMask(networkCapabilities);
+                                boolean validated = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                                        && networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+                                if (handle != lastNetworkHandle || mask != lastTransportMask || validated != lastValidated) {
+                                    lastNetworkHandle = handle;
+                                    lastTransportMask = mask;
+                                    lastValidated = validated;
+                                    scheduleNetworkStateChanged(false);
+                                } else {
+                                    lastKnownNetworkType = -1;
+                                }
                             }
                         };
                         connectivityManager.registerDefaultNetworkCallback(networkCallback);
@@ -649,18 +725,44 @@ public class ApplicationLoader extends Application {
 
     public static boolean isNetworkOnlineRealtime() {
         try {
-            ConnectivityManager connectivityManager = (ConnectivityManager) ApplicationLoader.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE);
-            NetworkInfo netInfo = connectivityManager.getActiveNetworkInfo();
+            ConnectivityManager cm = (ConnectivityManager) ApplicationLoader.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) {
+                return true;
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                Network activeNetwork = cm.getActiveNetwork();
+                if (activeNetwork == null) {
+                    return false;
+                }
+                NetworkCapabilities caps = cm.getNetworkCapabilities(activeNetwork);
+                if (caps == null || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                    return false;
+                }
+                if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
+                    return true;
+                }
+                if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)) {
+                    return false;
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED)) {
+                    return false;
+                }
+                return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                        || caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+                        || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+                        || caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN);
+            }
+            NetworkInfo netInfo = cm.getActiveNetworkInfo();
             if (netInfo != null && (netInfo.isConnectedOrConnecting() || netInfo.isAvailable())) {
                 return true;
             }
 
-            netInfo = connectivityManager.getNetworkInfo(ConnectivityManager.TYPE_MOBILE);
+            netInfo = cm.getNetworkInfo(ConnectivityManager.TYPE_MOBILE);
 
             if (netInfo != null && netInfo.isConnectedOrConnecting()) {
                 return true;
             } else {
-                netInfo = connectivityManager.getNetworkInfo(ConnectivityManager.TYPE_WIFI);
+                netInfo = cm.getNetworkInfo(ConnectivityManager.TYPE_WIFI);
                 if (netInfo != null && netInfo.isConnectedOrConnecting()) {
                     return true;
                 }

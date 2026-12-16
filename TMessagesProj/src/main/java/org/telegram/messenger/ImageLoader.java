@@ -1154,11 +1154,8 @@ public class ImageLoader {
                 }
                 if ((isAnimatedAvatar(cacheImage.filter) || AUTOPLAY_FILTER.equals(cacheImage.filter) || AUTOPLAY_FILTER_NONLOOP.equals(cacheImage.filter)) && !(cacheImage.imageLocation.document instanceof TLRPC.TL_documentEncrypted) && !precache) {
                     TLRPC.Document document = cacheImage.imageLocation.document instanceof TLRPC.Document ? cacheImage.imageLocation.document : null;
-                    long size = document != null ? cacheImage.size : cacheImage.imageLocation.currentSize;
-                    int cacheType = document != null ? 1 : 0;
-                    if (cacheImage.cacheType > 1) {
-                        cacheType = cacheImage.cacheType;
-                    }
+                    long size = document != null ? cacheImage.size : (cacheImage.imageLocation.currentSize > 0 ? cacheImage.imageLocation.currentSize : cacheImage.size);
+                    int cacheType = cacheImage.cacheType >= 1 ? cacheImage.cacheType : (document != null ? 1 : 0);
                     fileDrawable = new AnimatedFileDrawable(cacheImage.finalFilePath, fistFrame, notCreateStream ? 0 : size, cacheImage.priority, notCreateStream ? null : document, document == null && !notCreateStream ? cacheImage.imageLocation : null, cacheImage.parentObject, seekTo, cacheImage.currentAccount, false, 0, 0, cacheOptions, cacheType, !AUTOPLAY_FILTER_NONLOOP.equals(cacheImage.filter));
                     fileDrawable.setIsWebmSticker(MessageObject.isWebM(document) || MessageObject.isVideoSticker(document) || isAnimatedAvatar(cacheImage.filter));
                 } else {
@@ -3266,7 +3263,8 @@ public class ImageLoader {
                             } else {
                                 cacheFile = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_IMAGE), url);
                             }
-                            if (isAnimatedAvatar(filter) || (AUTOPLAY_FILTER.equals(filter) || AUTOPLAY_FILTER_NONLOOP.equals(filter)) && imageLocation.location != null && !cacheFile.exists()) {
+                            fileSize = imageLocation.currentSize > 0 ? imageLocation.currentSize : size;
+                            if ((isAnimatedAvatar(filter) || AUTOPLAY_FILTER.equals(filter) || AUTOPLAY_FILTER_NONLOOP.equals(filter)) && imageLocation.location != null && !cacheFile.exists() && fileSize > 0) {
                                 cacheFile = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE), imageLocation.location.volume_id + "_" + imageLocation.location.local_id + ".temp");
                             }
                         }
@@ -3275,7 +3273,9 @@ public class ImageLoader {
                             img.size = fileSize;
                             img.isPFrame = isPFrame(filter);
                             if (AUTOPLAY_FILTER.equals(filter) || AUTOPLAY_FILTER_NONLOOP.equals(filter) || isAnimatedAvatar(filter)) {
-                                onlyCache = true;
+                                if (fileSize > 0 || cacheFile.exists()) {
+                                    onlyCache = true;
+                                }
                             }
                         }
                     }

@@ -6312,6 +6312,10 @@ public class Theme {
     }
 
     private static int needSwitchToTheme() {
+        return needSwitchToTheme(null);
+    }
+
+    private static int needSwitchToTheme(Configuration overrideConfig) {
         if (selectedAutoNightType == AUTO_NIGHT_TYPE_SCHEDULED) {
             Calendar calendar = Calendar.getInstance();
             calendar.setTimeInMillis(System.currentTimeMillis());
@@ -6368,7 +6372,9 @@ public class Theme {
                 }
             }
         } else if (selectedAutoNightType == AUTO_NIGHT_TYPE_SYSTEM) {
-            Configuration configuration = ApplicationLoader.applicationContext.getResources().getConfiguration();
+            Configuration configuration = overrideConfig != null
+                    ? overrideConfig
+                    : ApplicationLoader.applicationContext.getResources().getConfiguration();
             int currentNightMode = configuration.uiMode & Configuration.UI_MODE_NIGHT_MASK;
             switch (currentNightMode) {
                 case Configuration.UI_MODE_NIGHT_NO:
@@ -6391,6 +6397,10 @@ public class Theme {
     }
 
     public static void checkAutoNightThemeConditions(boolean force) {
+        checkAutoNightThemeConditions(force, null);
+    }
+
+    public static void checkAutoNightThemeConditions(boolean force, Configuration config) {
         if (previousTheme != null || changingWallpaper) {
             return;
         }
@@ -6414,7 +6424,7 @@ public class Theme {
             }
         }
         cancelAutoNightThemeCallbacks();
-        int switchToTheme = needSwitchToTheme();
+        int switchToTheme = needSwitchToTheme(config);
         if (switchToTheme != 0) {
             applyDayNightThemeMaybe(switchToTheme == 2);
         }

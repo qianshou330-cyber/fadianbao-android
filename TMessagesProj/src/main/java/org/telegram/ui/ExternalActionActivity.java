@@ -69,9 +69,16 @@ public class ExternalActionActivity extends Activity implements INavigationLayou
     private boolean passcodeSaveIntentIsRestore;
 
     private Runnable lockRunnable;
+    private org.telegram.messenger.FlagSecureReason fdbFlagSecureReason;
+    private Runnable fdbConfigListener;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        if (!FdbPrivacyConsentDialog.hasConsented()) {
+            super.onCreate(savedInstanceState);
+            finish();
+            return;
+        }
         ApplicationLoader.postInitApplication();
 
         requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -85,6 +92,14 @@ public class ExternalActionActivity extends Activity implements INavigationLayou
                 FileLog.e(e);
             }
         }
+        fdbFlagSecureReason = new org.telegram.messenger.FlagSecureReason(getWindow(), () -> org.telegram.messenger.FdbConfig.getInstance(UserConfig.selectedAccount).shouldBlockScreenshots());
+        fdbFlagSecureReason.attach();
+        fdbConfigListener = () -> AndroidUtilities.runOnUIThread(() -> {
+            if (fdbFlagSecureReason != null) {
+                fdbFlagSecureReason.invalidate();
+            }
+        });
+        org.telegram.messenger.FdbConfig.addListener(fdbConfigListener);
 
         super.onCreate(savedInstanceState);
 
@@ -257,6 +272,10 @@ public class ExternalActionActivity extends Activity implements INavigationLayou
     }
 
     protected boolean handleIntent(final Intent intent, final boolean isNew, final boolean restore, final boolean fromPassword, final int intentAccount, int state) {
+        if (intent == null || !FdbPrivacyConsentDialog.hasConsented()) {
+            finish();
+            return false;
+        }
         if (!checkPasscode(intent, isNew, restore, fromPassword, intentAccount, state)) {
             return false;
         }
@@ -521,6 +540,14 @@ public class ExternalActionActivity extends Activity implements INavigationLayou
 
     @Override
     protected void onDestroy() {
+        if (fdbConfigListener != null) {
+            org.telegram.messenger.FdbConfig.removeListener(fdbConfigListener);
+            fdbConfigListener = null;
+        }
+        if (fdbFlagSecureReason != null) {
+            fdbFlagSecureReason.detach();
+            fdbFlagSecureReason = null;
+        }
         super.onDestroy();
         onFinish();
     }
@@ -528,6 +555,9 @@ public class ExternalActionActivity extends Activity implements INavigationLayou
     @Override
     protected void onResume() {
         super.onResume();
+        if (fdbFlagSecureReason != null) {
+            fdbFlagSecureReason.invalidate();
+        }
         actionBarLayout.onResume();
         if (AndroidUtilities.isTablet() && layersActionBarLayout != null) {
             layersActionBarLayout.onResume();

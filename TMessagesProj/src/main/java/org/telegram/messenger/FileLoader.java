@@ -1519,7 +1519,7 @@ public class FileLoader extends BaseController {
         TLRPC.VideoSize closestObject = null;
         for (int a = 0; a < sizes.size(); a++) {
             TLRPC.VideoSize obj = sizes.get(a);
-            if (obj == null || obj instanceof TLRPC.TL_videoSizeEmojiMarkup || obj instanceof TLRPC.TL_videoSizeStickerMarkup) {
+            if (!(obj instanceof TLRPC.TL_videoSize) || obj instanceof TLRPC.TL_videoSizeEmojiMarkup || obj instanceof TLRPC.TL_videoSizeStickerMarkup) {
                 continue;
             }
             if (byMinSide) {
@@ -1540,6 +1540,24 @@ public class FileLoader extends BaseController {
                     closestObject = obj;
                     lastSide = currentSide;
                 }
+            }
+        }
+        if (side >= 640 && (closestObject == null || !"u".equals(closestObject.type))) {
+            TLRPC.VideoSize bestU = null;
+            int bestUSide = 0;
+            for (int a = 0; a < sizes.size(); a++) {
+                TLRPC.VideoSize obj = sizes.get(a);
+                if (!(obj instanceof TLRPC.TL_videoSize) || !"u".equals(obj.type)) {
+                    continue;
+                }
+                int currentSide = byMinSide ? Math.min(obj.h, obj.w) : Math.max(obj.w, obj.h);
+                if (bestU == null || currentSide > bestUSide) {
+                    bestU = obj;
+                    bestUSide = currentSide;
+                }
+            }
+            if (bestU != null) {
+                return bestU;
             }
         }
         return closestObject;

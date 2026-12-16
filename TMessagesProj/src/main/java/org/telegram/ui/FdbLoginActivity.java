@@ -232,7 +232,7 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         if (Theme.selectedAutoNightType == Theme.AUTO_NIGHT_TYPE_SYSTEM) {
-            Theme.checkAutoNightThemeConditions();
+            Theme.checkAutoNightThemeConditions(true, newConfig);
         }
         refreshThemeIfNeeded();
         syncSystemBars();
@@ -777,6 +777,7 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
     private RLottieDrawable createLoginLogoDrawable(int sizePx) {
         File cachedCloudLogo = FdbConfig.getCachedLoginLogoFile();
         if (cachedCloudLogo != null) {
+            boolean corrupted = false;
             try {
                 RLottieDrawable cloudDrawable = new RLottieDrawable(
                         cachedCloudLogo,
@@ -795,8 +796,13 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
                     return cloudDrawable;
                 }
                 cloudDrawable.recycle(true);
+                corrupted = true;
             } catch (Throwable e) {
                 FileLog.e(e);
+                corrupted = true;
+            }
+            if (corrupted) {
+                FdbConfig.invalidateCachedLoginLogoFile();
             }
         }
         try {

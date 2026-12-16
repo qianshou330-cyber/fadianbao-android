@@ -6630,10 +6630,7 @@ public class MessagesController extends BaseController implements NotificationCe
         }
 
         public void addPhotoAtStart(TLRPC.Photo photo) {
-            if (true) {
-                return;
-            }
-            if (photo == null || !loaded && !fromCache) {
+            if (photo == null || (!loaded && !fromCache)) {
                 return;
             }
 
@@ -14243,7 +14240,7 @@ public class MessagesController extends BaseController implements NotificationCe
                 }
                 if (photo != null) {
                     TLRPC.PhotoSize small = FileLoader.getClosestPhotoSizeWithSize(photo.sizes, 150);
-                    TLRPC.VideoSize videoSize = photo.video_sizes.isEmpty() ? null : photo.video_sizes.get(0);
+                    TLRPC.VideoSize videoSize = photo.video_sizes.isEmpty() ? null : FileLoader.getClosestVideoSizeWithSize(photo.video_sizes, 1000);
                     if (small != null && smallSize != null) {
                         File destFile = getFileLoader().getPathToAttach(small, true);
                         File src = getFileLoader().getPathToAttach(smallSize, true);

@@ -215,6 +215,10 @@ public class WebviewActivity extends BaseFragment {
         webView = new WebView(context);
         webView.getSettings().setJavaScriptEnabled(true);
         webView.getSettings().setDomStorageEnabled(true);
+        webView.getSettings().setAllowFileAccess(false);
+        webView.getSettings().setAllowContentAccess(false);
+        webView.getSettings().setAllowFileAccessFromFileURLs(false);
+        webView.getSettings().setAllowUniversalAccessFromFileURLs(false);
 
         fragmentView = new FrameLayout(context);
         FrameLayout frameLayout = (FrameLayout) fragmentView;
@@ -228,7 +232,7 @@ public class WebviewActivity extends BaseFragment {
         }
 
         if (Build.VERSION.SDK_INT >= 21) {
-            webView.getSettings().setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+            webView.getSettings().setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
             CookieManager cookieManager = CookieManager.getInstance();
             cookieManager.setAcceptThirdPartyCookies(webView, true);
             if (type == TYPE_GAME) {
@@ -238,13 +242,23 @@ public class WebviewActivity extends BaseFragment {
 
         webView.setWebViewClient(new WebViewClient() {
 
+            private boolean isAllowedWebScheme(String url) {
+                if (TextUtils.isEmpty(url)) {
+                    return false;
+                }
+                Uri uri = Uri.parse(url);
+                String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(java.util.Locale.US) : "";
+                return "http".equals(scheme) || "https".equals(scheme) || "fdb".equals(scheme) || "tg".equals(scheme);
+            }
+
             private boolean isInternalUrl(String url) {
                 if (TextUtils.isEmpty(url)) {
                     return false;
                 }
                 Uri uri = Uri.parse(url);
-                if ("tg".equals(uri.getScheme())) {
-                    if (type == TYPE_STAT) {
+                String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(java.util.Locale.US) : "";
+                if ("tg".equals(scheme) || "fdb".equals(scheme)) {
+                    if (type == TYPE_STAT && "tg".equals(scheme)) {
                         try {
                             uri = Uri.parse(url.replace("tg:statsrefresh", "tg://telegram.org"));
                             reloadStats(uri.getQueryParameter("params"));
@@ -278,7 +292,15 @@ public class WebviewActivity extends BaseFragment {
 
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                if (!isAllowedWebScheme(url)) {
+                    return true;
+                }
                 return isInternalUrl(url) || super.shouldOverrideUrlLoading(view, url);
+            }
+
+            @Override
+            public void onReceivedSslError(WebView view, android.webkit.SslErrorHandler handler, android.net.http.SslError error) {
+                handler.cancel();
             }
 
             @Override

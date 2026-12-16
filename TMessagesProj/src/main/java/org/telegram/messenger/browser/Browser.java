@@ -507,7 +507,9 @@ public class Browser {
         if (tryTelegraph) {
             try {
                 String host = AndroidUtilities.getHostAuthority(uri);
-                if (UserConfig.getInstance(UserConfig.selectedAccount).getCurrentUser() != null && (isTelegraphUrl(host, true) || "telegram.org".equalsIgnoreCase(host) && (uri.toString().toLowerCase().contains("telegram.org/faq") || uri.toString().toLowerCase().contains("telegram.org/privacy") || uri.toString().toLowerCase().contains("telegram.org/blog")))) {
+                String shareDomain = org.telegram.messenger.FdbConfig.SHARE_DOMAIN;
+                String lowerUrl = uri.toString().toLowerCase(java.util.Locale.US);
+                if (UserConfig.getInstance(UserConfig.selectedAccount).getCurrentUser() != null && (isTelegraphUrl(host, true) || shareDomain.equalsIgnoreCase(host) && (lowerUrl.contains(shareDomain + "/faq") || lowerUrl.contains(shareDomain + "/privacy") || lowerUrl.contains(shareDomain + "/blog")))) {
                     final AlertDialog[] progressDialog = new AlertDialog[] {
                         new AlertDialog(context, AlertDialog.ALERT_TYPE_SPINNER)
                     };
@@ -982,7 +984,7 @@ public class Browser {
                 }
                 return true;
             }
-        } else if ("telegram.org".equals(host) && uri.getPath() != null && uri.getPath().startsWith("/blog/")) {
+        } else if (org.telegram.messenger.FdbConfig.SHARE_DOMAIN.equals(host) && uri.getPath() != null && uri.getPath().startsWith("/blog/")) {
             return true;
         } else if (!TextUtils.isEmpty(host)) {
             String path = uri.getPath();
@@ -1001,7 +1003,7 @@ public class Browser {
                     }
                 }
             }
-            if (all && (host.endsWith("telegram.org") || host.endsWith("telegra.ph") || host.endsWith("telesco.pe"))) {
+            if (all && (host.endsWith(org.telegram.messenger.FdbConfig.SHARE_DOMAIN) || host.endsWith("fdb.im") || host.endsWith("fadianbao.im"))) {
                 return true;
             }
         }

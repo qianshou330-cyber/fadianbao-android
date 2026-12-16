@@ -484,9 +484,13 @@ public class EmbedBottomSheet extends BottomSheet {
         };
         webView.getSettings().setJavaScriptEnabled(true);
         webView.getSettings().setDomStorageEnabled(true);
+        webView.getSettings().setAllowFileAccess(false);
+        webView.getSettings().setAllowContentAccess(false);
+        webView.getSettings().setAllowFileAccessFromFileURLs(false);
+        webView.getSettings().setAllowUniversalAccessFromFileURLs(false);
         webView.getSettings().setMediaPlaybackRequiresUserGesture(false);
 
-        webView.getSettings().setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+        webView.getSettings().setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         CookieManager cookieManager = CookieManager.getInstance();
         cookieManager.setAcceptThirdPartyCookies(webView, true);
 
@@ -566,11 +570,24 @@ public class EmbedBottomSheet extends BottomSheet {
 
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, String url) {
-                if (isYouTube) {
+                if (TextUtils.isEmpty(url)) {
+                    return true;
+                }
+                Uri parsed = Uri.parse(url);
+                String scheme = parsed.getScheme() != null ? parsed.getScheme().toLowerCase(java.util.Locale.US) : "";
+                if (!"http".equals(scheme) && !"https".equals(scheme) && !"fdb".equals(scheme) && !"tg".equals(scheme)) {
+                    return true;
+                }
+                if (isYouTube || "fdb".equals(scheme) || "tg".equals(scheme)) {
                     Browser.openUrl(view.getContext(), url);
                     return true;
                 }
                 return super.shouldOverrideUrlLoading(view, url);
+            }
+
+            @Override
+            public void onReceivedSslError(WebView view, android.webkit.SslErrorHandler handler, android.net.http.SslError error) {
+                handler.cancel();
             }
         });
 

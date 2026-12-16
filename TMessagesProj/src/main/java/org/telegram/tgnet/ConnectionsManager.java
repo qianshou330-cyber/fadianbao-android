@@ -920,6 +920,13 @@ public class ConnectionsManager extends BaseController {
         AndroidUtilities.runOnUIThread(() -> NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.needShowAlert, 3));
     }
 
+    public static void clearDnsCache() {
+        AndroidUtilities.runOnUIThread(() -> {
+            dnsCache.clear();
+            resolvingHostnameTasks.clear();
+        });
+    }
+
     public static void getHostByName(String hostName, long address) {
         AndroidUtilities.runOnUIThread(() -> {
             ResolvedDomain resolvedDomain = dnsCache.get(hostName);
@@ -1200,7 +1207,9 @@ public class ConnectionsManager extends BaseController {
                     native_onHostNameResolved(currentHostName, addresses.get(a), "");
                 }
             }
-            resolvingHostnameTasks.remove(currentHostName);
+            if (resolvingHostnameTasks.get(currentHostName) == this) {
+                resolvingHostnameTasks.remove(currentHostName);
+            }
         }
     }
 

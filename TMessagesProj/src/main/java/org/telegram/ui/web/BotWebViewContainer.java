@@ -470,13 +470,12 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
         settings.setAllowFileAccessFromFileURLs(false);
         settings.setAllowUniversalAccessFromFileURLs(false);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+            settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         }
         if (!bot) {
             settings.setRenderPriority(WebSettings.RenderPriority.HIGH);
             settings.setCacheMode(WebSettings.LOAD_DEFAULT);
             settings.setSaveFormData(true);
-            settings.setSavePassword(true);
             settings.setSupportZoom(true);
             settings.setBuiltInZoomControls(true);
             settings.setDisplayZoomControls(false);
@@ -4461,6 +4460,16 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                         return true;
                     }
                     if (uriNew != null) {
+                        if (!"http".equals(lowerScheme) && !"https".equals(lowerScheme)) {
+                            if ("fdb".equals(lowerScheme) || "tg".equals(lowerScheme)) {
+                                if (botWebViewContainer != null) {
+                                    botWebViewContainer.onOpenUri(uriNew);
+                                }
+                            } else {
+                                d("shouldOverrideUrlLoading: blocked non-allowlisted scheme=" + lowerScheme);
+                            }
+                            return true;
+                        }
                         currentUrl = uriNew.toString();
                     }
                     d("shouldOverrideUrlLoading("+url+") = false");
@@ -4858,11 +4867,20 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
 
                             @Override
                             public boolean shouldOverrideUrlLoading(WebView view, String url) {
-                                if (botWebViewContainer != null) {
-                                    botWebViewContainer.onOpenUri(Uri.parse(url));
+                                if (botWebViewContainer != null && !TextUtils.isEmpty(url)) {
+                                    Uri parsed = Uri.parse(url);
+                                    String scheme = parsed.getScheme() != null ? parsed.getScheme().toLowerCase(java.util.Locale.US) : "";
+                                    if ("http".equals(scheme) || "https".equals(scheme) || "fdb".equals(scheme) || "tg".equals(scheme)) {
+                                        botWebViewContainer.onOpenUri(parsed);
+                                    }
                                     newWebView.destroy();
                                 }
                                 return true;
+                            }
+
+                            @Override
+                            public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
+                                handler.cancel();
                             }
                         });
                         WebView.WebViewTransport transport = (WebView.WebViewTransport) resultMsg.obj;

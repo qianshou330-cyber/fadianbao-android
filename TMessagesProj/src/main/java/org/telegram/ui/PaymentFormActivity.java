@@ -1213,6 +1213,10 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                 };
                 webView.getSettings().setJavaScriptEnabled(true);
                 webView.getSettings().setDomStorageEnabled(true);
+                webView.getSettings().setAllowFileAccess(false);
+                webView.getSettings().setAllowContentAccess(false);
+                webView.getSettings().setAllowFileAccessFromFileURLs(false);
+                webView.getSettings().setAllowUniversalAccessFromFileURLs(false);
 
                 webView.getSettings().setSupportZoom(true);
                 webView.getSettings().setBuiltInZoomControls(true);
@@ -1220,7 +1224,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                 webView.getSettings().setUseWideViewPort(true);
 
                 if (Build.VERSION.SDK_INT >= 21) {
-                    webView.getSettings().setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+                    webView.getSettings().setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
                     CookieManager cookieManager = CookieManager.getInstance();
                     cookieManager.setAcceptThirdPartyCookies(webView, true);
                 }
@@ -1256,32 +1260,30 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                         shouldNavigateBack = !url.equals(webViewUrl);
                         try {
                             Uri uri = Uri.parse(url);
+                            String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(Locale.US) : "";
                             if ("t.me".equals(uri.getHost())) {
                                 goToNextStep();
                                 return true;
                             }
 
-                            if (BLACKLISTED_PROTOCOLS.contains(uri.getScheme())) {
+                            if (BLACKLISTED_PROTOCOLS.contains(scheme)) {
                                 return true;
                             }
-                            if (!WEBVIEW_PROTOCOLS.contains(uri.getScheme())) {
-                                try {
-                                    if (getContext() instanceof Activity) {
-                                        ((Activity) getContext()).startActivityForResult(new Intent(Intent.ACTION_VIEW, uri), BasePermissionsActivity.REQUEST_CODE_PAYMENT_FORM);
-                                    }
-                                } catch (ActivityNotFoundException e) {
-                                    new AlertDialog.Builder(context)
-                                            .setTitle(currentBotName)
-                                            .setMessage(LocaleController.getString(R.string.PaymentAppNotFoundForDeeplink))
-                                            .setPositiveButton(LocaleController.getString(R.string.OK), null)
-                                            .show();
+                            if (!WEBVIEW_PROTOCOLS.contains(scheme)) {
+                                if ("fdb".equals(scheme)) {
+                                    Browser.openUrl(context, uri);
                                 }
                                 return true;
                             }
                         } catch (Exception ignore) {
-
+                            return true;
                         }
                         return super.shouldOverrideUrlLoading(view, url);
+                    }
+
+                    @Override
+                    public void onReceivedSslError(WebView view, android.webkit.SslErrorHandler handler, android.net.http.SslError error) {
+                        handler.cancel();
                     }
 
                     @Override
@@ -2495,6 +2497,10 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                     webView.setBackgroundColor(0xffffffff);
                     webView.getSettings().setJavaScriptEnabled(true);
                     webView.getSettings().setDomStorageEnabled(true);
+                    webView.getSettings().setAllowFileAccess(false);
+                    webView.getSettings().setAllowContentAccess(false);
+                    webView.getSettings().setAllowFileAccessFromFileURLs(false);
+                    webView.getSettings().setAllowUniversalAccessFromFileURLs(false);
 
                     webView.getSettings().setSupportZoom(true);
                     webView.getSettings().setBuiltInZoomControls(true);
@@ -2502,7 +2508,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                     webView.getSettings().setUseWideViewPort(true);
 
                     if (Build.VERSION.SDK_INT >= 21) {
-                        webView.getSettings().setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+                        webView.getSettings().setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
                         CookieManager cookieManager = CookieManager.getInstance();
                         cookieManager.setAcceptThirdPartyCookies(webView, true);
                     }
@@ -2535,33 +2541,31 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                         }
 
                         @Override
+                        public void onReceivedSslError(WebView view, android.webkit.SslErrorHandler handler, android.net.http.SslError error) {
+                            handler.cancel();
+                        }
+
+                        @Override
                         public boolean shouldOverrideUrlLoading(WebView view, String url) {
                             try {
                                 Uri uri = Uri.parse(url);
+                                String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(Locale.US) : "";
                                 if ("t.me".equals(uri.getHost())) {
                                     goToNextStep();
                                     return true;
                                 }
 
-                                if (BLACKLISTED_PROTOCOLS.contains(uri.getScheme())) {
+                                if (BLACKLISTED_PROTOCOLS.contains(scheme)) {
                                     return true;
                                 }
-                                if (!WEBVIEW_PROTOCOLS.contains(uri.getScheme())) {
-                                    try {
-                                        if (getContext() instanceof Activity) {
-                                            ((Activity) getContext()).startActivityForResult(new Intent(Intent.ACTION_VIEW, uri), BasePermissionsActivity.REQUEST_CODE_PAYMENT_FORM);
-                                        }
-                                    } catch (ActivityNotFoundException e) {
-                                        new AlertDialog.Builder(context)
-                                            .setTitle(currentBotName)
-                                            .setMessage(LocaleController.getString(R.string.PaymentAppNotFoundForDeeplink))
-                                            .setPositiveButton(LocaleController.getString(R.string.OK), null)
-                                            .show();
+                                if (!WEBVIEW_PROTOCOLS.contains(scheme)) {
+                                    if ("fdb".equals(scheme)) {
+                                        Browser.openUrl(context, uri);
                                     }
                                     return true;
                                 }
                             } catch (Exception ignore) {
-
+                                return true;
                             }
                             return false;
                         }

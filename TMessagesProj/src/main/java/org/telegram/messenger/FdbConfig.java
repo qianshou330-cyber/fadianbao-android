@@ -99,6 +99,20 @@ public class FdbConfig {
     private static final String LOGIN_LOGO_CACHE_FILENAME = "fdb_login_logo.tgs";
     private static final int LOGIN_LOGO_MAX_BYTES = 2 * 1024 * 1024;
     private static final long MEDIA_CDN_CIRCUIT_OPEN_MS = 60_000L;
+    private static final long MEDIA_CDN_FAILURE_WINDOW_MS = 30_000L;
+    private static final int MEDIA_CDN_FAILURE_THRESHOLD = 3;
+
+    private static final class MediaCdnFailureWindow {
+        long windowStartMs;
+        int count;
+    }
+
+    // Round 18 (P1-AND-3): Dedicated bounded daemon pool for blocking FdbConfig HTTP/failover calls (off Utilities.globalQueue)
+    private static final ExecutorService FDB_NET_EXECUTOR = Executors.newFixedThreadPool(3, r -> {
+        Thread t = new Thread(r, "fdb-config-net");
+        t.setDaemon(true);
+        return t;
+    });
 
     private static final FdbConfig[] INSTANCES = new FdbConfig[UserConfig.MAX_ACCOUNT_COUNT];
     private static final Set<Runnable> LISTENERS = new CopyOnWriteArraySet<>();
@@ -106,8 +120,9 @@ public class FdbConfig {
     private static final AtomicBoolean PUBLIC_CONFIG_FETCH_IN_FLIGHT = new AtomicBoolean(false);
     private static final AtomicBoolean LOGIN_LOGO_DOWNLOAD_IN_FLIGHT = new AtomicBoolean(false);
 
-    // Round 13: 60s per-host circuit breaker + redacted health counters for multi-CDN media failover
+    // Round 13/18: 60s per-host circuit breaker (tripped after 3 consecutive failures within 30s) + redacted health counters
     private static final ConcurrentHashMap<String, Long> MEDIA_CDN_COOLDOWN_UNTIL_MS = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, MediaCdnFailureWindow> MEDIA_CDN_FAILURE_WINDOWS = new ConcurrentHashMap<>();
     private static final AtomicLong MEDIA_CDN_HIT_COUNT = new AtomicLong(0L);
     private static final AtomicLong MEDIA_CDN_FAIL_COUNT = new AtomicLong(0L);
     private static final AtomicLong MEDIA_CDN_MTPROTO_FALLBACK_COUNT = new AtomicLong(0L);
@@ -749,8 +764,33 @@ public class FdbConfig {
         }
         String host = normalizeHost(baseUrl);
         if (!TextUtils.isEmpty(host)) {
-            MEDIA_CDN_COOLDOWN_UNTIL_MS.put(host, SystemClock.elapsedRealtime() + MEDIA_CDN_CIRCUIT_OPEN_MS);
-            FileLog.w("FdbMediaCDN: circuit open 60s for host=" + host + " code=" + httpCode + " reason=" + (reason != null ? reason : "error"));
+            long now = SystemClock.elapsedRealtime();
+            MediaCdnFailureWindow win = MEDIA_CDN_FAILURE_WINDOWS.get(host);
+            if (win == null) {
+                MediaCdnFailureWindow created = new MediaCdnFailureWindow();
+                MediaCdnFailureWindow existing = MEDIA_CDN_FAILURE_WINDOWS.putIfAbsent(host, created);
+                win = existing != null ? existing : created;
+            }
+            int failCount;
+            synchronized (win) {
+                if (win.windowStartMs <= 0L || now - win.windowStartMs > MEDIA_CDN_FAILURE_WINDOW_MS) {
+                    win.windowStartMs = now;
+                    win.count = 1;
+                } else {
+                    win.count++;
+                }
+                failCount = win.count;
+                if (failCount >= MEDIA_CDN_FAILURE_THRESHOLD) {
+                    win.windowStartMs = 0L;
+                    win.count = 0;
+                    MEDIA_CDN_COOLDOWN_UNTIL_MS.put(host, now + MEDIA_CDN_CIRCUIT_OPEN_MS);
+                }
+            }
+            if (failCount >= MEDIA_CDN_FAILURE_THRESHOLD) {
+                FileLog.w("FdbMediaCDN: circuit open 60s for host=" + host + " code=" + httpCode + " failures=" + failCount + " reason=" + (reason != null ? reason : "error"));
+            } else if (BuildVars.LOGS_ENABLED) {
+                FileLog.d("FdbMediaCDN: transient failure " + failCount + "/" + MEDIA_CDN_FAILURE_THRESHOLD + " for host=" + host + " code=" + httpCode + " reason=" + (reason != null ? reason : "error"));
+            }
         }
     }
 
@@ -759,6 +799,7 @@ public class FdbConfig {
         String host = normalizeHost(baseUrl);
         if (!TextUtils.isEmpty(host)) {
             MEDIA_CDN_COOLDOWN_UNTIL_MS.remove(host);
+            MEDIA_CDN_FAILURE_WINDOWS.remove(host);
         }
     }
 
@@ -1752,7 +1793,7 @@ public class FdbConfig {
         if (!PUBLIC_CONFIG_FETCH_IN_FLIGHT.compareAndSet(false, true)) {
             return;
         }
-        Utilities.globalQueue.postRunnable(() -> {
+        FDB_NET_EXECUTOR.execute(() -> {
             try {
                 for (int i = 0; i < candidates.size(); i++) {
                     HttpURLConnection conn = null;
@@ -1764,17 +1805,15 @@ public class FdbConfig {
                         if (conn.getResponseCode() != 200) {
                             continue;
                         }
-                        StringBuilder sb = new StringBuilder();
-                        try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
-                            String line;
-                            while ((line = br.readLine()) != null) {
-                                sb.append(line);
-                                if (sb.length() > 131072) {
-                                    break;
-                                }
-                            }
+                        String ct = conn.getContentType();
+                        if (ct != null && ct.toLowerCase(Locale.US).contains("text/html")) {
+                            continue;
                         }
-                        JSONObject json = new JSONObject(sb.toString());
+                        String body = readBoundedUtf8Body(conn.getInputStream(), 131072);
+                        if (body == null) {
+                            continue;
+                        }
+                        JSONObject json = new JSONObject(body);
                         JSONObject source = json;
                         if (!source.has("fdb_login_logo_tgs_url")) {
                             JSONObject nestedData = json.optJSONObject("data");
@@ -1805,6 +1844,25 @@ public class FdbConfig {
         });
     }
 
+    private static String readBoundedUtf8Body(InputStream is, int maxBytes) throws java.io.IOException {
+        if (is == null) {
+            return null;
+        }
+        try (InputStream in = is; java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream()) {
+            byte[] buf = new byte[4096];
+            int total = 0;
+            int read;
+            while ((read = in.read(buf)) != -1) {
+                total += read;
+                if (total > maxBytes) {
+                    return null;
+                }
+                baos.write(buf, 0, read);
+            }
+            return new String(baos.toByteArray(), StandardCharsets.UTF_8);
+        }
+    }
+
     /**
      * Returns the locally cached cloud login logo file (context.getCacheDir()/fdb_login_logo.tgs)
      * when a cloud URL is configured and the cached asset is present and non-empty; otherwise null.
@@ -1827,6 +1885,27 @@ public class FdbConfig {
             return f;
         }
         return null;
+    }
+
+    public static void invalidateCachedLoginLogoFile() {
+        SharedPreferences p = getServerPrefs();
+        if (p != null) {
+            p.edit().remove(KEY_LOGIN_LOGO_CACHED_URL).apply();
+        }
+        try {
+            Context ctx = ApplicationLoader.applicationContext;
+            if (ctx != null) {
+                File f = new File(ctx.getCacheDir(), LOGIN_LOGO_CACHE_FILENAME);
+                if (f.exists()) {
+                    f.delete();
+                }
+                File tmp = new File(ctx.getCacheDir(), LOGIN_LOGO_CACHE_FILENAME + ".tmp");
+                if (tmp.exists()) {
+                    tmp.delete();
+                }
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     public static void clearCachedLoginLogo() {
@@ -1886,7 +1965,7 @@ public class FdbConfig {
         if (!LOGIN_LOGO_DOWNLOAD_IN_FLIGHT.compareAndSet(false, true)) {
             return;
         }
-        Utilities.globalQueue.postRunnable(() -> {
+        FDB_NET_EXECUTOR.execute(() -> {
             try {
                 if (downloadLoginLogoToCache(resolvedUrl, cacheFile)) {
                     SharedPreferences prefs = getServerPrefs();
@@ -1944,6 +2023,10 @@ public class FdbConfig {
             if (!connectedOk || conn == null) {
                 return false;
             }
+            String contentType = conn.getContentType();
+            if (contentType != null && contentType.toLowerCase(Locale.US).contains("text/html")) {
+                return false;
+            }
             long contentLen = conn.getContentLengthLong();
             if (contentLen > LOGIN_LOGO_MAX_BYTES) {
                 return false;
@@ -1953,6 +2036,8 @@ public class FdbConfig {
             byte b0 = 0;
             byte b1 = 0;
             boolean haveHeader = false;
+            int firstNonWsByte = -1;
+            int bomSkipRemaining = 0;
             try (InputStream is = conn.getInputStream(); FileOutputStream fos = new FileOutputStream(tmpFile)) {
                 int read;
                 while ((read = is.read(buf)) != -1) {
@@ -1972,6 +2057,28 @@ public class FdbConfig {
                             haveHeader = true;
                         }
                     }
+                    if (firstNonWsByte < 0) {
+                        for (int idx = 0; idx < read; idx++) {
+                            int posGlobal = total + idx;
+                            int unsigned = buf[idx] & 0xFF;
+                            if (posGlobal == 0 && unsigned == 0xEF) {
+                                bomSkipRemaining = 2;
+                                continue;
+                            }
+                            if (bomSkipRemaining > 0) {
+                                if ((bomSkipRemaining == 2 && unsigned == 0xBB) || (bomSkipRemaining == 1 && unsigned == 0xBF)) {
+                                    bomSkipRemaining--;
+                                    continue;
+                                }
+                                bomSkipRemaining = 0;
+                            }
+                            if (unsigned == ' ' || unsigned == '\t' || unsigned == '\r' || unsigned == '\n') {
+                                continue;
+                            }
+                            firstNonWsByte = unsigned;
+                            break;
+                        }
+                    }
                     fos.write(buf, 0, read);
                     total += read;
                 }
@@ -1982,7 +2089,7 @@ public class FdbConfig {
                 return false;
             }
             boolean isGzip = (b0 == (byte) 0x1f && b1 == (byte) 0x8b);
-            boolean isJson = (b0 == '{' || b0 == ' ' || b0 == '\n' || b0 == '\r' || b0 == '\t');
+            boolean isJson = (firstNonWsByte == '{');
             if (!isGzip && !isJson) {
                 tmpFile.delete();
                 return false;
@@ -2085,7 +2192,7 @@ public class FdbConfig {
             }
             return;
         }
-        Utilities.globalQueue.postRunnable(() -> {
+        FDB_NET_EXECUTOR.execute(() -> {
             Throwable lastError = null;
             int lastHttpCode = -1;
             try {
@@ -2101,14 +2208,19 @@ public class FdbConfig {
                         if (code != 200) {
                             continue;
                         }
-                        StringBuilder sb = new StringBuilder();
-                        try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
-                            String line;
-                            while ((line = br.readLine()) != null) {
-                                sb.append(line);
-                            }
+                        String contentType = conn.getContentType();
+                        if (contentType != null && contentType.toLowerCase(Locale.US).contains("text/html")) {
+                            continue;
                         }
-                        JSONObject json = new JSONObject(sb.toString());
+                        long contentLen = conn.getContentLengthLong();
+                        if (contentLen > 131072L) {
+                            continue;
+                        }
+                        String body = readBoundedUtf8Body(conn.getInputStream(), 131072);
+                        if (body == null) {
+                            continue;
+                        }
+                        JSONObject json = new JSONObject(body);
                         boolean hasUpdate = json.optBoolean("has_update", false);
                         JSONObject rel = json.optJSONObject("release");
                         if (hasUpdate && rel != null) {
@@ -2440,7 +2552,7 @@ public class FdbConfig {
             }
             LAST_FAILOVER_ATTEMPT_MS.set(now);
 
-            Utilities.globalQueue.postRunnable(() -> {
+            FDB_NET_EXECUTOR.execute(() -> {
                 try {
                     runFailoverRace(account);
                 } catch (Throwable t) {
@@ -2484,10 +2596,18 @@ public class FdbConfig {
 
             boolean sameEndpoint = TextUtils.equals(winner.mtprotoHost, curHost) && winner.mtprotoPort == curPort;
             if (sameEndpoint) {
-                // Endpoint unchanged, still record revision & refresh DC address to nudge reconnect
+                // Endpoint unchanged, still record revision, clear DNS cache & refresh DC address to nudge reconnect
                 SharedPreferences p = getServerPrefs();
                 if (p != null && manifest.revision > persistedRev) {
                     p.edit().putLong(KEY_ROUTE_REVISION, manifest.revision).apply();
+                }
+                ConnectionsManager.clearDnsCache();
+                applySavedServerToNative();
+                for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+                    if (UserConfig.getInstance(a).isClientActivated()) {
+                        ConnectionsManager.getInstance(a).resumeNetworkMaybe();
+                        ConnectionsManager.getInstance(a).checkConnection();
+                    }
                 }
                 return;
             }

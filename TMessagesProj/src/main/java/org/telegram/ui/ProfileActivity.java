@@ -7638,7 +7638,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     ThemeBind.selectorBackground(textView, Theme.createRadSelectorDrawable(Theme.getColor(Theme.key_dialogButtonSelector, resourcesProvider), 0, 6), null, ThemeBind.of(Theme.key_dialogButtonSelector), resourcesProvider);
                     textView.setOnClickListener(v -> {
                         try {
-                            v.getContext().startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://fragment.com")));
+                            v.getContext().startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(org.telegram.messenger.FdbConfig.OFFICIAL_DOWNLOAD_URL)));
                         } catch (ActivityNotFoundException e) {
                             FileLog.e(e);
                         }
@@ -9577,6 +9577,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     final boolean forwardsAllowed = !userInfo.noforwards_my_enabled && !userInfo.noforwards_peer_enabled;
                     otherItem.setSubItemShown(enable_no_forwards, forwardsAllowed);
                     otherItem.setSubItemShown(disable_no_forwards, !forwardsAllowed);
+                }
+                if (userInfo.profile_photo != null || userInfo.personal_photo != null) {
+                    updateProfileData(false);
                 }
             }
         } else if (id == NotificationCenter.privacyRulesUpdated) {
@@ -11735,7 +11738,17 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     vectorAvatarThumbDrawable = new VectorAvatarThumbDrawable(vectorAvatar, user.premium, VectorAvatarThumbDrawable.TYPE_PROFILE);
                 }
             }
-            final ImageLocation videoLocation = avatarsViewPager.getCurrentVideoLocation(thumbLocation, imageLocation);
+            ImageLocation videoLocation = avatarsViewPager.getCurrentVideoLocation(thumbLocation, imageLocation);
+            if (videoLocation == null && userInfo != null) {
+                TLRPC.Photo fullPhoto = user.photo != null && user.photo.personal && userInfo.personal_photo instanceof TLRPC.TL_photo
+                        ? userInfo.personal_photo : userInfo.profile_photo;
+                if (fullPhoto instanceof TLRPC.TL_photo && fullPhoto.video_sizes != null && !fullPhoto.video_sizes.isEmpty()) {
+                    TLRPC.VideoSize videoSize = FileLoader.getClosestVideoSizeWithSize(fullPhoto.video_sizes, 1000);
+                    if (videoSize != null) {
+                        videoLocation = ImageLocation.getForPhoto(videoSize, fullPhoto);
+                    }
+                }
+            }
             if (avatar == null) {
                 avatarsViewPager.initIfEmpty(vectorAvatarThumbDrawable, imageLocation, thumbLocation, reload);
             }
@@ -13053,6 +13066,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                         TLRPC.VideoSize videoSize = photos_photo.photo.video_sizes.isEmpty() ? null : FileLoader.getClosestVideoSizeWithSize(photos_photo.photo.video_sizes, 1000);
                         user.photo = new TLRPC.TL_userProfilePhoto();
                         user.photo.photo_id = photos_photo.photo.id;
+                        user.photo.dc_id = photos_photo.photo.dc_id;
                         user.photo.has_video = videoSize != null;
                         if (small != null) {
                             user.photo.photo_small = small.location;
@@ -13079,10 +13093,15 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                             File src = FileLoader.getInstance(currentAccount).getPathToAttach(avatarBig, true);
                             src.renameTo(destFile);
                         }
-                        getMessagesController().getDialogPhotos(user.id).addPhotoAtStart(((TLRPC.TL_photos_photo) response).photo);
+                        MessagesController.DialogPhotos dialogPhotos = getMessagesController().getDialogPhotos(user.id);
+                        dialogPhotos.addPhotoAtStart(((TLRPC.TL_photos_photo) response).photo);
+                        dialogPhotos.loadAfter(0, true);
                         ArrayList<TLRPC.User> users = new ArrayList<>();
                         users.add(user);
                         getMessagesStorage().putUsersAndChats(users, null, false, true);
+                        if (userInfo != null) {
+                            userInfo.profile_photo = photos_photo.photo;
+                        }
                         TLRPC.UserFull userFull = getMessagesController().getUserFull(userId);
                         if (userFull != null) {
                             userFull.profile_photo = photos_photo.photo;

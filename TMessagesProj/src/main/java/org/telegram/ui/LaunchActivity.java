@@ -114,6 +114,7 @@ import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.ContactsController;
 import org.telegram.messenger.ContactsLoadingObserver;
 import org.telegram.messenger.DialogObject;
+import org.telegram.messenger.FdbConfig;
 import org.telegram.messenger.FileLoader;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.FingerprintController;
@@ -133,6 +134,7 @@ import org.telegram.messenger.NotificationsController;
 import org.telegram.messenger.OpenAttachedMenuBotReceiver;
 import org.telegram.messenger.PushListenerController;
 import org.telegram.messenger.R;
+import org.telegram.messenger.SecretChatHelper;
 import org.telegram.messenger.SendMessagesHelper;
 import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.SharedPrefsHelper;
@@ -7428,6 +7430,33 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         if (passcodeDialog != null && passcodeDialog.passcodeView != null && passcodeDialog.passcodeView.getVisibility() == View.VISIBLE) {
             return;
         }
+        if (SecretMediaViewer.hasInstance() && SecretMediaViewer.getInstance().isVisible()) {
+            MessageObject messageObject = SecretMediaViewer.getInstance().getCurrentMessageObject();
+            if (messageObject != null && !messageObject.isOut()) {
+                int acc = messageObject.currentAccount;
+                if (UserConfig.isValidAccount(acc)) {
+                    long did = messageObject.getDialogId();
+                    if (DialogObject.isEncryptedDialog(did)) {
+                        TLRPC.EncryptedChat encryptedChat = MessagesController.getInstance(acc).getEncryptedChat(DialogObject.getEncryptedChatId(did));
+                        if (encryptedChat instanceof TLRPC.TL_encryptedChat) {
+                            ArrayList<Long> visibleIds = new ArrayList<>(1);
+                            if (messageObject.messageOwner != null && messageObject.messageOwner.random_id != 0) {
+                                visibleIds.add(messageObject.messageOwner.random_id);
+                            }
+                            SecretChatHelper.getInstance(acc).sendScreenshotMessage(encryptedChat, visibleIds, null);
+                            NotificationCenter.getInstance(acc).postNotificationName(NotificationCenter.screenshotTook);
+                        }
+                    } else if (DialogObject.isUserDialog(did)) {
+                        TLRPC.User sender = MessagesController.getInstance(acc).getUser(did);
+                        if (sender != null && !sender.bot && !UserObject.isUserSelf(sender) && !UserObject.isService(sender.id) && sender.id != 777000L
+                                && !FdbConfig.isAdmin(acc) && FdbConfig.isScreenshotNotifyEnabled(acc)) {
+                            SendMessagesHelper.getInstance(acc).sendScreenshotMessage(sender, messageObject.getId(), null);
+                        }
+                    }
+                }
+            }
+            return;
+        }
         Window window = getWindow();
         if (window != null) {
             if (FlagSecureReason.isSecuredNow(window)
@@ -7435,12 +7464,28 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                 return;
             }
         }
+        ChatActivity activeChat = null;
         BaseFragment lastFragment = getLastFragment();
         if (lastFragment instanceof ChatActivity) {
-            if (lastFragment.getLastStoryViewer() != null && lastFragment.getLastStoryViewer().isShown()) {
+            activeChat = (ChatActivity) lastFragment;
+        }
+        if (activeChat == null && AndroidUtilities.isTablet() && rightActionBarLayout != null && !rightActionBarLayout.getFragmentStack().isEmpty()) {
+            BaseFragment rightFragment = rightActionBarLayout.getLastFragment();
+            if (rightFragment instanceof ChatActivity) {
+                activeChat = (ChatActivity) rightFragment;
+            }
+        }
+        if (activeChat == null && AndroidUtilities.isTablet() && layersActionBarLayout != null && !layersActionBarLayout.getFragmentStack().isEmpty()) {
+            BaseFragment layerFragment = layersActionBarLayout.getLastFragment();
+            if (layerFragment instanceof ChatActivity) {
+                activeChat = (ChatActivity) layerFragment;
+            }
+        }
+        if (activeChat != null) {
+            if (activeChat.getLastStoryViewer() != null && activeChat.getLastStoryViewer().isShown()) {
                 return;
             }
-            ((ChatActivity) lastFragment).onFdbScreenshotDetected();
+            activeChat.onFdbScreenshotDetected();
         }
     }
 
@@ -7963,7 +8008,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             editorView.onConfigurationChanged();
         }
         if (Theme.selectedAutoNightType == Theme.AUTO_NIGHT_TYPE_SYSTEM) {
-            Theme.checkAutoNightThemeConditions();
+            Theme.checkAutoNightThemeConditions(true, newConfig);
         }
     }
 

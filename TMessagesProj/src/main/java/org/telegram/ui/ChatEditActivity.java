@@ -55,6 +55,7 @@ import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.ContactsController;
 import org.telegram.messenger.Emoji;
 import org.telegram.messenger.FileLog;
+import org.telegram.messenger.FileLoader;
 import org.telegram.messenger.ImageLocation;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessageObject;
@@ -741,7 +742,20 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
                         if (user.photo.dc_id != 0) {
                             user.photo.photo_big.dc_id = user.photo.dc_id;
                         }
-                        PhotoViewer.getInstance().openPhoto(user.photo.photo_big, provider);
+                        ImageLocation videoLocation = null;
+                        TLRPC.UserFull full = userInfo != null ? userInfo : getMessagesController().getUserFull(userId);
+                        if (full != null) {
+                            TLRPC.Photo photo = user.photo.personal && full.personal_photo instanceof TLRPC.TL_photo
+                                    ? full.personal_photo
+                                    : (full.profile_photo instanceof TLRPC.TL_photo ? full.profile_photo : null);
+                            if (photo != null && photo.video_sizes != null && !photo.video_sizes.isEmpty()) {
+                                TLRPC.VideoSize videoSize = FileLoader.getClosestVideoSizeWithSize(photo.video_sizes, 1000);
+                                if (videoSize != null) {
+                                    videoLocation = ImageLocation.getForPhoto(videoSize, photo);
+                                }
+                            }
+                        }
+                        PhotoViewer.getInstance().openPhotoWithVideo(user.photo.photo_big, videoLocation, provider);
                     }
                     return;
                 }
@@ -752,11 +766,12 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
                     if (chat.photo.dc_id != 0) {
                         chat.photo.photo_big.dc_id = chat.photo.dc_id;
                     }
-                    ImageLocation videoLocation;
-                    if (info != null && (info.chat_photo instanceof TLRPC.TL_photo) && !info.chat_photo.video_sizes.isEmpty()) {
-                        videoLocation = ImageLocation.getForPhoto(info.chat_photo.video_sizes.get(0), info.chat_photo);
-                    } else {
-                        videoLocation = null;
+                    ImageLocation videoLocation = null;
+                    if (info != null && (info.chat_photo instanceof TLRPC.TL_photo) && info.chat_photo.video_sizes != null && !info.chat_photo.video_sizes.isEmpty()) {
+                        TLRPC.VideoSize videoSize = FileLoader.getClosestVideoSizeWithSize(info.chat_photo.video_sizes, 1000);
+                        if (videoSize != null) {
+                            videoLocation = ImageLocation.getForPhoto(videoSize, info.chat_photo);
+                        }
                     }
                     PhotoViewer.getInstance().openPhotoWithVideo(chat.photo.photo_big, videoLocation, provider);
                 }

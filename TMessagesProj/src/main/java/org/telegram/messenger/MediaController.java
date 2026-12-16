@@ -1428,6 +1428,7 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
     private int lastMessageId;
     private ArrayList<Long> lastChatVisibleMessages;
     private int startObserverToken;
+    private int mediaObserverRefCount;
     private StopMediaObserverRunnable stopMediaObserverRunnable;
 
     private final class StopMediaObserverRunnable implements Runnable {
@@ -1435,7 +1436,7 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
 
         @Override
         public void run() {
-            if (currentObserverToken == startObserverToken) {
+            if (mediaObserverRefCount <= 0 && currentObserverToken == startObserverToken) {
                 try {
                     if (internalObserver != null) {
                         ApplicationLoader.applicationContext.getContentResolver().unregisterContentObserver(internalObserver);
@@ -1805,6 +1806,7 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
         if (!hasExistingScreenshotReadPermission()) {
             return;
         }
+        mediaObserverRefCount++;
         if (stopMediaObserverRunnable != null) {
             ApplicationLoader.applicationHandler.removeCallbacks(stopMediaObserverRunnable);
         }
@@ -1826,6 +1828,12 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
     }
 
     public void stopMediaObserver() {
+        if (mediaObserverRefCount > 0) {
+            mediaObserverRefCount--;
+        }
+        if (mediaObserverRefCount > 0) {
+            return;
+        }
         if (externalObserver == null && internalObserver == null) {
             return;
         }
@@ -1906,7 +1914,7 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                 final long capturedMs = addedMs;
                 AndroidUtilities.runOnUIThread(() -> {
                     NotificationCenter.getInstance(lastChatAccount).postNotificationName(NotificationCenter.screenshotTook);
-                    if (lastSecretChat != null) {
+                    if (lastSecretChat != null && (lastChatLeaveTime == 0 || capturedMs <= lastChatLeaveTime + 2000L)) {
                         ArrayList<Long> screenshotDates = new ArrayList<>(1);
                         screenshotDates.add(capturedMs);
                         checkScreenshots(screenshotDates);
@@ -1966,6 +1974,13 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
         lastUser = user;
         lastMessageId = visibleMessage;
         lastChatVisibleMessages = visibleMessages;
+    }
+
+    public void clearLastSecretChat(TLRPC.EncryptedChat encryptedChat) {
+        if (encryptedChat == null || lastSecretChat == encryptedChat) {
+            lastSecretChat = null;
+            lastChatVisibleMessages = null;
+        }
     }
 
     @SuppressWarnings("unchecked")

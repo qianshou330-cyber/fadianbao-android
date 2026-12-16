@@ -1178,6 +1178,17 @@ public class ChatActivity extends BaseFragment implements
     public static Pattern publicMsgUrlPattern;
     public static Pattern voiceChatUrlPattern;
     public static Pattern privateMsgUrlPattern;
+    private static String lastCompiledLinkHostPattern;
+
+    private String buildFdbLinkHostPattern() {
+        StringBuilder sb = new StringBuilder("(?:t\\.me|aiwl2027\\.com|www\\.aiwl2027\\.com|fdb\\.im|fadianbao\\.im");
+        String linkHost = MessagesController.getLinkHost(getMessagesController().linkPrefix);
+        if (!TextUtils.isEmpty(linkHost)) {
+            sb.append('|').append(Pattern.quote(linkHost));
+        }
+        sb.append(')');
+        return sb.toString();
+    }
     private boolean waitingForSendingMessageLoad;
     private ValueAnimator changeBoundAnimator;
     private Animator messageEditTextAnimator;
@@ -2890,6 +2901,7 @@ public class ChatActivity extends BaseFragment implements
         transitionAnimationGlobalIndex = NotificationCenter.getGlobalInstance().setAnimationInProgress(transitionAnimationGlobalIndex, new int[0]);
 
         if (currentUser != null && Build.VERSION.SDK_INT < 34) {
+            fdbMediaObserverStarted = true;
             MediaController.getInstance().startMediaObserver();
         }
 
@@ -3452,8 +3464,12 @@ public class ChatActivity extends BaseFragment implements
         if (chatMode == 0 && AndroidUtilities.isTablet()) {
             getNotificationCenter().postNotificationName(NotificationCenter.openedChatChanged, dialog_id, getTopicId(), true);
         }
-        if (currentUser != null) {
+        if (fdbMediaObserverStarted) {
+            fdbMediaObserverStarted = false;
             MediaController.getInstance().stopMediaObserver();
+        }
+        if (currentEncryptedChat != null) {
+            MediaController.getInstance().clearLastSecretChat(currentEncryptedChat);
         }
 
         if (flagSecure != null) {
@@ -32100,10 +32116,13 @@ public class ChatActivity extends BaseFragment implements
             MessageObject messageObject = viewer.getCurrentMessageObject();
             if (messageObject != null && !messageObject.isOut()) {
                 MediaController.getInstance().setLastVisibleMessageIds(currentAccount, viewer.getOpenTime(), viewer.getCloseTime(), currentUser, null, null, messageObject.getId());
+            } else {
+                MediaController.getInstance().clearLastSecretChat(null);
             }
         }
     }
 
+    private boolean fdbMediaObserverStarted;
     private long lastFdbScreenshotNotifyMs;
 
     public void onFdbScreenshotDetected() {
@@ -32113,7 +32132,32 @@ public class ChatActivity extends BaseFragment implements
         if (chatMode != MODE_DEFAULT && chatMode != 0) {
             return;
         }
-        if (currentUser == null || currentChat != null || currentEncryptedChat != null
+        if (currentEncryptedChat != null) {
+            if (currentEncryptedChat instanceof TLRPC.TL_encryptedChat) {
+                long now = SystemClock.elapsedRealtime();
+                if (lastFdbScreenshotNotifyMs != 0 && now - lastFdbScreenshotNotifyMs < 3000L) {
+                    return;
+                }
+                lastFdbScreenshotNotifyMs = now;
+                ArrayList<Long> visibleMessages = new ArrayList<>();
+                if (chatListView != null) {
+                    int count = chatListView.getChildCount();
+                    for (int a = 0; a < count; a++) {
+                        View view = chatListView.getChildAt(a);
+                        if (view instanceof ChatMessageCell) {
+                            MessageObject object = ((ChatMessageCell) view).getMessageObject();
+                            if (object != null && object.getId() < 0 && object.messageOwner.random_id != 0) {
+                                visibleMessages.add(object.messageOwner.random_id);
+                            }
+                        }
+                    }
+                }
+                getSecretChatHelper().sendScreenshotMessage(currentEncryptedChat, visibleMessages, null);
+                getNotificationCenter().postNotificationName(NotificationCenter.screenshotTook);
+            }
+            return;
+        }
+        if (currentUser == null || currentChat != null
                 || currentUser.bot
                 || UserObject.isUserSelf(currentUser)
                 || UserObject.isService(currentUser.id)
@@ -44304,12 +44348,15 @@ public class ChatActivity extends BaseFragment implements
             }
         } else if (ChatObject.getPublicUsername(currentChat) != null) {
             try {
-                if (publicMsgUrlPattern == null) {
-                    publicMsgUrlPattern = Pattern.compile("(https://)?t.me/([0-9a-zA-Z_]+)/([0-9]+)/?([0-9]+)?");
-                    voiceChatUrlPattern = Pattern.compile("(https://)?t.me/([0-9a-zA-Z_]+)\\?(voicechat+)");
+                final String hostPat = buildFdbLinkHostPattern();
+                if (publicMsgUrlPattern == null || !hostPat.equals(lastCompiledLinkHostPattern)) {
+                    publicMsgUrlPattern = Pattern.compile("(https?://)?" + hostPat + "/(?:u/)?([0-9a-zA-Z_]+)/([0-9]+)/?([0-9]+)?");
+                    voiceChatUrlPattern = Pattern.compile("(https?://)?" + hostPat + "/(?:u/)?([0-9a-zA-Z_]+)\\?(voicechat+)");
+                    privateMsgUrlPattern = Pattern.compile("(https?://)?" + hostPat + "/(?:u/)?c/([0-9]+)/([0-9]+)/?([0-9]+)?");
+                    lastCompiledLinkHostPattern = hostPat;
                 }
                 Matcher matcher = publicMsgUrlPattern.matcher(urlFinal);
-                if (matcher.find(2) && matcher.find(3) && ChatObject.hasPublicLink(currentChat, matcher.group(2))) {
+                if (matcher.find() && matcher.group(2) != null && matcher.group(3) != null && ChatObject.hasPublicLink(currentChat, matcher.group(2))) {
                     Uri data = Uri.parse(urlFinal);
                     int threadId = Utilities.parseInt(data.getQueryParameter("thread"));
                     int commentId = Utilities.parseInt(data.getQueryParameter("comment"));
@@ -44346,10 +44393,12 @@ public class ChatActivity extends BaseFragment implements
                         }
                     }
                     return true;
-                } else if (urlFinal.startsWith("tg:resolve") || urlFinal.startsWith("tg://resolve")) {
-                    String urlTmp = urlFinal.replace("tg:resolve", "tg://telegram.org").replace("tg://resolve", "tg://telegram.org");
+                } else if (urlFinal.startsWith("tg:resolve") || urlFinal.startsWith("tg://resolve") || urlFinal.startsWith("fdb:resolve") || urlFinal.startsWith("fdb://resolve")) {
+                    String urlTmp = urlFinal.replace("tg:resolve", "tg://telegram.org").replace("tg://resolve", "tg://telegram.org")
+                            .replace("fdb:resolve", "fdb://aiwl2027.com").replace("fdb://resolve", "fdb://aiwl2027.com");
                     Uri data = Uri.parse(urlTmp);
-                    String usernameE = data.getQueryParameter("domain").toLowerCase();
+                    String domainParam = data.getQueryParameter("domain");
+                    String usernameE = domainParam != null ? domainParam.toLowerCase(Locale.US) : "";
                     int messageId = Utilities.parseInt(data.getQueryParameter("post"));
                     int threadId = Utilities.parseInt(data.getQueryParameter("thread"));
                     int commentId = Utilities.parseInt(data.getQueryParameter("comment"));
@@ -44369,7 +44418,7 @@ public class ChatActivity extends BaseFragment implements
                 } else {
                     matcher = voiceChatUrlPattern.matcher(urlFinal);
                     try {
-                        if (matcher.find(2) && matcher.find(3) && ChatObject.hasPublicLink(currentChat, matcher.group(2))) {
+                        if (matcher.find() && matcher.group(2) != null && matcher.group(3) != null && ChatObject.hasPublicLink(currentChat, matcher.group(2))) {
                             Uri data = Uri.parse(urlFinal);
                             String voicechat = data.getQueryParameter("voicechat");
                             if (!TextUtils.isEmpty(voicechat)) {
@@ -44387,11 +44436,15 @@ public class ChatActivity extends BaseFragment implements
             }
         } else {
             try {
-                if (privateMsgUrlPattern == null) {
-                    privateMsgUrlPattern = Pattern.compile("(https://)?t.me/c/([0-9]+)/([0-9]+)/?([0-9]+)?");
+                final String hostPat = buildFdbLinkHostPattern();
+                if (privateMsgUrlPattern == null || !hostPat.equals(lastCompiledLinkHostPattern)) {
+                    publicMsgUrlPattern = Pattern.compile("(https?://)?" + hostPat + "/(?:u/)?([0-9a-zA-Z_]+)/([0-9]+)/?([0-9]+)?");
+                    voiceChatUrlPattern = Pattern.compile("(https?://)?" + hostPat + "/(?:u/)?([0-9a-zA-Z_]+)\\?(voicechat+)");
+                    privateMsgUrlPattern = Pattern.compile("(https?://)?" + hostPat + "/(?:u/)?c/([0-9]+)/([0-9]+)/?([0-9]+)?");
+                    lastCompiledLinkHostPattern = hostPat;
                 }
                 Matcher matcher = privateMsgUrlPattern.matcher(urlFinal);
-                if (matcher.find(2) && matcher.find(3) && matcher.group(4) == null) {
+                if (matcher.find() && matcher.group(2) != null && matcher.group(3) != null && matcher.group(4) == null) {
                     long channelId = Long.parseLong(matcher.group(2));
                     int messageId = Integer.parseInt(matcher.group(3));
                     if (channelId == currentChat.id && messageId != 0) {

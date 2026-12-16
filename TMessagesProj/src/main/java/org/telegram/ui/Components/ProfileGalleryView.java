@@ -737,7 +737,7 @@ public class ProfileGalleryView extends CircularViewPager implements Notificatio
     }
 
     public ImageLocation getCurrentVideoLocation(ImageLocation thumbLocation, ImageLocation imageLocation) {
-        if (thumbLocation == null) {
+        if (thumbLocation == null && imageLocation == null) {
             return null;
         }
         for (int b = 0; b < 2; b++) {
@@ -747,9 +747,44 @@ public class ProfileGalleryView extends CircularViewPager implements Notificatio
                 if (loc == null || loc.location == null) {
                     continue;
                 }
-                if (loc.dc_id == thumbLocation.dc_id && loc.location.local_id == thumbLocation.location.local_id && loc.location.volume_id == thumbLocation.location.volume_id ||
-                        loc.dc_id == imageLocation.dc_id && loc.location.local_id == imageLocation.location.local_id && loc.location.volume_id == imageLocation.location.volume_id) {
+                if ((thumbLocation != null && thumbLocation.location != null && loc.dc_id == thumbLocation.dc_id && loc.location.local_id == thumbLocation.location.local_id && loc.location.volume_id == thumbLocation.location.volume_id) ||
+                        (imageLocation != null && imageLocation.location != null && loc.dc_id == imageLocation.dc_id && loc.location.local_id == imageLocation.location.local_id && loc.location.volume_id == imageLocation.location.volume_id)) {
                     return videoLocations.get(a);
+                }
+            }
+        }
+        long targetPhotoId = 0;
+        if (imageLocation != null) {
+            if (imageLocation.photoId != 0) {
+                targetPhotoId = imageLocation.photoId;
+            } else if (imageLocation.location != null && imageLocation.location.volume_id < 0) {
+                targetPhotoId = -imageLocation.location.volume_id;
+            }
+        }
+        if (targetPhotoId == 0 && thumbLocation != null) {
+            if (thumbLocation.photoId != 0) {
+                targetPhotoId = thumbLocation.photoId;
+            } else if (thumbLocation.location != null && thumbLocation.location.volume_id < 0) {
+                targetPhotoId = -thumbLocation.location.volume_id;
+            }
+        }
+        if (targetPhotoId != 0) {
+            for (int a = 0, N = videoLocations.size(); a < N; a++) {
+                ImageLocation vid = videoLocations.get(a);
+                if (vid != null && vid.photoId == targetPhotoId) {
+                    return vid;
+                }
+                if (a < imagesLocations.size()) {
+                    ImageLocation img = imagesLocations.get(a);
+                    if (img != null && img.photoId == targetPhotoId) {
+                        return videoLocations.get(a);
+                    }
+                }
+                if (a < photos.size()) {
+                    TLRPC.Photo p = photos.get(a);
+                    if (p != null && p.id == targetPhotoId) {
+                        return videoLocations.get(a);
+                    }
                 }
             }
         }
@@ -1244,17 +1279,18 @@ public class ProfileGalleryView extends CircularViewPager implements Notificatio
                         item.imageView.setImageMedia(vectorAvatars.get(imageLocationPosition), videoLocations.get(imageLocationPosition), filter, imagesLocations.get(imageLocationPosition), null, uploadingImageLocation, null, null, imagesLocationsSizes.get(imageLocationPosition), 1, parent);
                     } else {
                         String thumbFilter = location != null && location.photoSize instanceof TLRPC.TL_photoStrippedSize ? "b" : null;
-                        item.imageView.setImageMedia(vectorAvatars.get(imageLocationPosition), videoLocation, null, imagesLocations.get(imageLocationPosition), null, thumbsLocations.get(imageLocationPosition), thumbFilter, null, imagesLocationsSizes.get(imageLocationPosition), 1, parent);
+                        item.imageView.setImageMedia(vectorAvatars.get(imageLocationPosition), videoLocation, filter, imagesLocations.get(imageLocationPosition), null, thumbsLocations.get(imageLocationPosition), thumbFilter, null, imagesLocationsSizes.get(imageLocationPosition), 1, parent);
                     }
                 }
             } else if (imageLocationPosition >= 0 && imageLocationPosition < videoLocations.size()) {
                 final ImageLocation videoLocation = videoLocations.get(imageLocationPosition);
                 item.imageView.isVideo = videoLocation != null;
                 needProgress = vectorAvatars.get(imageLocationPosition) == null;
+                String videoFilter = (isProfileFragment && videoLocation != null && videoLocation.imageType == FileLoader.IMAGE_TYPE_ANIMATION) ? "avatar" : null;
                 ImageLocation location = thumbsLocations.get(imageLocationPosition);
                 String filter = (location != null && location.photoSize instanceof TLRPC.TL_photoStrippedSize) ? "b" : null;
                 String parent = "avatar_" + dialogId;
-                item.imageView.setImageMedia(vectorAvatars.get(imageLocationPosition), videoLocation, null, imagesLocations.get(imageLocationPosition), null, thumbsLocations.get(imageLocationPosition), filter, null, imagesLocationsSizes.get(imageLocationPosition), 1, parent);
+                item.imageView.setImageMedia(vectorAvatars.get(imageLocationPosition), videoLocation, videoFilter, imagesLocations.get(imageLocationPosition), null, thumbsLocations.get(imageLocationPosition), filter, null, imagesLocationsSizes.get(imageLocationPosition), 1, parent);
             }
             if (imageLocationPosition >= 0 && imageLocationPosition < imagesUploadProgress.size() && imagesUploadProgress.get(imageLocationPosition) != null) {
                 needProgress = true;
