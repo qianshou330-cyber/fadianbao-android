@@ -61,11 +61,21 @@ public class FdbKeepAliveRecoveryJob extends JobService implements NotificationC
         }
     }
 
+    private static boolean hasActiveLoggedInAccount() {
+        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+            if (UserConfig.isValidAccount(a) && UserConfig.getInstance(a).isClientActivated()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public static void scheduleExponentialBackoff(Context context) {
         if (context == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) {
             return;
         }
-        if (!org.telegram.ui.FdbPrivacyConsentDialog.hasConsented()) {
+        if (!org.telegram.ui.FdbPrivacyConsentDialog.hasConsented() || !hasActiveLoggedInAccount()) {
+            resetBackoff(context);
             return;
         }
         try {
@@ -136,6 +146,10 @@ public class FdbKeepAliveRecoveryJob extends JobService implements NotificationC
     }
 
     private void completeJob(boolean fromStop) {
+        completeJob(fromStop, true);
+    }
+
+    private void completeJob(boolean fromStop, boolean allowReschedule) {
         if (jobCompleted) {
             return;
         }
@@ -144,14 +158,18 @@ public class FdbKeepAliveRecoveryJob extends JobService implements NotificationC
         JobParameters params = activeParams;
         activeParams = null;
         if (!fromStop) {
-            boolean isForeground = !ApplicationLoader.mainInterfacePaused && !ApplicationLoader.mainInterfaceStopped;
-            if (!isForeground && org.telegram.ui.FdbPrivacyConsentDialog.hasConsented()) {
-                scheduleExponentialBackoff(FdbKeepAliveRecoveryJob.this);
-            }
             if (params != null) {
                 try {
                     jobFinished(params, false);
                 } catch (Throwable ignored) {
+                }
+            }
+            if (!hasActiveLoggedInAccount()) {
+                resetBackoff(FdbKeepAliveRecoveryJob.this);
+            } else if (allowReschedule) {
+                boolean isForeground = !ApplicationLoader.mainInterfacePaused && !ApplicationLoader.mainInterfaceStopped;
+                if (!isForeground && org.telegram.ui.FdbPrivacyConsentDialog.hasConsented()) {
+                    scheduleExponentialBackoff(FdbKeepAliveRecoveryJob.this);
                 }
             }
         }
@@ -172,6 +190,7 @@ public class FdbKeepAliveRecoveryJob extends JobService implements NotificationC
     @Override
     public boolean onStartJob(JobParameters params) {
         if (!org.telegram.ui.FdbPrivacyConsentDialog.hasConsented()) {
+            resetBackoff(this);
             jobFinished(params, false);
             return false;
         }
@@ -195,7 +214,8 @@ public class FdbKeepAliveRecoveryJob extends JobService implements NotificationC
                 }
             }
             if (observedAccounts.isEmpty()) {
-                completeJob(false);
+                resetBackoff(this);
+                completeJob(false, false);
                 return false;
             }
             ConnectionsManager.clearDnsCache();
@@ -227,7 +247,11 @@ public class FdbKeepAliveRecoveryJob extends JobService implements NotificationC
     @Override
     public boolean onStopJob(JobParameters params) {
         jobStopped = true;
-        completeJob(true);
+        completeJob(true, false);
+        if (!hasActiveLoggedInAccount()) {
+            resetBackoff(this);
+            return false;
+        }
         return true;
     }
 }

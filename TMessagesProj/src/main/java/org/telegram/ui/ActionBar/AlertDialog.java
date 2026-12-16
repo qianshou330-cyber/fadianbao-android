@@ -1511,11 +1511,61 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
         });
     }
 
+    private org.telegram.messenger.FlagSecureReason fdbFlagSecureReason;
+    private Runnable fdbConfigListener;
+
+    private void attachFdbFlagSecure() {
+        Window window = getWindow();
+        if (window == null) {
+            return;
+        }
+        if (fdbFlagSecureReason == null) {
+            fdbFlagSecureReason = new org.telegram.messenger.FlagSecureReason(window, () -> {
+                int acc = (UserConfig.selectedAccount >= 0 && UserConfig.selectedAccount < UserConfig.MAX_ACCOUNT_COUNT) ? UserConfig.selectedAccount : 0;
+                return org.telegram.messenger.FdbConfig.getInstance(acc).shouldBlockScreenshots();
+            });
+        }
+        fdbFlagSecureReason.attach();
+        fdbFlagSecureReason.invalidate();
+        if (fdbConfigListener == null) {
+            fdbConfigListener = () -> AndroidUtilities.runOnUIThread(() -> {
+                if (fdbFlagSecureReason != null) {
+                    fdbFlagSecureReason.invalidate();
+                }
+            });
+            org.telegram.messenger.FdbConfig.addListener(fdbConfigListener);
+        }
+    }
+
+    private void detachFdbFlagSecure() {
+        if (fdbConfigListener != null) {
+            org.telegram.messenger.FdbConfig.removeListener(fdbConfigListener);
+            fdbConfigListener = null;
+        }
+        if (fdbFlagSecureReason != null) {
+            fdbFlagSecureReason.detach();
+            fdbFlagSecureReason = null;
+        }
+    }
+
     @Override
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         inflateContent(true);
+        attachFdbFlagSecure();
         NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.emojiLoaded);
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        attachFdbFlagSecure();
+    }
+
+    @Override
+    protected void onStop() {
+        detachFdbFlagSecure();
+        super.onStop();
     }
 
     @Override
@@ -1707,6 +1757,7 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
         }
         if (dismissed) return;
         dismissed = true;
+        detachFdbFlagSecure();
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.emojiLoaded);
         if (onDismissListener != null) {
             onDismissListener.onDismiss(this);

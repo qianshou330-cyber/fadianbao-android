@@ -382,7 +382,7 @@ public class NewsLinks {
             });
             if (selling) {
                 options.add(R.drawable.outline_gram_24, getString(R.string.BuyUsernameOnFragment), () -> {
-                    Browser.openUrl(fragment.getContext(), "https://fragment.com/username/" + username);
+                    Browser.openUrl(fragment.getContext(), "https://" + controller().linkPrefix + "/" + username);
                 });
             }
             options.addGap();

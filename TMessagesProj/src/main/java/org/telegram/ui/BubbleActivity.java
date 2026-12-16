@@ -57,6 +57,8 @@ public class BubbleActivity extends BasePermissionsActivity implements INavigati
     private boolean passcodeSaveIntentIsRestore;
 
     private Runnable lockRunnable;
+    private org.telegram.messenger.FlagSecureReason fdbFlagSecureReason;
+    private Runnable fdbConfigListener;
 
     private long dialogId;
 
@@ -75,6 +77,21 @@ public class BubbleActivity extends BasePermissionsActivity implements INavigati
                 FileLog.e(e);
             }
         }
+        fdbFlagSecureReason = new org.telegram.messenger.FlagSecureReason(getWindow(), () -> {
+            int acc = UserConfig.isValidAccount(currentAccount) ? currentAccount : UserConfig.selectedAccount;
+            if (acc < 0 || acc >= UserConfig.MAX_ACCOUNT_COUNT) {
+                acc = 0;
+            }
+            return org.telegram.messenger.FdbConfig.getInstance(acc).shouldBlockScreenshots()
+                    || (!SharedConfig.passcodeHash.isEmpty() && !SharedConfig.allowScreenCapture);
+        });
+        fdbFlagSecureReason.attach();
+        fdbConfigListener = () -> AndroidUtilities.runOnUIThread(() -> {
+            if (fdbFlagSecureReason != null) {
+                fdbFlagSecureReason.invalidate();
+            }
+        });
+        org.telegram.messenger.FdbConfig.addListener(fdbConfigListener);
 
         super.onCreate(savedInstanceState);
 
@@ -155,6 +172,9 @@ public class BubbleActivity extends BasePermissionsActivity implements INavigati
             finish();
             return false;
         }
+        if (fdbFlagSecureReason != null) {
+            fdbFlagSecureReason.invalidate();
+        }
         BaseFragment chatActivity = null;
         if (intent.getAction() != null && intent.getAction().startsWith("com.tmessages.openchat")) {
             long chatId = intent.getLongExtra("chatId", 0);
@@ -225,6 +245,14 @@ public class BubbleActivity extends BasePermissionsActivity implements INavigati
 
     @Override
     protected void onDestroy() {
+        if (fdbConfigListener != null) {
+            org.telegram.messenger.FdbConfig.removeListener(fdbConfigListener);
+            fdbConfigListener = null;
+        }
+        if (fdbFlagSecureReason != null) {
+            fdbFlagSecureReason.detach();
+            fdbFlagSecureReason = null;
+        }
         super.onDestroy();
         if (currentAccount != -1) {
             AccountInstance.getInstance(currentAccount).getNotificationsController().setOpenedInBubble(dialogId, false);
@@ -263,6 +291,9 @@ public class BubbleActivity extends BasePermissionsActivity implements INavigati
     @Override
     protected void onResume() {
         super.onResume();
+        if (fdbFlagSecureReason != null) {
+            fdbFlagSecureReason.invalidate();
+        }
         actionBarLayout.onResume();
         ApplicationLoader.externalInterfacePaused = false;
         onPasscodeResume();

@@ -1596,6 +1596,39 @@ public class WebPlayerView extends ViewGroup implements VideoPlayer.VideoPlayerD
         final WebSettings webSettings = webView.getSettings();
         webSettings.setJavaScriptEnabled(true);
         webSettings.setDefaultTextEncodingName("utf-8");
+        webSettings.setAllowFileAccess(false);
+        webSettings.setAllowContentAccess(false);
+        webSettings.setAllowFileAccessFromFileURLs(false);
+        webSettings.setAllowUniversalAccessFromFileURLs(false);
+        if (Build.VERSION.SDK_INT >= 21) {
+            webSettings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        }
+        webView.setWebViewClient(new android.webkit.WebViewClient() {
+            private boolean isAllowedUrl(String url) {
+                if (TextUtils.isEmpty(url)) {
+                    return false;
+                }
+                Uri parsed = Uri.parse(url);
+                String scheme = parsed.getScheme() != null ? parsed.getScheme().toLowerCase(Locale.US) : "";
+                return "http".equals(scheme) || "https".equals(scheme);
+            }
+
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                return !isAllowedUrl(url);
+            }
+
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, android.webkit.WebResourceRequest request) {
+                Uri uri = request != null ? request.getUrl() : null;
+                return uri == null || !isAllowedUrl(uri.toString());
+            }
+
+            @Override
+            public void onReceivedSslError(WebView view, android.webkit.SslErrorHandler handler, android.net.http.SslError error) {
+                handler.cancel();
+            }
+        });
 
         textureViewContainer = delegate.getTextureViewContainer();
 

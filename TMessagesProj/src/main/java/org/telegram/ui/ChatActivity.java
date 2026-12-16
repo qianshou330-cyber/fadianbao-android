@@ -12907,6 +12907,16 @@ public class ChatActivity extends BaseFragment implements
     }
 
     private void share() {
+        if (org.telegram.messenger.FdbConfig.getInstance(currentAccount).isMediaDownloadRestricted() || isPeerNoForwards() || hasSelectedNoforwardsMessage()) {
+            for (int a = 1; a >= 0; a--) {
+                selectedMessagesIds[a].clear();
+                selectedMessagesCanCopyIds[a].clear();
+                selectedMessagesCanStarIds[a].clear();
+            }
+            hideActionMode();
+            updatePinnedMessageView(true);
+            return;
+        }
         MessageObject msg = null;
         for (int a = 1; a >= 0; a--) {
             if (msg == null && selectedMessagesIds[a].size() != 0) {
@@ -20587,7 +20597,7 @@ public class ChatActivity extends BaseFragment implements
                 }
 
                 if (shareItem != null) {
-                    boolean show = selectedCount == 1 && !noforwards;
+                    boolean show = selectedCount == 1 && !noforwards && !org.telegram.messenger.FdbConfig.getInstance(currentAccount).isMediaDownloadRestricted();
                     if (show) {
                         show = false;
                         for (int a = 0; a < 2; ++a) {

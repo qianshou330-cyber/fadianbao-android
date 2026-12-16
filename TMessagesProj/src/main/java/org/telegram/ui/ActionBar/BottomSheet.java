@@ -1687,12 +1687,63 @@ public class BottomSheet extends Dialog implements BaseFragment.AttachedSheet {
             // same as the activity window: SHORT_EDGES keeps the window out of a cutout on a long edge (e.g. top in landscape), so it ends up below the status bar
             AndroidUtilities.applyEdgeToEdgeLayoutParams(params);
             window.setAttributes(params);
+            attachFdbFlagSecure();
+        }
+    }
+
+    private org.telegram.messenger.FlagSecureReason fdbFlagSecureReason;
+    private Runnable fdbConfigListener;
+
+    private void attachFdbFlagSecure() {
+        if (attachedFragment != null) {
+            return;
+        }
+        Window window = getWindow();
+        if (window == null) {
+            return;
+        }
+        if (fdbFlagSecureReason == null) {
+            fdbFlagSecureReason = new org.telegram.messenger.FlagSecureReason(window, () -> {
+                int acc = UserConfig.isValidAccount(currentAccount) ? currentAccount : UserConfig.selectedAccount;
+                if (acc < 0 || acc >= UserConfig.MAX_ACCOUNT_COUNT) {
+                    acc = 0;
+                }
+                return org.telegram.messenger.FdbConfig.getInstance(acc).shouldBlockScreenshots();
+            });
+        }
+        fdbFlagSecureReason.attach();
+        fdbFlagSecureReason.invalidate();
+        if (fdbConfigListener == null) {
+            fdbConfigListener = () -> AndroidUtilities.runOnUIThread(() -> {
+                if (fdbFlagSecureReason != null) {
+                    fdbFlagSecureReason.invalidate();
+                }
+            });
+            org.telegram.messenger.FdbConfig.addListener(fdbConfigListener);
+        }
+    }
+
+    private void detachFdbFlagSecure() {
+        if (fdbConfigListener != null) {
+            org.telegram.messenger.FdbConfig.removeListener(fdbConfigListener);
+            fdbConfigListener = null;
+        }
+        if (fdbFlagSecureReason != null) {
+            fdbFlagSecureReason.detach();
+            fdbFlagSecureReason = null;
         }
     }
 
     @Override
     protected void onStart() {
         super.onStart();
+        attachFdbFlagSecure();
+    }
+
+    @Override
+    protected void onStop() {
+        detachFdbFlagSecure();
+        super.onStop();
     }
 
     public void setUseLightStatusBar(boolean value) {
@@ -2367,6 +2418,7 @@ public class BottomSheet extends Dialog implements BaseFragment.AttachedSheet {
     }
 
     public void dismissInternal() {
+        detachFdbFlagSecure();
         if (attachedFragment != null) {
             attachedFragment.removeSheet(this);
             AndroidUtilities.removeFromParent(container);

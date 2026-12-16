@@ -1041,9 +1041,50 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
         updateFullscreenLayout();
     }
 
+    private org.telegram.messenger.FlagSecureReason fdbFlagSecureReason;
+    private Runnable fdbConfigListener;
+
+    private void attachFdbFlagSecure() {
+        Window window = getWindow();
+        if (window == null) {
+            return;
+        }
+        if (fdbFlagSecureReason == null) {
+            fdbFlagSecureReason = new org.telegram.messenger.FlagSecureReason(window, () -> {
+                int acc = UserConfig.isValidAccount(currentAccount) ? currentAccount : UserConfig.selectedAccount;
+                if (acc < 0 || acc >= UserConfig.MAX_ACCOUNT_COUNT) {
+                    acc = 0;
+                }
+                return org.telegram.messenger.FdbConfig.getInstance(acc).shouldBlockScreenshots();
+            });
+        }
+        fdbFlagSecureReason.attach();
+        fdbFlagSecureReason.invalidate();
+        if (fdbConfigListener == null) {
+            fdbConfigListener = () -> AndroidUtilities.runOnUIThread(() -> {
+                if (fdbFlagSecureReason != null) {
+                    fdbFlagSecureReason.invalidate();
+                }
+            });
+            org.telegram.messenger.FdbConfig.addListener(fdbConfigListener);
+        }
+    }
+
+    private void detachFdbFlagSecure() {
+        if (fdbConfigListener != null) {
+            org.telegram.messenger.FdbConfig.removeListener(fdbConfigListener);
+            fdbConfigListener = null;
+        }
+        if (fdbFlagSecureReason != null) {
+            fdbFlagSecureReason.detach();
+            fdbFlagSecureReason = null;
+        }
+    }
+
     @Override
     protected void onStart() {
         super.onStart();
+        attachFdbFlagSecure();
 
         Context context = getContext();
         if (context instanceof ContextWrapper && !(context instanceof LaunchActivity)) {
@@ -1056,6 +1097,7 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
 
     @Override
     protected void onStop() {
+        detachFdbFlagSecure();
         super.onStop();
 
         Context context = getContext();
@@ -1187,6 +1229,7 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
             params.flags &=~ WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS;
         }
         window.setAttributes(params);
+        attachFdbFlagSecure();
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             window.setStatusBarColor(Color.TRANSPARENT);

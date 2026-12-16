@@ -14381,6 +14381,7 @@ public class MessagesController extends BaseController implements NotificationCe
         }
         getUserConfig().clearConfig();
         FdbConfig.getInstance(currentAccount).clearAccountState();
+        FdbKeepAliveRecoveryJob.resetBackoff(ApplicationLoader.applicationContext);
         FeedReports.loggedOut(currentAccount);
         SharedPrefsHelper.cleanupAccount(currentAccount);
 

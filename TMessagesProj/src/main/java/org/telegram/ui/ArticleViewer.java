@@ -302,6 +302,53 @@ public class ArticleViewer extends IArticleViewer implements NotificationCenter.
 
     private WindowManager.LayoutParams windowLayoutParams;
     private WindowView windowView;
+    private Runnable fdbConfigListener;
+
+    private void applyFdbFlagSecureToWindowParams() {
+        if (windowLayoutParams == null) {
+            return;
+        }
+        int acc = UserConfig.isValidAccount(currentAccount) ? currentAccount : UserConfig.selectedAccount;
+        if (acc < 0 || acc >= UserConfig.MAX_ACCOUNT_COUNT) {
+            acc = 0;
+        }
+        if (org.telegram.messenger.FdbConfig.getInstance(acc).shouldBlockScreenshots()) {
+            windowLayoutParams.flags |= WindowManager.LayoutParams.FLAG_SECURE;
+        } else {
+            windowLayoutParams.flags &= ~WindowManager.LayoutParams.FLAG_SECURE;
+        }
+    }
+
+    private void registerFdbFlagSecureListener() {
+        if (fdbConfigListener == null) {
+            fdbConfigListener = () -> AndroidUtilities.runOnUIThread(this::updateFdbFlagSecure);
+            org.telegram.messenger.FdbConfig.addListener(fdbConfigListener);
+        }
+    }
+
+    private void unregisterFdbFlagSecureListener() {
+        if (fdbConfigListener != null) {
+            org.telegram.messenger.FdbConfig.removeListener(fdbConfigListener);
+            fdbConfigListener = null;
+        }
+    }
+
+    private void updateFdbFlagSecure() {
+        if (sheet != null || windowLayoutParams == null || windowView == null || parentActivity == null) {
+            return;
+        }
+        int prevFlags = windowLayoutParams.flags;
+        applyFdbFlagSecureToWindowParams();
+        if (windowLayoutParams.flags != prevFlags && windowView.getParent() != null) {
+            try {
+                WindowManager wm = (WindowManager) parentActivity.getSystemService(Context.WINDOW_SERVICE);
+                wm.updateViewLayout(windowView, windowLayoutParams);
+                AndroidUtilities.logFlagSecure();
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+        }
+    }
     private FrameLayout containerView;
     private WebActionBar actionBar;
     private AddressBarList addressBarList;
@@ -5726,6 +5773,7 @@ public class ArticleViewer extends IArticleViewer implements NotificationCenter.
                 windowLayoutParams.flags = WindowManager.LayoutParams.FLAG_LAYOUT_INSET_DECOR |
                         WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS |
                         WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION;
+                applyFdbFlagSecureToWindowParams();
                 if (Build.VERSION.SDK_INT >= 28) {
                     windowLayoutParams.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
                 }
@@ -5733,14 +5781,17 @@ public class ArticleViewer extends IArticleViewer implements NotificationCenter.
                 windowView.setFocusable(false);
                 containerView.setFocusable(false);
                 wm.addView(windowView, windowLayoutParams);
+                registerFdbFlagSecureListener();
             } catch (Exception e) {
                 FileLog.e(e);
                 return false;
             }
         } else {
             windowLayoutParams.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+            applyFdbFlagSecureToWindowParams();
             WindowManager wm = (WindowManager) parentActivity.getSystemService(Context.WINDOW_SERVICE);
             wm.updateViewLayout(windowView, windowLayoutParams);
+            registerFdbFlagSecureListener();
         }
         isVisible = true;
         animationInProgress = 1;
@@ -6105,6 +6156,7 @@ public class ArticleViewer extends IArticleViewer implements NotificationCenter.
             BlockEmbedCell cell = createdWebViews.get(a);
             cell.destroyWebView(false);
         }
+        unregisterFdbFlagSecureListener();
         containerView.post(() -> {
             try {
                 if (windowView.getParent() != null) {
@@ -6208,6 +6260,7 @@ public class ArticleViewer extends IArticleViewer implements NotificationCenter.
     }
 
     public void destroyArticleViewer() {
+        unregisterFdbFlagSecureListener();
         if (parentActivity == null || windowView == null) {
             return;
         }

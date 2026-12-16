@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       version_name:
-        description: "Release version name (e.g. 4.0.17)"
+        description: "Release version name (e.g. 4.0.18)"
         required: false
-        default: "4.0.17"
+        default: "4.0.18"
       version_code:
-        description: "Numeric version code for Gradle & updater API (e.g. 4000017)"
+        description: "Numeric version code for Gradle & updater API (e.g. 4000018)"
         required: false
-        default: "4000017"
+        default: "4000018"
       publish_release:
         description: "Publish GitHub Release tag v<version_name> (dual-ABI arm64-v8a + armeabi-v7a APK)"
         required: false
@@ -64,8 +64,8 @@ jobs:
           FDB_MTPROTO_PORT: ${{ secrets.FDB_MTPROTO_PORT }}
           FDB_PUBLIC_BASE_URL: ${{ secrets.FDB_PUBLIC_BASE_URL }}
           FDB_RSA_PUBKEY_PEM: ${{ secrets.FDB_RSA_PUBKEY_PEM }}
-          FDB_VERSION_NAME: ${{ inputs.version_name || '4.0.17' }}
-          FDB_VERSION_CODE: ${{ inputs.version_code || '4000017' }}
+          FDB_VERSION_NAME: ${{ inputs.version_name || '4.0.18' }}
+          FDB_VERSION_CODE: ${{ inputs.version_code || '4000018' }}
         run: |
           python3 scripts/gen_fdb_config.py
           # Compute deterministic JNI + submodule tree hash (avoids hashFiles() failing on submodule symlinks)
@@ -204,8 +204,8 @@ jobs:
           FDB_STORE_PASS: ${{ secrets.FDB_ANDROID_KEYSTORE_PASS }}
           FDB_KEY_ALIAS: ${{ secrets.FDB_ANDROID_KEY_ALIAS }}
           FDB_KEY_PASS: ${{ secrets.FDB_ANDROID_KEY_PASS }}
-          VER_NAME: ${{ inputs.version_name || '4.0.17' }}
-          VER_CODE: ${{ inputs.version_code || '4000017' }}
+          VER_NAME: ${{ inputs.version_name || '4.0.18' }}
+          VER_CODE: ${{ inputs.version_code || '4000018' }}
         run: |
           set -e
           chmod +x ./gradlew
@@ -264,8 +264,8 @@ jobs:
           FDB_STORE_PASS: ${{ secrets.FDB_ANDROID_KEYSTORE_PASS }}
           FDB_KEY_ALIAS: ${{ secrets.FDB_ANDROID_KEY_ALIAS }}
           FDB_KEY_PASS: ${{ secrets.FDB_ANDROID_KEY_PASS }}
-          VER_NAME: ${{ inputs.version_name || '4.0.17' }}
-          VER_CODE: ${{ inputs.version_code || '4000017' }}
+          VER_NAME: ${{ inputs.version_name || '4.0.18' }}
+          VER_CODE: ${{ inputs.version_code || '4000018' }}
         run: |
           set -e
           EXTRA_FLAGS=""
@@ -303,7 +303,7 @@ jobs:
       - name: Upload newly built 3-ABI (arm64-v8a + armeabi-v7a + x86_64) JNI .so bundle to private HK OSS (on JNI cache miss)
         if: env.PREBUILT_JNI_HIT != 'true'
         env:
-          VER_NAME: ${{ inputs.version_name || '4.0.17' }}
+          VER_NAME: ${{ inputs.version_name || '4.0.18' }}
           OSS_CACHE_BUCKET: ${{ secrets.OSS_CACHE_BUCKET }}
           OSS_CACHE_ENDPOINT: ${{ secrets.OSS_CACHE_ENDPOINT }}
           OSS_CACHE_AK: ${{ secrets.OSS_CACHE_AK }}
@@ -335,8 +335,8 @@ jobs:
           FDB_STORE_PASS: ${{ secrets.FDB_ANDROID_KEYSTORE_PASS }}
           FDB_KEY_ALIAS: ${{ secrets.FDB_ANDROID_KEY_ALIAS }}
           FDB_KEY_PASS: ${{ secrets.FDB_ANDROID_KEY_PASS }}
-          VER_NAME: ${{ inputs.version_name || '4.0.17' }}
-          VER_CODE: ${{ inputs.version_code || '4000017' }}
+          VER_NAME: ${{ inputs.version_name || '4.0.18' }}
+          VER_CODE: ${{ inputs.version_code || '4000018' }}
         run: |
           set -e
           OUT_APK="release_out/FaDianBao-Android-${VER_NAME}.apk"
@@ -436,14 +436,14 @@ jobs:
       - name: Upload Dual-ABI Release APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: fadianbao-android-${{ inputs.version_name || '4.0.17' }}
+          name: fadianbao-android-${{ inputs.version_name || '4.0.18' }}
           path: release_out/*
           retention-days: 30
 
       - name: Upload Private R8 Mapping & Native Debug Symbols artifact (NOT in public Release)
         uses: actions/upload-artifact@v4
         with:
-          name: fadianbao-android-symbols-${{ inputs.version_name || '4.0.17' }}
+          name: fadianbao-android-symbols-${{ inputs.version_name || '4.0.18' }}
           path: symbols_out/*
           retention-days: 30
           if-no-files-found: warn
@@ -452,7 +452,7 @@ jobs:
         if: ${{ inputs.run_emulator_screenshots != false }}
         uses: actions/upload-artifact@v4
         with:
-          name: fadianbao-android-x86_64-test-${{ inputs.version_name || '4.0.17' }}
+          name: fadianbao-android-x86_64-test-${{ inputs.version_name || '4.0.18' }}
           path: emulator_apk_out/*
           retention-days: 7
 
@@ -460,14 +460,14 @@ jobs:
         if: ${{ inputs.publish_release != false }}
         env:
           GH_TOKEN: ${{ github.token }}
-          VER_NAME: ${{ inputs.version_name || '4.0.17' }}
+          VER_NAME: ${{ inputs.version_name || '4.0.18' }}
         run: |
           TAG="v${VER_NAME}"
           printf '%s\n' \
             "发电报 (FaDianBao) 原生开源 Android 商业正式版 ${TAG}：" \
-            "- 【动态头像点开全屏播放彻底根治】修复 PhotoViewer 仅按 local_id='c' 匹配导致删除 videoLocation 回填静态 TL_photoEmpty、ImageLoader 缓存目录 MEDIA_DIR_CACHE/IMAGE 错位、ProfileGalleryView 丢失 avatar 流式滤镜、以及聊天内服务消息与编辑页点开动态头像静止不动等全部 P0/P1 根因；上传/打开/切换动态头像全场景流畅循环播放" \
-            "- 【弱网切换、后台保活与媒体 CDN 容灾全面升级】完善 NetworkCallback 实时清 DNS 缓存与 NetworkCapabilities 校验根治 Wi-Fi/5G 切换假死；加固 Android 14/15 后台保活任务多账号连接等待与指数退避；将 FdbConfig 网络请求迁出共享队列；优化媒体 CDN 404 不误熔断、3 次连续失败阈值、流式续传零截断与 MP4 moov 预载扫描" \
-            "- 【系统深浅色秒级跟随、WebView 与组件安全加固】LaunchActivity/ApplicationLoader/登录页直读新配置即时切换深浅色；修复 API 34+ 加密聊/TTL/平板分屏截屏提醒边界；ExternalActionActivity 收紧非导出与隐私防截屏守卫；全量 6 处 WebView 禁止混合内容与本地文件访问并严校 SSL；收紧 FileProvider 路径、脱敏 Release 群通话日志并全量净化英文品牌词条（保持 0 JNI / 0 ProGuard / 0 官方动效删减）" \
+            "- 【CDN 分片续传与回落零脏缓存彻底根治】修复 FileLoadOperation CDN 断流回落 MTProto 未对齐计数与提前完成零洞脏缓存、Range Seek 位图持久化落盘（*_64.pt）防强杀重启误判零洞为已下载、拒绝二进制媒体 JSON/XML/纯文本异常响应并严校 HTTP 200 Content-Length / 206 Content-Range 才保留续传游标、异常 Chunked 流强制重置临时缓存，以及预加载升级全量流卡死与 pause() 误截断已下进度等全部核心媒体链路缺陷" \
+            "- 【全量独立窗口防截屏与多选外部分享防绕过】为 BottomSheet、AlertDialog、BotWebViewSheet、ArticleViewer、PopupNotificationActivity 与 BubbleActivity 全面接入 FdbConfig.shouldBlockScreenshots() 动态 FLAG_SECURE 设/清与热更新监听；ChatActivity 多选操作栏在 allow_media_download=false 或全局保护开启时隐藏并拦截外部分享 shareItem" \
+            "- 【Intent 注入、WebPlayerView、废弃商业深链与保活退避全面加固】LaunchActivity 入口即校 currentAccount 合法性并校验外部 openchat/openshortcutbot 的 directShareHash；拦截 fdb:// 废弃商业入口（premium_offer/ton/stars/send_gift/nft）并清理 3 处残余外部域名为自有域名 aiwl2027.com；WebPlayerView 禁用 File/Content 访问与混合内容、严拒 SSL 错误并白名单限制 http/https；FdbKeepAliveRecoveryJob 未登录立即停止调度并消除 jobFinished 竞态（保持 0 JNI / 0 ProGuard / 0 官方动效删减 / 0 通知保活边界外改动）" \
             > /tmp/release_notes.md
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" release_out/* --clobber
@@ -494,7 +494,7 @@ jobs:
         if: ${{ inputs.skip_apk_build != true }}
         uses: actions/download-artifact@v4
         with:
-          name: fadianbao-android-x86_64-test-${{ inputs.version_name || '4.0.17' }}
+          name: fadianbao-android-x86_64-test-${{ inputs.version_name || '4.0.18' }}
           path: emulator_apk_out
 
       - name: Enable KVM access if available
@@ -509,7 +509,7 @@ jobs:
       - name: Run Android 14 Emulator & Capture 45+ Screenshots
         uses: reactivecircus/android-emulator-runner@v2
         env:
-          FDB_APK_PATH: emulator_apk_out/FaDianBao-Android-${{ inputs.version_name || '4.0.17' }}-x86_64-test.apk
+          FDB_APK_PATH: emulator_apk_out/FaDianBao-Android-${{ inputs.version_name || '4.0.18' }}-x86_64-test.apk
           FDB_SCREENSHOT_DIR: emulator_screenshots
           FDB_CI_TEST_USER: ${{ secrets.FDB_CI_TEST_USER }}
           FDB_CI_TEST_PASS: ${{ secrets.FDB_CI_TEST_PASS }}
@@ -533,7 +533,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: android-v${{ inputs.version_name || '4.0.17' }}-screenshots
+          name: android-v${{ inputs.version_name || '4.0.18' }}-screenshots
           path: emulator_screenshots/*
           retention-days: 30
           if-no-files-found: warn

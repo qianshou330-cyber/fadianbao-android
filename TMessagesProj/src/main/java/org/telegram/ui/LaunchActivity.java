@@ -1796,6 +1796,70 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         return overlayPasscodeViews.isEmpty() && this.passcodeDialog != null ? passcodeView == this.passcodeDialog.passcodeView : overlayPasscodeViews.get(overlayPasscodeViews.size() - 1) == passcodeView;
     }
 
+    private static String extractDeepLinkRoute(Uri uri) {
+        if (uri == null) {
+            return "";
+        }
+        String host = uri.getHost();
+        if (!TextUtils.isEmpty(host)) {
+            return host.toLowerCase(java.util.Locale.US);
+        }
+        if (uri.isOpaque()) {
+            String ssp = uri.getSchemeSpecificPart();
+            if (!TextUtils.isEmpty(ssp)) {
+                int cut = ssp.length();
+                int qIdx = ssp.indexOf('?');
+                int sIdx = ssp.indexOf('/');
+                if (qIdx >= 0 && qIdx < cut) cut = qIdx;
+                if (sIdx >= 0 && sIdx < cut) cut = sIdx;
+                return ssp.substring(0, cut).toLowerCase(java.util.Locale.US);
+            }
+        }
+        return "";
+    }
+
+    private static boolean isDeprecatedCommercialDeepLinkRoute(String route) {
+        return "premium_offer".equals(route)
+                || "ton".equals(route)
+                || "stars".equals(route)
+                || "stars_topup".equals(route)
+                || "send_gift".equals(route)
+                || "nft".equals(route)
+                || "stargift_auction".equals(route);
+    }
+
+    private boolean hasValidDirectShareHash(Intent intent) {
+        if (intent == null) {
+            return false;
+        }
+        SharedConfig.loadConfig();
+        String hash = intent.getStringExtra("hash");
+        return !TextUtils.isEmpty(SharedConfig.directShareHash) && SharedConfig.directShareHash.equals(hash);
+    }
+
+    private boolean isTrustedInternalOpenChatIntent(Intent intent, boolean isNew) {
+        if (hasValidDirectShareHash(intent)) {
+            return true;
+        }
+        if (Build.VERSION.SDK_INT >= 35) {
+            try {
+                android.app.ComponentCaller caller = getCurrentCaller();
+                if (caller != null && caller.getUid() == android.os.Process.myUid()) {
+                    return true;
+                }
+            } catch (Throwable ignored) {
+            }
+        } else if (Build.VERSION.SDK_INT >= 34 && !isNew) {
+            try {
+                if (getLaunchedFromUid() == android.os.Process.myUid()) {
+                    return true;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return false;
+    }
+
     private boolean handleIntent(Intent intent, boolean isNew, boolean restore, boolean fromPassword) {
         return handleIntent(intent, isNew, restore, fromPassword, null, true, false);
     }
@@ -1822,9 +1886,14 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             webviewShareAPIDoneListener.run(true);
             webviewShareAPIDoneListener = null;
         }
+        if (intent == null) {
+            return false;
+        }
         int flags = intent.getFlags();
         String action = intent.getAction();
-        final int[] intentAccount = new int[]{intent.getIntExtra("currentAccount", UserConfig.selectedAccount)};
+        int rawIntentAccount = intent.getIntExtra("currentAccount", UserConfig.selectedAccount);
+        int safeDefaultAccount = (UserConfig.selectedAccount >= 0 && UserConfig.selectedAccount < UserConfig.MAX_ACCOUNT_COUNT) ? UserConfig.selectedAccount : 0;
+        final int[] intentAccount = new int[]{UserConfig.isValidAccount(rawIntentAccount) ? rawIntentAccount : safeDefaultAccount};
         switchToAccount(intentAccount[0], true);
         final boolean isVoipIntent = action != null && action.equals("voip");
         final boolean isVoipAnswerIntent = action != null && action.equals("voip_answer");
@@ -2258,7 +2327,13 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                         if (data != null) {
                             String rawScheme = data.getScheme();
                             if ("fdb".equalsIgnoreCase(rawScheme)) {
-                                String fdbHost = data.getHost() != null ? data.getHost().toLowerCase(java.util.Locale.US) : "";
+                                String fdbHost = extractDeepLinkRoute(data);
+                                if (isDeprecatedCommercialDeepLinkRoute(fdbHost)) {
+                                    if (progress != null) {
+                                        progress.end();
+                                    }
+                                    return pushOpened;
+                                }
                                 List<String> fdbSegs = data.getPathSegments();
                                 String rawQuery = data.getEncodedQuery();
                                 if ("u".equals(fdbHost) && fdbSegs != null && !fdbSegs.isEmpty() && !TextUtils.isEmpty(fdbSegs.get(0))) {
@@ -2690,6 +2765,12 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                                     break;
                                 }
                                 case "tg": {
+                                    if (isDeprecatedCommercialDeepLinkRoute(extractDeepLinkRoute(data))) {
+                                        if (progress != null) {
+                                            progress.end();
+                                        }
+                                        return pushOpened;
+                                    }
                                     String url = data.toString();
                                     if (url.startsWith("tg:premium_offer") || url.startsWith("tg://premium_offer")) {
                                         String finalUrl = url.replace("tg:premium_offer", "tg://premium_offer");
@@ -3315,6 +3396,11 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                 } else if (intent.getAction().equals("new_dialog")) {
                     open_new_dialog = 1;
                 } else if (intent.getAction().startsWith("com.tmessages.openchat")) {
+                    if (!isTrustedInternalOpenChatIntent(intent, isNew)) {
+                        if (BuildVars.LOGS_ENABLED) {
+                            FileLog.w("LaunchActivity blocked untrusted external openchat intent");
+                        }
+                    } else {
 //                    Integer chatIdInt = intent.getIntExtra("chatId", 0);
                     long chatId = intent.getLongExtra("chatId", 0);
 //                    Integer userIdInt = intent.getIntExtra("userId", 0);
@@ -3382,10 +3468,17 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                             showDialogsList = true;
                         }
                     }
+                    }
                 } else if (intent.getAction().startsWith(OpenAttachedMenuBotReceiver.ACTION)) {
-                    botId = intent.getLongExtra("botId", 0);
-                    if (botId != 0) {
-                        openBot = true;
+                    if (!hasValidDirectShareHash(intent)) {
+                        if (BuildVars.LOGS_ENABLED) {
+                            FileLog.w("LaunchActivity blocked untrusted external openshortcutbot intent");
+                        }
+                    } else {
+                        botId = intent.getLongExtra("botId", 0);
+                        if (botId != 0) {
+                            openBot = true;
+                        }
                     }
                 } else if (intent.getAction().equals("com.tmessages.openplayer")) {
                     showPlayer = true;

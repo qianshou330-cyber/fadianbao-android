@@ -881,7 +881,7 @@ public class ChannelCreateActivity extends BaseFragment implements NotificationC
                                 new ClickableSpan() {
                                     @Override
                                     public void onClick(@NonNull View view) {
-                                        Browser.openUrl(getContext(), "https://fragment.com/username/" + username);
+                                        Browser.openUrl(getContext(), "https://" + getMessagesController().linkPrefix + "/" + username);
                                     }
 
                                     @Override

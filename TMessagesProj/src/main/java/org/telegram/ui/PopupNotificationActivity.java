@@ -159,9 +159,56 @@ public class PopupNotificationActivity extends Activity implements NotificationC
         }
     }
 
+    private org.telegram.messenger.FlagSecureReason fdbFlagSecureReason;
+    private Runnable fdbConfigListener;
+
+    private void attachFdbFlagSecure() {
+        android.view.Window window = getWindow();
+        if (window == null) {
+            return;
+        }
+        if (fdbFlagSecureReason == null) {
+            fdbFlagSecureReason = new org.telegram.messenger.FlagSecureReason(window, () -> {
+                int selectedAcc = (UserConfig.selectedAccount >= 0 && UserConfig.selectedAccount < UserConfig.MAX_ACCOUNT_COUNT) ? UserConfig.selectedAccount : 0;
+                if (org.telegram.messenger.FdbConfig.getInstance(selectedAcc).shouldBlockScreenshots()) {
+                    return true;
+                }
+                if (UserConfig.isValidAccount(lastResumedAccount) && org.telegram.messenger.FdbConfig.getInstance(lastResumedAccount).shouldBlockScreenshots()) {
+                    return true;
+                }
+                if (currentMessageObject != null && UserConfig.isValidAccount(currentMessageObject.currentAccount)) {
+                    return org.telegram.messenger.FdbConfig.getInstance(currentMessageObject.currentAccount).shouldBlockScreenshots();
+                }
+                return false;
+            });
+        }
+        fdbFlagSecureReason.attach();
+        fdbFlagSecureReason.invalidate();
+        if (fdbConfigListener == null) {
+            fdbConfigListener = () -> AndroidUtilities.runOnUIThread(() -> {
+                if (fdbFlagSecureReason != null) {
+                    fdbFlagSecureReason.invalidate();
+                }
+            });
+            org.telegram.messenger.FdbConfig.addListener(fdbConfigListener);
+        }
+    }
+
+    private void detachFdbFlagSecure() {
+        if (fdbConfigListener != null) {
+            org.telegram.messenger.FdbConfig.removeListener(fdbConfigListener);
+            fdbConfigListener = null;
+        }
+        if (fdbFlagSecureReason != null) {
+            fdbFlagSecureReason.detach();
+            fdbFlagSecureReason = null;
+        }
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        attachFdbFlagSecure();
         Theme.createDialogsResources(this);
         Theme.createChatResources(this, false);
 
@@ -1276,6 +1323,13 @@ public class PopupNotificationActivity extends Activity implements NotificationC
             intent.putExtra("chatId", -dialogId);
         }
         intent.putExtra("currentAccount", currentMessageObject.currentAccount);
+        org.telegram.messenger.SharedConfig.loadConfig();
+        if (org.telegram.messenger.SharedConfig.directShareHash == null) {
+            org.telegram.messenger.SharedConfig.directShareHash = java.util.UUID.randomUUID().toString();
+            ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", android.app.Activity.MODE_PRIVATE)
+                    .edit().putString("directShareHash2", org.telegram.messenger.SharedConfig.directShareHash).apply();
+        }
+        intent.putExtra("hash", org.telegram.messenger.SharedConfig.directShareHash);
         intent.setAction("com.tmessages.openchat" + Math.random() + Integer.MAX_VALUE);
         intent.setFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK);
         startActivity(intent);
@@ -1293,6 +1347,9 @@ public class PopupNotificationActivity extends Activity implements NotificationC
             }
             lastResumedAccount = currentMessageObject.currentAccount;
             ConnectionsManager.getInstance(lastResumedAccount).setAppPaused(false, false);
+        }
+        if (fdbFlagSecureReason != null) {
+            fdbFlagSecureReason.invalidate();
         }
         currentChat = null;
         currentUser = null;
@@ -1441,6 +1498,9 @@ public class PopupNotificationActivity extends Activity implements NotificationC
     @Override
     protected void onResume() {
         super.onResume();
+        if (fdbFlagSecureReason != null) {
+            fdbFlagSecureReason.invalidate();
+        }
         MediaController.getInstance().setFeedbackView(chatActivityEnterView, true);
         if (chatActivityEnterView != null) {
             chatActivityEnterView.setFieldFocused(true);
@@ -1570,6 +1630,7 @@ public class PopupNotificationActivity extends Activity implements NotificationC
 
     @Override
     protected void onDestroy() {
+        detachFdbFlagSecure();
         super.onDestroy();
         onFinish();
         MediaController.getInstance().setFeedbackView(chatActivityEnterView, false);
@@ -1582,6 +1643,7 @@ public class PopupNotificationActivity extends Activity implements NotificationC
     }
 
     protected void onFinish() {
+        detachFdbFlagSecure();
         if (finished) {
             return;
         }
