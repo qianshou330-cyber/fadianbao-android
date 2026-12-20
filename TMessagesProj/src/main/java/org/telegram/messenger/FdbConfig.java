@@ -96,6 +96,15 @@ public class FdbConfig {
     private static final String KEY_MINIAPP_ROUTES = "fdb_miniapp_routes";
     private static final String KEY_MEDIA_CDN_BASE_URL = "fdb_media_cdn_base_url";
     private static final String KEY_MEDIA_CDN_URLS = "fdb_media_cdn_urls";
+    private static final String KEY_DIRECT_UPLOAD_ENABLED = "fdb_direct_upload_enabled";
+    private static final String KEY_DIRECT_UPLOAD_BASE_URL = "fdb_direct_upload_base_url";
+    private static final String KEY_DIRECT_UPLOAD_MIN_BYTES = "fdb_direct_upload_min_bytes";
+    private static final String KEY_DIRECT_UPLOAD_CHUNK_BYTES = "fdb_direct_upload_chunk_bytes";
+    private static final String KEY_DIRECT_UPLOAD_CONCURRENCY = "fdb_direct_upload_concurrency";
+    private static final String KEY_DIRECT_UPLOAD_TOKEN = "fdb_direct_upload_token";
+    private static final long DEFAULT_DIRECT_UPLOAD_MIN_BYTES = 2L * 1024L * 1024L;
+    private static final long DEFAULT_DIRECT_UPLOAD_CHUNK_BYTES = 4L * 1024L * 1024L;
+    private static final int DEFAULT_DIRECT_UPLOAD_CONCURRENCY = 4;
     private static final String LOGIN_LOGO_CACHE_FILENAME = "fdb_login_logo.tgs";
     private static final int LOGIN_LOGO_MAX_BYTES = 2 * 1024 * 1024;
     private static final long MEDIA_CDN_CIRCUIT_OPEN_MS = 60_000L;
@@ -234,6 +243,13 @@ public class FdbConfig {
     // Round 12/13: ESA CDN base URL(s) for >16KB HTTPS media download acceleration (fdb_media_cdn_urls[] + legacy fdb_media_cdn_base_url)
     private String mediaCdnBaseUrl = "";
     private final List<String> mediaCdnUrls = new ArrayList<>();
+    // Round 20: Direct OSS V4 presigned / ESA chunked upload acceleration config (synced from help.getAppConfig)
+    private boolean directUploadEnabled = true;
+    private String directUploadBaseUrl = "";
+    private long directUploadMinBytes = DEFAULT_DIRECT_UPLOAD_MIN_BYTES;
+    private long directUploadChunkBytes = DEFAULT_DIRECT_UPLOAD_CHUNK_BYTES;
+    private int directUploadConcurrency = DEFAULT_DIRECT_UPLOAD_CONCURRENCY;
+    private String directUploadToken = "";
     // Round 16: Stories commercial activation policy (D5/D6)
     private boolean storyDefaultNoForwards = true;
     private int storyMaxVideoSec = 30;
@@ -334,6 +350,14 @@ public class FdbConfig {
             mediaCdnBaseUrl = normalizeHttpsBaseUrl(prefs.getString(KEY_MEDIA_CDN_BASE_URL, ""));
             mediaCdnUrls.clear();
             parseMediaCdnUrlsJsonString(prefs.getString(KEY_MEDIA_CDN_URLS, ""), mediaCdnUrls);
+            directUploadEnabled = prefs.getBoolean(KEY_DIRECT_UPLOAD_ENABLED, true);
+            directUploadBaseUrl = normalizeHttpsBaseUrl(prefs.getString(KEY_DIRECT_UPLOAD_BASE_URL, ""));
+            long savedDirectMin = prefs.getLong(KEY_DIRECT_UPLOAD_MIN_BYTES, DEFAULT_DIRECT_UPLOAD_MIN_BYTES);
+            directUploadMinBytes = savedDirectMin > 0L ? savedDirectMin : DEFAULT_DIRECT_UPLOAD_MIN_BYTES;
+            long savedDirectChunk = prefs.getLong(KEY_DIRECT_UPLOAD_CHUNK_BYTES, DEFAULT_DIRECT_UPLOAD_CHUNK_BYTES);
+            directUploadChunkBytes = savedDirectChunk >= (1024L * 1024L) ? savedDirectChunk : DEFAULT_DIRECT_UPLOAD_CHUNK_BYTES;
+            directUploadConcurrency = Math.max(1, Math.min(6, prefs.getInt(KEY_DIRECT_UPLOAD_CONCURRENCY, DEFAULT_DIRECT_UPLOAD_CONCURRENCY)));
+            directUploadToken = prefs.getString(KEY_DIRECT_UPLOAD_TOKEN, "");
             storyDefaultNoForwards = prefs.getBoolean("fdb_story_default_noforwards", true);
             storyMaxVideoSec = Math.max(5, Math.min(300, prefs.getInt("fdb_story_max_video_sec", 30)));
             storyDailyLimit = Math.max(1, prefs.getInt("fdb_story_daily_limit", 5));
@@ -361,6 +385,12 @@ public class FdbConfig {
             miniAppRoutes.clear();
             mediaCdnBaseUrl = "";
             mediaCdnUrls.clear();
+            directUploadEnabled = true;
+            directUploadBaseUrl = "";
+            directUploadMinBytes = DEFAULT_DIRECT_UPLOAD_MIN_BYTES;
+            directUploadChunkBytes = DEFAULT_DIRECT_UPLOAD_CHUNK_BYTES;
+            directUploadConcurrency = DEFAULT_DIRECT_UPLOAD_CONCURRENCY;
+            directUploadToken = "";
             storyDefaultNoForwards = true;
             storyMaxVideoSec = 30;
             storyDailyLimit = 5;
@@ -382,6 +412,7 @@ public class FdbConfig {
         final Map<String, Boolean> toSaveBool = new HashMap<>();
         final Map<String, String> toSaveStr = new HashMap<>();
         final Map<String, Integer> toSaveInt = new HashMap<>();
+        final Map<String, Long> toSaveLong = new HashMap<>();
         Set<String> toSaveInsecureHosts = null;
         boolean foundAny = false;
         boolean hasLoginLogoTgsUrl = false;
@@ -460,6 +491,50 @@ public class FdbConfig {
                         toSaveStr.put(KEY_MEDIA_CDN_BASE_URL, "");
                         foundAny = true;
                     }
+                } else if (KEY_DIRECT_UPLOAD_ENABLED.equals(k) && kv.value instanceof TLRPC.TL_jsonBool) {
+                    directUploadEnabled = ((TLRPC.TL_jsonBool) kv.value).value;
+                    toSaveBool.put(KEY_DIRECT_UPLOAD_ENABLED, directUploadEnabled);
+                    foundAny = true;
+                } else if (KEY_DIRECT_UPLOAD_BASE_URL.equals(k)) {
+                    if (kv.value instanceof TLRPC.TL_jsonString) {
+                        directUploadBaseUrl = normalizeHttpsBaseUrl(((TLRPC.TL_jsonString) kv.value).value);
+                        toSaveStr.put(KEY_DIRECT_UPLOAD_BASE_URL, directUploadBaseUrl);
+                        foundAny = true;
+                    } else if (kv.value instanceof TLRPC.TL_jsonNull) {
+                        directUploadBaseUrl = "";
+                        toSaveStr.put(KEY_DIRECT_UPLOAD_BASE_URL, "");
+                        foundAny = true;
+                    }
+                } else if (KEY_DIRECT_UPLOAD_MIN_BYTES.equals(k) && kv.value instanceof TLRPC.TL_jsonNumber) {
+                    long minBytes = (long) ((TLRPC.TL_jsonNumber) kv.value).value;
+                    if (minBytes > 0L) {
+                        directUploadMinBytes = minBytes;
+                        toSaveLong.put(KEY_DIRECT_UPLOAD_MIN_BYTES, minBytes);
+                        foundAny = true;
+                    }
+                } else if (KEY_DIRECT_UPLOAD_CHUNK_BYTES.equals(k) && kv.value instanceof TLRPC.TL_jsonNumber) {
+                    long chunkBytes = (long) ((TLRPC.TL_jsonNumber) kv.value).value;
+                    if (chunkBytes >= 1024L * 1024L) {
+                        directUploadChunkBytes = chunkBytes;
+                        toSaveLong.put(KEY_DIRECT_UPLOAD_CHUNK_BYTES, chunkBytes);
+                        foundAny = true;
+                    }
+                } else if (KEY_DIRECT_UPLOAD_CONCURRENCY.equals(k) && kv.value instanceof TLRPC.TL_jsonNumber) {
+                    int conc = Math.max(1, Math.min(6, (int) ((TLRPC.TL_jsonNumber) kv.value).value));
+                    directUploadConcurrency = conc;
+                    toSaveInt.put(KEY_DIRECT_UPLOAD_CONCURRENCY, conc);
+                    foundAny = true;
+                } else if (KEY_DIRECT_UPLOAD_TOKEN.equals(k)) {
+                    if (kv.value instanceof TLRPC.TL_jsonString) {
+                        String tok = ((TLRPC.TL_jsonString) kv.value).value;
+                        directUploadToken = tok != null ? tok.trim() : "";
+                        toSaveStr.put(KEY_DIRECT_UPLOAD_TOKEN, directUploadToken);
+                        foundAny = true;
+                    } else if (kv.value instanceof TLRPC.TL_jsonNull) {
+                        directUploadToken = "";
+                        toSaveStr.put(KEY_DIRECT_UPLOAD_TOKEN, "");
+                        foundAny = true;
+                    }
                 } else if ("fdb_username_locked".equals(k) && kv.value instanceof TLRPC.TL_jsonBool) {
                     usernameLocked = ((TLRPC.TL_jsonBool) kv.value).value;
                     toSaveBool.put("fdb_username_locked", usernameLocked);
@@ -526,6 +601,9 @@ public class FdbConfig {
                         }
                         for (Map.Entry<String, Integer> e : toSaveInt.entrySet()) {
                             editor.putInt(e.getKey(), e.getValue());
+                        }
+                        for (Map.Entry<String, Long> e : toSaveLong.entrySet()) {
+                            editor.putLong(e.getKey(), e.getValue());
                         }
                         if (finalSaveInsecureHosts != null) {
                             editor.putStringSet(KEY_MINIAPP_INSECURE_HOSTS, finalSaveInsecureHosts);
@@ -715,11 +793,15 @@ public class FdbConfig {
         if (!mediaCdnUrls.isEmpty()) {
             return mediaCdnUrls.get(0);
         }
-        return mediaCdnBaseUrl != null ? mediaCdnBaseUrl : "";
+        if (!TextUtils.isEmpty(mediaCdnBaseUrl)) {
+            return mediaCdnBaseUrl;
+        }
+        return OFFICIAL_CDN_BASE_URL;
     }
 
     /**
-     * Ordered list of configured HTTPS CDN base URLs (from fdb_media_cdn_urls[] + legacy fdb_media_cdn_base_url).
+     * Ordered list of configured HTTPS CDN base URLs (from fdb_media_cdn_urls[] + legacy fdb_media_cdn_base_url),
+     * falling back to OFFICIAL_CDN_BASE_URL before initial appConfig sync.
      */
     public synchronized List<String> getMediaCdnBaseUrls() {
         List<String> out = new ArrayList<>();
@@ -731,7 +813,41 @@ public class FdbConfig {
         if (!TextUtils.isEmpty(mediaCdnBaseUrl) && !out.contains(mediaCdnBaseUrl)) {
             out.add(mediaCdnBaseUrl);
         }
+        if (out.isEmpty()) {
+            out.add(OFFICIAL_CDN_BASE_URL);
+        }
         return out;
+    }
+
+    public synchronized boolean isDirectUploadEnabled() {
+        return directUploadEnabled;
+    }
+
+    public synchronized String getDirectUploadBaseUrl() {
+        if (!TextUtils.isEmpty(directUploadBaseUrl)) {
+            return directUploadBaseUrl;
+        }
+        List<String> cdnUrls = getMediaCdnBaseUrls();
+        if (!cdnUrls.isEmpty() && !TextUtils.isEmpty(cdnUrls.get(0))) {
+            return cdnUrls.get(0);
+        }
+        return OFFICIAL_CDN_BASE_URL;
+    }
+
+    public synchronized long getDirectUploadMinBytes() {
+        return directUploadMinBytes > 0L ? directUploadMinBytes : DEFAULT_DIRECT_UPLOAD_MIN_BYTES;
+    }
+
+    public synchronized long getDirectUploadChunkBytes() {
+        return directUploadChunkBytes >= (1024L * 1024L) ? directUploadChunkBytes : DEFAULT_DIRECT_UPLOAD_CHUNK_BYTES;
+    }
+
+    public synchronized int getDirectUploadConcurrency() {
+        return Math.max(1, Math.min(6, directUploadConcurrency));
+    }
+
+    public synchronized String getDirectUploadToken() {
+        return directUploadToken != null ? directUploadToken : "";
     }
 
     /**

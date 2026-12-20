@@ -48,14 +48,14 @@ public class FileUploadOperation {
     private static final int maxUploadingSlowNetworkKBytes = 32;
 
     private int maxRequestsCount;
-    private int uploadConnectionsCount = 4;
+    private int uploadConnectionsCount = ConnectionsManager.UploadConnectionsCountPremium;
     private final int[] uploadRequestsPerConnection = new int[ConnectionsManager.UploadConnectionsCountPremium];
     private int uploadChunkSize = 64 * 1024;
     private boolean slowNetwork;
     private ArrayList<byte[]> freeRequestIvs;
     private int requestNum;
     private String uploadingFilePath;
-    private int state;
+    private volatile int state;
     private byte[] readBuffer;
     private FileUploadOperationDelegate delegate;
     public final SparseIntArray requestTokens = new SparseIntArray();
@@ -88,6 +88,7 @@ public class FileUploadOperation {
     private SparseArray<UploadCachedResult> cachedResults = new SparseArray<>();
     private boolean[] recalculatedEstimatedSize = {false, false};
     protected long lastProgressUpdateTime;
+    private volatile FdbDirectUploader directUploader;
 
     public volatile boolean caughtPremiumFloodWait;
 
@@ -121,16 +122,180 @@ public class FileUploadOperation {
         state = 1;
         AutoDeleteMediaTask.lockFile(uploadingFilePath);
         Utilities.stageQueue.postRunnable(() -> {
+            if (state != 1) {
+                return;
+            }
             preferences = ApplicationLoader.applicationContext.getSharedPreferences("uploadinfo", Activity.MODE_PRIVATE);
             slowNetwork = ApplicationLoader.isConnectionSlow();
             if (BuildVars.LOGS_ENABLED) {
                 FileLog.d("start upload on slow network = " + slowNetwork);
+            }
+            if (tryStartDirectUpload()) {
+                return;
             }
             for (int a = 0, count = (slowNetwork ? initialRequestsSlowNetworkCount : initialRequestsCount); a < count; a++) {
                 startUploadRequest();
             }
             startUploadRequests();
         });
+    }
+
+    private boolean isInternalProtectedFile(File cacheFile) {
+        RandomAccessFile checkStream = null;
+        try {
+            checkStream = new RandomAccessFile(cacheFile, "r");
+            @SuppressLint("DiscouragedPrivateApi") Method getInt = FileDescriptor.class.getDeclaredMethod("getInt$");
+            int fdint = (Integer) getInt.invoke(checkStream.getFD());
+            return AndroidUtilities.isInternalUri(fdint);
+        } catch (Throwable e) {
+            FileLog.e(e);
+            return false;
+        } finally {
+            if (checkStream != null) {
+                try {
+                    checkStream.close();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
+
+    private boolean tryStartDirectUpload() {
+        if (isEncrypted || forceSmallFile || estimatedSize != 0 || uploadingFilePath == null) {
+            return false;
+        }
+        FdbConfig cfg = FdbConfig.getInstance(currentAccount);
+        if (!cfg.isDirectUploadEnabled()) {
+            return false;
+        }
+        String uploadToken = cfg.getDirectUploadToken();
+        if (android.text.TextUtils.isEmpty(uploadToken)) {
+            return false;
+        }
+        File cacheFile = new File(uploadingFilePath);
+        if (!cacheFile.exists() || !cacheFile.isFile()) {
+            return false;
+        }
+        long fileLen = cacheFile.length();
+        if (fileLen < cfg.getDirectUploadMinBytes()) {
+            return false;
+        }
+        if (isInternalProtectedFile(cacheFile)) {
+            FileLog.e(new Exception("trying to upload internal file"));
+            state = 4;
+            delegate.didFailedUploadingFile(this);
+            cleanup();
+            return true;
+        }
+
+        totalFileSize = fileLen;
+        isBigFile = true;
+        fileKey = Utilities.MD5(uploadingFilePath);
+        currentFileId = Utilities.random.nextLong();
+        while (currentFileId == 0) {
+            currentFileId = Utilities.random.nextLong();
+        }
+        long chunkBytes = cfg.getDirectUploadChunkBytes();
+        totalPartsCount = (int) Math.max(1L, (totalFileSize + chunkBytes - 1L) / chunkBytes);
+
+        final FdbDirectUploader[] holder = new FdbDirectUploader[1];
+        FdbDirectUploader uploader = new FdbDirectUploader(
+                cacheFile,
+                totalFileSize,
+                currentType,
+                currentFileId,
+                cfg,
+                uploadToken,
+                new FdbDirectUploader.Callback() {
+                    @Override
+                    public void onProgress(long uploadedBytes, long totalBytes) {
+                        Utilities.stageQueue.postRunnable(() -> {
+                            if (state != 1 || directUploader != holder[0]) {
+                                return;
+                            }
+                            uploadedBytesCount = Math.min(uploadedBytes, totalBytes);
+                            delegate.didChangedUploadProgress(FileUploadOperation.this, uploadedBytesCount, totalBytes);
+                        });
+                    }
+
+                    @Override
+                    public void onSuccess(int completedParts, boolean instantHit, String mode) {
+                        Utilities.stageQueue.postRunnable(() -> {
+                            if (state != 1 || directUploader != holder[0]) {
+                                return;
+                            }
+                            directUploader = null;
+                            state = 3;
+                            uploadedBytesCount = totalFileSize;
+                            delegate.didChangedUploadProgress(FileUploadOperation.this, totalFileSize, totalFileSize);
+
+                            TLRPC.TL_inputFileBig result = new TLRPC.TL_inputFileBig();
+                            result.id = currentFileId;
+                            result.parts = Math.max(1, completedParts > 0 ? completedParts : totalPartsCount);
+                            result.name = uploadingFilePath.substring(uploadingFilePath.lastIndexOf("/") + 1);
+                            if (BuildVars.LOGS_ENABLED) {
+                                FileLog.d("FdbDirectUpload: completed mode=" + mode + " instant=" + instantHit + " bytes=" + totalFileSize + " parts=" + result.parts);
+                            }
+                            delegate.didFinishUploadingFile(FileUploadOperation.this, result, null, null, null);
+                            cleanup();
+
+                            int networkType = ApplicationLoader.getCurrentNetworkType();
+                            recordDirectUploadStats(networkType, instantHit ? 0L : totalFileSize);
+                        });
+                    }
+
+                    @Override
+                    public void onFallbackToMtproto(String reason) {
+                        Utilities.stageQueue.postRunnable(() -> {
+                            if (state != 1 || directUploader != holder[0]) {
+                                return;
+                            }
+                            directUploader = null;
+                            FileLog.w("FdbDirectUpload: fallback to MTProto reason=" + (reason != null ? reason : "error"));
+                            isLastPart = false;
+                            nextPartFirst = false;
+                            requestNum = 0;
+                            currentPartNum = 0;
+                            readBytesCount = 0;
+                            uploadedBytesCount = 0;
+                            saveInfoTimes = 0;
+                            isBigFile = false;
+                            currentUploadRequetsCount = 0;
+                            Arrays.fill(uploadRequestsPerConnection, 0);
+                            lastSavedPartNum = 0;
+                            cachedResults.clear();
+                            operationGuid++;
+                            for (int a = 0, count = (slowNetwork ? initialRequestsSlowNetworkCount : initialRequestsCount); a < count; a++) {
+                                startUploadRequest();
+                            }
+                            startUploadRequests();
+                        });
+                    }
+                }
+        );
+        holder[0] = uploader;
+        directUploader = uploader;
+        uploader.start();
+        return true;
+    }
+
+    private void recordDirectUploadStats(int networkType, long sentBytes) {
+        int statsType = StatsController.TYPE_FILES;
+        if (currentType == ConnectionsManager.FileTypeAudio) {
+            statsType = StatsController.TYPE_AUDIOS;
+        } else if (currentType == ConnectionsManager.FileTypeVideo) {
+            statsType = StatsController.TYPE_VIDEOS;
+        } else if (currentType == ConnectionsManager.FileTypePhoto) {
+            statsType = StatsController.TYPE_PHOTOS;
+        } else if (currentType == ConnectionsManager.FileTypeFile) {
+            if (uploadingFilePath != null && (uploadingFilePath.toLowerCase().endsWith("mp3") || uploadingFilePath.toLowerCase().endsWith("m4a"))) {
+                statsType = StatsController.TYPE_MUSIC;
+            }
+        }
+        if (sentBytes > 0L) {
+            StatsController.getInstance(currentAccount).incrementSentBytesCount(networkType, statsType, sentBytes);
+        }
+        StatsController.getInstance(currentAccount).incrementSentItemsCount(networkType, statsType, 1);
     }
 
     // Keeps the whole budget in flight. Parts used to be added one per answer, plus one per
@@ -150,6 +315,10 @@ public class FileUploadOperation {
             return;
         }
         Utilities.stageQueue.postRunnable(() -> {
+            if (directUploader != null) {
+                slowNetwork = slow;
+                return;
+            }
             if (slowNetwork != slow) {
                 slowNetwork = slow;
                 if (BuildVars.LOGS_ENABLED) {
@@ -190,6 +359,11 @@ public class FileUploadOperation {
             return;
         }
         state = 2;
+        final FdbDirectUploader activeDirect = directUploader;
+        directUploader = null;
+        if (activeDirect != null) {
+            activeDirect.cancel();
+        }
         Utilities.stageQueue.postRunnable(() -> {
             for (int a = 0; a < requestTokens.size(); a++) {
                 ConnectionsManager.getInstance(currentAccount).cancelRequest(requestTokens.valueAt(a), true);
@@ -204,13 +378,15 @@ public class FileUploadOperation {
         if (preferences == null) {
             preferences = ApplicationLoader.applicationContext.getSharedPreferences("uploadinfo", Activity.MODE_PRIVATE);
         }
-        preferences.edit().remove(fileKey + "_time").
-                remove(fileKey + "_size").
-                remove(fileKey + "_uploaded").
-                remove(fileKey + "_id").
-                remove(fileKey + "_iv").
-                remove(fileKey + "_key").
-                remove(fileKey + "_ivc").commit();
+        if (fileKey != null) {
+            preferences.edit().remove(fileKey + "_time").
+                    remove(fileKey + "_size").
+                    remove(fileKey + "_uploaded").
+                    remove(fileKey + "_id").
+                    remove(fileKey + "_iv").
+                    remove(fileKey + "_key").
+                    remove(fileKey + "_ivc").apply();
+        }
         try {
             if (stream != null) {
                 stream.close();
@@ -224,6 +400,9 @@ public class FileUploadOperation {
 
     protected void checkNewDataAvailable(final long newAvailableSize, final long finalSize, final Float progress) {
         Utilities.stageQueue.postRunnable(() -> {
+            if (directUploader != null) {
+                return;
+            }
             if (progress != null && estimatedSize != 0 && finalSize == 0) {
                 boolean needRecalculation = false;
                 if (progress > 0.75f && !recalculatedEstimatedSize[0]) {
@@ -249,7 +428,7 @@ public class FileUploadOperation {
             }
             availableSize = finalSize > 0 ? finalSize : newAvailableSize;
             if (currentUploadRequetsCount < maxRequestsCount) {
-                startUploadRequest();
+                startUploadRequests();
             }
         });
     }
@@ -265,7 +444,7 @@ public class FileUploadOperation {
             editor.putString(fileKey + "_ivc", Utilities.bytesToHex(ivChange));
             editor.putString(fileKey + "_key", Utilities.bytesToHex(key));
         }
-        editor.commit();
+        editor.apply();
     }
 
     private void calcTotalPartsCount() {
@@ -340,8 +519,8 @@ public class FileUploadOperation {
                     uploadChunkSize = 512;
                 }
                 maxRequestsCount = Math.max(1, (slowNetwork ? maxUploadingSlowNetworkKBytes : maxUploadingKBytes) / uploadChunkSize);
-                // TDLib uploads premium files over 8 sessions.
-                uploadConnectionsCount = AccountInstance.getInstance(currentAccount).getUserConfig().isPremium() ? ConnectionsManager.UploadConnectionsCountPremium : 4;
+                // FaDianBao R20: unlock full 8 upload sessions for all users (slowNetwork still caps to 1 at sendRequest).
+                uploadConnectionsCount = ConnectionsManager.UploadConnectionsCountPremium;
 
                 if (isEncrypted) {
                     freeRequestIvs = new ArrayList<>(maxRequestsCount);
@@ -686,7 +865,7 @@ public class FileUploadOperation {
                                 if (isEncrypted) {
                                     editor.putString(fileKey + "_ivc", Utilities.bytesToHex(ivToSave));
                                 }
-                                editor.commit();
+                                editor.apply();
                             }
                         } else {
                             UploadCachedResult result = new UploadCachedResult();

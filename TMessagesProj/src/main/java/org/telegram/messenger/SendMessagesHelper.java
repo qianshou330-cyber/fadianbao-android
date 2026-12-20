@@ -11479,11 +11479,18 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                         String thumbKey = null;
                         TLRPC.PhotoSize cover = null;
 
+                        final boolean isSavedMessages = accountInstance != null && dialogId == accountInstance.getUserConfig().getClientUserId();
                         final VideoEditedInfo videoEditedInfo;
                         if (forceDocument) {
                             videoEditedInfo = null;
                         } else {
-                            videoEditedInfo = info.videoEditedInfo != null ? info.videoEditedInfo : createCompressionSettings(info.path, info.livePhotoVideoOffset);
+                            videoEditedInfo = info.videoEditedInfo != null ? info.videoEditedInfo : createCompressionSettings(info.path, info.livePhotoVideoOffset, isSavedMessages);
+                            if (videoEditedInfo != null) {
+                                if (isSavedMessages) {
+                                    videoEditedInfo.fdbSkipConvertForSavedMessages = true;
+                                }
+                                videoEditedInfo.prewarmDirectPassthroughCheck();
+                            }
                         }
 
                         if (!forceDocument && (videoEditedInfo != null || info.path.endsWith("mp4")) || info.isLivePhoto) {
@@ -11632,7 +11639,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                                     document.size = videoEditedInfo.estimatedSize;
                                 } else {
                                     if (temp.exists()) {
-                                        document.size = (int) temp.length();
+                                        document.size = temp.length();
                                     }
                                     fillVideoAttribute(info.path, attributeVideo, null);
                                 }
@@ -11678,13 +11685,15 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                                     document.attributes.add(new TLRPC.TL_documentAttributeAnimated());
                                 }
                             }
-                            if (videoEditedInfo != null && (videoEditedInfo.needConvert() || !info.isVideo)) {
+                            boolean needVideoConvert = videoEditedInfo != null && (videoEditedInfo.needConvert() || !info.isVideo);
+                            if (needVideoConvert) {
                                 String ext = videoEditedInfo.isSticker ? "webm" : "mp4";
                                 String fileName = Integer.MIN_VALUE + "_" + SharedConfig.getLastLocalId() + "." + ext;
                                 File cacheFile = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE), fileName);
                                 SharedConfig.saveConfig();
                                 path = cacheFile.getAbsolutePath();
                             }
+                            final VideoEditedInfo effectiveEditedInfo = (!needVideoConvert && info.isVideo && !info.isLivePhoto && videoEditedInfo != null && !videoEditedInfo.roundVideo) ? null : videoEditedInfo;
                             final TLRPC.TL_document videoFinal = document;
                             final String parentFinal = parentObject;
                             final String originalPathFinal = originalPath;
@@ -11725,9 +11734,9 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                                     ImageLoader.getInstance().putImageToCache(new BitmapDrawable(thumbFinal), thumbKeyFinal, false);
                                 }
                                 if (editingMessageObject != null || pollToAddOptionMessageObject != null) {
-                                    accountInstance.getSendMessagesHelper().editMessage(editingMessageObject, pollToAddOptionMessageObject, null, videoEditedInfo, videoFinal, finalPath, null, params, false, info.hasMediaSpoilers, parentFinal);
+                                    accountInstance.getSendMessagesHelper().editMessage(editingMessageObject, pollToAddOptionMessageObject, null, effectiveEditedInfo, videoFinal, finalPath, null, params, false, info.hasMediaSpoilers, parentFinal);
                                 } else {
-                                    SendMessageParams sendMessageParams = SendMessageParams.of(videoFinal, videoEditedInfo, finalPath, dialogId, replyToMsg, replyToTopMsg, info.caption, info.entities, null, params, notify, scheduleDate, scheduleRepeatPeriod, info.ttl, parentFinal, null, false, info.hasMediaSpoilers);
+                                    SendMessageParams sendMessageParams = SendMessageParams.of(videoFinal, effectiveEditedInfo, finalPath, dialogId, replyToMsg, replyToTopMsg, info.caption, info.entities, null, params, notify, scheduleDate, scheduleRepeatPeriod, info.ttl, parentFinal, null, false, info.hasMediaSpoilers);
                                     sendMessageParams.replyToStoryItem = storyItem;
                                     sendMessageParams.replyQuote = quote;
                                     sendMessageParams.sendMessageChatArguments = sendMessageChatArguments;
@@ -12215,6 +12224,10 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
     }
 
     private static VideoEditedInfo createCompressionSettings(String videoPath, long videoOffset) {
+        return createCompressionSettings(videoPath, videoOffset, false);
+    }
+
+    private static VideoEditedInfo createCompressionSettings(String videoPath, long videoOffset, boolean isSavedMessages) {
         int[] params = new int[AnimatedFileInfo.PARAM_NUM_COUNT];
         AnimatedFileNative.getVideoInfo(videoPath, params, videoOffset);
 
@@ -12239,6 +12252,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
         VideoEditedInfo videoEditedInfo = new VideoEditedInfo();
         videoEditedInfo.startTime = -1;
         videoEditedInfo.endTime = -1;
+        videoEditedInfo.originalBitrate = originalBitrate;
         videoEditedInfo.bitrate = bitrate;
         videoEditedInfo.originalPath = videoPath;
         videoEditedInfo.videoOffset = videoOffset;
@@ -12248,6 +12262,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
         videoEditedInfo.resultHeight = videoEditedInfo.originalHeight = params[AnimatedFileInfo.PARAM_NUM_HEIGHT];
         videoEditedInfo.rotationValue = params[AnimatedFileInfo.PARAM_NUM_ROTATION];
         videoEditedInfo.originalDuration = (long) (videoDuration * 1000);
+        videoEditedInfo.fdbSkipConvertForSavedMessages = isSavedMessages;
 
         int compressionsCount;
 
@@ -12268,7 +12283,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
             selectedCompression = compressionsCount;
         }
         boolean needCompress = false;
-        if (new File(videoPath).length() < 1024L * 1024L * 1000L) {
+        if (!isSavedMessages && new File(videoPath).length() < 1024L * 1024L * 1000L) {
             if (selectedCompression != compressionsCount || Math.max(videoEditedInfo.originalWidth, videoEditedInfo.originalHeight) > 1280) {
                 needCompress = true;
                 switch (selectedCompression) {
@@ -12332,7 +12347,14 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
             return;
         }
         new Thread(() -> {
-            final VideoEditedInfo videoEditedInfo = info != null ? info : createCompressionSettings(videoPath, 0);
+            final boolean isSavedMessages = accountInstance != null && dialogId == accountInstance.getUserConfig().getClientUserId();
+            final VideoEditedInfo videoEditedInfo = info != null ? info : createCompressionSettings(videoPath, 0, isSavedMessages);
+            if (videoEditedInfo != null) {
+                if (isSavedMessages) {
+                    videoEditedInfo.fdbSkipConvertForSavedMessages = true;
+                }
+                videoEditedInfo.prewarmDirectPassthroughCheck();
+            }
 
             boolean isEncrypted = DialogObject.isEncryptedDialog(dialogId);
 
@@ -12450,7 +12472,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                         document.size = videoEditedInfo.estimatedSize;
                     } else {
                         if (temp.exists()) {
-                            document.size = (int) temp.length();
+                            document.size = temp.length();
                         }
                         fillVideoAttribute(videoPath, attributeVideo, null);
                     }
@@ -12494,13 +12516,15 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                 if (cover == null && coverPhoto != null) {
                     cover = new ImageLoader.PhotoSizeFromPhoto(coverPhoto);
                 }
-                if (videoEditedInfo != null && videoEditedInfo.needConvert()) {
+                boolean needVideoConvert = videoEditedInfo != null && videoEditedInfo.needConvert();
+                if (needVideoConvert) {
                     String fileName = Integer.MIN_VALUE + "_" + SharedConfig.getLastLocalId() + ".mp4";
                     File cacheFile = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE), fileName);
                     SharedConfig.saveConfig();
                     path = cacheFile.getAbsolutePath();
                 }
 
+                final VideoEditedInfo effectiveEditedInfo = (!needVideoConvert && !isRound && videoEditedInfo != null) ? null : videoEditedInfo;
                 final TLRPC.TL_document videoFinal = document;
                 final String parentFinal = parentObject;
                 final String originalPathFinal = originalPath;
@@ -12521,9 +12545,9 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                         ImageLoader.getInstance().putImageToCache(new BitmapDrawable(thumbFinal), thumbKeyFinal, false);
                     }
                     if (editingMessageObject != null) {
-                        accountInstance.getSendMessagesHelper().editMessage(editingMessageObject, null, videoEditedInfo, videoFinal, finalPath, coverFinal, params, false, hasMediaSpoilers, parentFinal);
+                        accountInstance.getSendMessagesHelper().editMessage(editingMessageObject, null, effectiveEditedInfo, videoFinal, finalPath, coverFinal, params, false, hasMediaSpoilers, parentFinal);
                     } else {
-                        SendMessageParams sendMessageParams = SendMessageParams.of(videoFinal, videoEditedInfo, finalPath, dialogId, replyToMsg, replyToTopMsg, captionFinal, entities, null, params, notify, scheduleDate, scheduleRepeatPeriod, ttl, parentFinal, null, false, hasMediaSpoilers);
+                        SendMessageParams sendMessageParams = SendMessageParams.of(videoFinal, effectiveEditedInfo, finalPath, dialogId, replyToMsg, replyToTopMsg, captionFinal, entities, null, params, notify, scheduleDate, scheduleRepeatPeriod, ttl, parentFinal, null, false, hasMediaSpoilers);
                         sendMessageParams.replyToStoryItem = storyItem;
                         sendMessageParams.replyQuote = quote;
                         sendMessageParams.sendMessageChatArguments = sendMessageChatArguments;

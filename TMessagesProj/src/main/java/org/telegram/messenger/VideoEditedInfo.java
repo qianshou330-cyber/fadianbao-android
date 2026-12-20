@@ -13,6 +13,8 @@ import android.graphics.Canvas;
 import android.graphics.Matrix;
 import android.graphics.PointF;
 import android.graphics.SurfaceTexture;
+import android.media.MediaExtractor;
+import android.media.MediaFormat;
 import android.text.TextUtils;
 import android.view.View;
 
@@ -39,6 +41,7 @@ import java.io.File;
 import java.nio.FloatBuffer;
 import java.util.ArrayList;
 import java.util.Locale;
+import java.util.concurrent.ConcurrentHashMap;
 
 public class VideoEditedInfo {
 
@@ -99,6 +102,12 @@ public class VideoEditedInfo {
     public boolean fromCamera;
 
     public ArrayList<MediaCodecVideoConvertor.MixedSoundInfo> mixedSoundInfos = new ArrayList<>();
+
+    // FaDianBao R20: allow skipping MediaCodec re-encode for unedited standard H.264/AAC MP4s
+    public transient boolean fdbSkipConvertForSavedMessages;
+    private static final int FDB_MAX_DIRECT_MP4_BITRATE = 25_000_000;
+    private static final long FDB_MAX_DIRECT_MP4_BYTES = 500L * 1024L * 1024L;
+    private static final ConcurrentHashMap<String, Boolean> FDB_MP4_CODEC_CACHE = new ConcurrentHashMap<>();
 
     public static class EmojiEntity extends TLRPC.TL_messageEntityCustomEmoji {
 
@@ -743,7 +752,135 @@ public class VideoEditedInfo {
             }
             return !mixedSoundInfos.isEmpty() || mediaEntities != null || paintPath != null || blurPath != null || filterState != null || (cropState != null && !cropState.isEmpty()) || startTime > 0 || endTime != -1 && endTime != estimatedDuration || originalHeight != resultHeight || originalWidth != resultWidth;
         }
-        return !mixedSoundInfos.isEmpty() || mediaEntities != null || paintPath != null || blurPath != null || filterState != null || cropState != null || !roundVideo || startTime > 0 || endTime != -1 && endTime != estimatedDuration;
+        if (roundVideo) {
+            return !mixedSoundInfos.isEmpty() || mediaEntities != null || paintPath != null || blurPath != null || filterState != null || cropState != null || startTime > 0 || endTime != -1 && endTime != estimatedDuration;
+        }
+        return !canSkipConvertForStandardMp4();
+    }
+
+    /**
+     * Pre-warms the MediaExtractor H.264/AAC MP4 codec check on a background thread so
+     * subsequent needConvert() calls on the UI thread hit the static cache in O(1).
+     */
+    public void prewarmDirectPassthroughCheck() {
+        if (canSkipConvertBasicChecks() && originalPath != null) {
+            isStandardH264AacMp4(originalPath);
+        }
+    }
+
+    private boolean canSkipConvertBasicChecks() {
+        if (isStory || roundVideo || isPhoto || isSticker || muted || notReadyYet || forceFragmenting) {
+            return false;
+        }
+        if (avatarStartTime >= 0 || videoOffset > 0 || wallpaperPeerId != Long.MIN_VALUE) {
+            return false;
+        }
+        if (startTime > 0 || endTime > 0) {
+            return false;
+        }
+        if (rotationValue != 0 || volume != 1f) {
+            return false;
+        }
+        if (cropState != null || filterState != null || paintPath != null || blurPath != null
+                || messagePath != null || messageVideoMaskPath != null || backgroundPath != null
+                || gradientTopColor != null || gradientBottomColor != null || hdrInfo != null
+                || collage != null || (collageParts != null && !collageParts.isEmpty())) {
+            return false;
+        }
+        if (mediaEntities != null && !mediaEntities.isEmpty()) {
+            return false;
+        }
+        if (mixedSoundInfos != null && !mixedSoundInfos.isEmpty()) {
+            return false;
+        }
+        if (originalWidth <= 0 || originalHeight <= 0 || originalWidth != resultWidth || originalHeight != resultHeight) {
+            return false;
+        }
+        if (!fdbSkipConvertForSavedMessages) {
+            int effectiveBitrate = originalBitrate > 0 ? originalBitrate : bitrate;
+            if (effectiveBitrate > FDB_MAX_DIRECT_MP4_BITRATE) {
+                return false;
+            }
+        }
+        return originalPath != null && originalPath.toLowerCase(Locale.US).endsWith(".mp4");
+    }
+
+    private boolean canSkipConvertForStandardMp4() {
+        if (!canSkipConvertBasicChecks()) {
+            return false;
+        }
+        return isStandardH264AacMp4(originalPath);
+    }
+
+    public static boolean isStandardH264AacMp4(String path) {
+        if (TextUtils.isEmpty(path) || !path.toLowerCase(Locale.US).endsWith(".mp4")) {
+            return false;
+        }
+        File file = new File(path);
+        if (!file.exists() || !file.isFile()) {
+            return false;
+        }
+        long len = file.length();
+        if (len <= 0L || len > FDB_MAX_DIRECT_MP4_BYTES) {
+            return false;
+        }
+        String cacheKey = path + "|" + len + "|" + file.lastModified();
+        Boolean cached = FDB_MP4_CODEC_CACHE.get(cacheKey);
+        if (cached != null) {
+            return cached;
+        }
+        boolean ok = false;
+        MediaExtractor extractor = null;
+        try {
+            extractor = new MediaExtractor();
+            extractor.setDataSource(path);
+            int trackCount = extractor.getTrackCount();
+            int videoTracks = 0;
+            int audioTracks = 0;
+            boolean unsupported = false;
+            for (int i = 0; i < trackCount; i++) {
+                MediaFormat format = extractor.getTrackFormat(i);
+                String mime = format != null ? format.getString(MediaFormat.KEY_MIME) : null;
+                if (mime == null) {
+                    unsupported = true;
+                    break;
+                }
+                String lower = mime.toLowerCase(Locale.US);
+                if (lower.startsWith("video/")) {
+                    if ("video/avc".equals(lower)) {
+                        videoTracks++;
+                    } else {
+                        unsupported = true;
+                        break;
+                    }
+                } else if (lower.startsWith("audio/")) {
+                    if ("audio/mp4a-latm".equals(lower)) {
+                        audioTracks++;
+                    } else {
+                        unsupported = true;
+                        break;
+                    }
+                }
+            }
+            ok = !unsupported && videoTracks == 1 && audioTracks <= 1;
+        } catch (Throwable e) {
+            if (BuildVars.LOGS_ENABLED) {
+                FileLog.d("VideoEditedInfo: MediaExtractor probe failed: " + e.getMessage());
+            }
+            ok = false;
+        } finally {
+            if (extractor != null) {
+                try {
+                    extractor.release();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        if (FDB_MP4_CODEC_CACHE.size() >= 128) {
+            FDB_MP4_CODEC_CACHE.clear();
+        }
+        FDB_MP4_CODEC_CACHE.put(cacheKey, ok);
+        return ok;
     }
 
     public boolean canAutoPlaySourceVideo() {

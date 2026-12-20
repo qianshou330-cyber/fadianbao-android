@@ -210,6 +210,7 @@ public class FileLoader extends BaseController {
     private final LinkedList<FileUploadOperation> uploadSmallOperationQueue = new LinkedList<>();
     private final ConcurrentHashMap<String, FileUploadOperation> uploadOperationPaths = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, FileUploadOperation> uploadOperationPathsEnc = new ConcurrentHashMap<>();
+    private static final int maxUploadBigOperationsCount = 2;
     private int currentUploadOperationsCount = 0;
     private int currentUploadSmallOperationsCount = 0;
 
@@ -457,8 +458,8 @@ public class FileLoader extends BaseController {
                                 }
                             }
                         } else {
-                            currentUploadOperationsCount--;
-                            if (currentUploadOperationsCount < 1) {
+                            currentUploadOperationsCount = Math.max(0, currentUploadOperationsCount - 1);
+                            if (currentUploadOperationsCount < maxUploadBigOperationsCount) {
                                 FileUploadOperation operation12 = uploadOperationQueue.poll();
                                 if (operation12 != null) {
                                     currentUploadOperationsCount++;
@@ -493,8 +494,8 @@ public class FileLoader extends BaseController {
                                 }
                             }
                         } else {
-                            currentUploadOperationsCount--;
-                            if (currentUploadOperationsCount < 1) {
+                            currentUploadOperationsCount = Math.max(0, currentUploadOperationsCount - 1);
+                            if (currentUploadOperationsCount < maxUploadBigOperationsCount) {
                                 FileUploadOperation operation1 = uploadOperationQueue.poll();
                                 if (operation1 != null) {
                                     currentUploadOperationsCount++;
@@ -520,7 +521,7 @@ public class FileLoader extends BaseController {
                     uploadSmallOperationQueue.add(operation);
                 }
             } else {
-                if (currentUploadOperationsCount < 1) {
+                if (currentUploadOperationsCount < maxUploadBigOperationsCount) {
                     currentUploadOperationsCount++;
                     operation.start();
                 } else {
