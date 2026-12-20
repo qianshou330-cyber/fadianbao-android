@@ -1559,8 +1559,7 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
                     });
                 });
             }
-            if (onVerifiedAge == null && (props.fullscreen || !props.compact)) {
-                props.fullscreen = true;
+            if (props.fullscreen) {
                 setFullscreen(true, false);
             }
         }
@@ -2033,8 +2032,7 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
             sameOrigin = resultUrl.same_origin;
             fullsize = resultUrl.fullsize;
             if (!fromTab) {
-                boolean wantFullscreen = resultUrl.fullscreen || (onVerifiedAge == null && requestProps != null && (requestProps.fullscreen || !requestProps.compact));
-                setFullscreen(wantFullscreen, false);
+                setFullscreen(resultUrl.fullscreen, !fromTab);
             }
         } else if (requestProps.response instanceof TLRPC.TL_appWebViewResultUrl) { // deprecated
             TLRPC.TL_appWebViewResultUrl result = (TLRPC.TL_appWebViewResultUrl) requestProps.response;
