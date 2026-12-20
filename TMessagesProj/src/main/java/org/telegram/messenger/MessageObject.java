@@ -3717,25 +3717,134 @@ public class MessageObject {
     }
 
     private boolean spoiledLoginCode = false;
-    private static Pattern loginCodePattern;
-    public void spoilLoginCode() { // spoil login code from +42777
-        if (!spoiledLoginCode && messageText != null && messageOwner != null && messageOwner.entities != null && messageOwner.from_id instanceof TLRPC.TL_peerUser && (messageOwner.from_id.user_id == 777000 || messageOwner.from_id.user_id == UserObject.VERIFY)) {
-            if (loginCodePattern == null) {
-                loginCodePattern = Pattern.compile("[\\d\\-]{5,8}");
-            }
-            try {
-                Matcher matcher = loginCodePattern.matcher(messageText);
-                if (matcher.find()) {
-                    TLRPC.TL_messageEntitySpoiler spoiler = new TLRPC.TL_messageEntitySpoiler();
-                    spoiler.offset = matcher.start();
-                    spoiler.length = matcher.end() - spoiler.offset;
-                    messageOwner.entities.add(spoiler);
-                }
-            } catch (Exception e) {
-                FileLog.e(e, false);
-            }
-            spoiledLoginCode = true;
+    private boolean loginCodeChecked = false;
+    private static Pattern loginCodeKeywordPattern;
+    private static Pattern loginCodeFallbackPattern;
+    private static Pattern loginCodeIgnorePrefixPattern;
+
+    private static boolean isLikelyDate8Digits(String digits) {
+        if (digits == null || digits.length() != 8) {
+            return false;
         }
+        int year = (digits.charAt(0) - '0') * 1000
+                + (digits.charAt(1) - '0') * 100
+                + (digits.charAt(2) - '0') * 10
+                + (digits.charAt(3) - '0');
+        int month = (digits.charAt(4) - '0') * 10 + (digits.charAt(5) - '0');
+        int day = (digits.charAt(6) - '0') * 10 + (digits.charAt(7) - '0');
+        return year >= 1970 && year <= 2099 && month >= 1 && month <= 12 && day >= 1 && day <= 31;
+    }
+
+    private boolean isLoginCodeServiceMessage() {
+        if (messageOwner == null) {
+            return false;
+        }
+        if (messageOwner.from_id instanceof TLRPC.TL_peerUser) {
+            long fromUserId = messageOwner.from_id.user_id;
+            return fromUserId == 777000L || fromUserId == UserObject.VERIFY;
+        }
+        if (!isOutOwner()) {
+            long did = getDialogId();
+            if (did == 777000L || did == UserObject.VERIFY) {
+                return true;
+            }
+            if (messageOwner.peer_id instanceof TLRPC.TL_peerUser) {
+                long peerUserId = messageOwner.peer_id.user_id;
+                return peerUserId == 777000L || peerUserId == UserObject.VERIFY;
+            }
+        }
+        return false;
+    }
+
+    public void spoilLoginCode() { // spoil login code from 777000 / +42777
+        if (loginCodeChecked || messageOwner == null) {
+            return;
+        }
+        if (!isLoginCodeServiceMessage()) {
+            loginCodeChecked = true;
+            return;
+        }
+        String rawText = !TextUtils.isEmpty(messageOwner.message)
+                ? messageOwner.message
+                : (messageText != null ? messageText.toString() : null);
+        if (TextUtils.isEmpty(rawText)) {
+            loginCodeChecked = true;
+            return;
+        }
+        if (loginCodeKeywordPattern == null) {
+            loginCodeKeywordPattern = Pattern.compile(
+                    "(?:验证码|登录码|校验码|动态码|安全码|确认码|login\\s*code|verification\\s*code|confirmation\\s*code|passcode|otp|\\bcode\\b)"
+                            + "(?:[\\s:：是为,，\\(\\)\\[\\]【】*`\"'“”]|is){0,12}?"
+                            + "(?<!\\d)(\\d{5,8}|\\d{3}-\\d{3}|\\d{4}-\\d{4})(?!\\d)",
+                    Pattern.CASE_INSENSITIVE
+            );
+        }
+        if (loginCodeFallbackPattern == null) {
+            loginCodeFallbackPattern = Pattern.compile("(?<![\\d+\\-/.#])(\\d{5,8})(?![\\d\\-/.])");
+        }
+        if (loginCodeIgnorePrefixPattern == null) {
+            loginCodeIgnorePrefixPattern = Pattern.compile(
+                    "(?:编号|单号|订单号?|手机号?|电话|账号|端口|id|no\\.?|order|phone|tel|port)[\\s:：#为是]*$",
+                    Pattern.CASE_INSENSITIVE
+            );
+        }
+        try {
+            int matchStart = -1;
+            int matchEnd = -1;
+            Matcher kwMatcher = loginCodeKeywordPattern.matcher(rawText);
+            if (kwMatcher.find()) {
+                matchStart = kwMatcher.start(1);
+                matchEnd = kwMatcher.end(1);
+            } else {
+                Matcher fbMatcher = loginCodeFallbackPattern.matcher(rawText);
+                while (fbMatcher.find()) {
+                    String candidate = fbMatcher.group(1);
+                    if (candidate == null || "777000".equals(candidate) || "42777".equals(candidate)) {
+                        continue;
+                    }
+                    if (isLikelyDate8Digits(candidate)) {
+                        continue;
+                    }
+                    int start = fbMatcher.start(1);
+                    String prefix = rawText.substring(Math.max(0, start - 16), start);
+                    if (loginCodeIgnorePrefixPattern.matcher(prefix).find()) {
+                        continue;
+                    }
+                    matchStart = start;
+                    matchEnd = fbMatcher.end(1);
+                    break;
+                }
+            }
+            if (matchStart >= 0 && matchEnd > matchStart) {
+                synchronized (messageOwner) {
+                    if (messageOwner.entities == null) {
+                        messageOwner.entities = new ArrayList<>();
+                    }
+                    boolean hasOverlappingSpoiler = false;
+                    for (int i = 0; i < messageOwner.entities.size(); i++) {
+                        TLRPC.MessageEntity entity = messageOwner.entities.get(i);
+                        if (entity instanceof TLRPC.TL_messageEntitySpoiler) {
+                            int eStart = entity.offset;
+                            int eEnd = entity.offset + entity.length;
+                            if (eStart < matchEnd && eEnd > matchStart) {
+                                hasOverlappingSpoiler = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (!hasOverlappingSpoiler) {
+                        TLRPC.TL_messageEntitySpoiler spoiler = new TLRPC.TL_messageEntitySpoiler();
+                        spoiler.offset = matchStart;
+                        spoiler.length = matchEnd - matchStart;
+                        messageOwner.entities.add(spoiler);
+                    }
+                }
+                spoiledLoginCode = true;
+            }
+        } catch (Exception e) {
+            FileLog.e(e, false);
+        }
+        loginCodeChecked = true;
     }
 
     public boolean didSpoilLoginCode() {

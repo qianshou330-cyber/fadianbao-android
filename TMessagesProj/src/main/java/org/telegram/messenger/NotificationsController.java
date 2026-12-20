@@ -2544,19 +2544,23 @@ public class NotificationsController extends BaseController implements Notificat
         if (messageObject == null || messageObject.messageOwner == null) {
             return null;
         }
+        messageObject.spoilLoginCode();
         String text = messageObject.messageOwner.message;
-        if (text == null || messageObject.messageOwner.entities == null) {
+        if (text == null) {
             return null;
         }
-        StringBuilder stringBuilder = new StringBuilder(text);
-        if (messageObject != null && messageObject.didSpoilLoginCode()) {
-            return stringBuilder.toString();
+        if (messageObject.messageOwner.entities == null || messageObject.messageOwner.entities.isEmpty()) {
+            return text;
         }
+        StringBuilder stringBuilder = new StringBuilder(text);
+        int textLen = stringBuilder.length();
         for (int i = 0; i < messageObject.messageOwner.entities.size(); i++) {
             if (messageObject.messageOwner.entities.get(i) instanceof TLRPC.TL_messageEntitySpoiler) {
                 TLRPC.TL_messageEntitySpoiler spoiler = (TLRPC.TL_messageEntitySpoiler) messageObject.messageOwner.entities.get(i);
-                for (int j = 0; j < spoiler.length; j++) {
-                    stringBuilder.setCharAt(spoiler.offset + j, spoilerChars[j % spoilerChars.length]);
+                int start = Math.max(0, spoiler.offset);
+                int end = Math.min(textLen, spoiler.offset + spoiler.length);
+                for (int j = start; j < end; j++) {
+                    stringBuilder.setCharAt(j, spoilerChars[(j - start) % spoilerChars.length]);
                 }
             }
         }
@@ -2603,7 +2607,8 @@ public class NotificationsController extends BaseController implements Notificat
                 }
             }
             text[0] = true;
-            return (String) messageObject.messageText;
+            String masked = replaceSpoilers(messageObject);
+            return masked != null ? masked : (messageObject.messageText != null ? messageObject.messageText.toString() : "");
         }
         long selfUsedId = getUserConfig().getClientUserId();
         if (fromId == 0) {
@@ -2726,7 +2731,8 @@ public class NotificationsController extends BaseController implements Notificat
                         if (messageObject.isMediaEmpty()) {
                             if (!shortMessage) {
                                 if (!TextUtils.isEmpty(messageObject.messageOwner.message)) {
-                                    msg = LocaleController.formatString(R.string.NotificationMessageText, name, messageObject.messageOwner.message);
+                                    String maskedMsg = replaceSpoilers(messageObject);
+                                    msg = LocaleController.formatString(R.string.NotificationMessageText, name, maskedMsg != null ? maskedMsg : messageObject.messageOwner.message);
                                     text[0] = true;
                                 } else {
                                     msg = LocaleController.formatString(R.string.NotificationMessageNoText, name);

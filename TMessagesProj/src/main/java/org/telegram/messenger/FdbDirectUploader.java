@@ -20,6 +20,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
@@ -132,13 +133,18 @@ public final class FdbDirectUploader {
     private final int concurrency;
     private final Callback callback;
 
+    private static final int MAX_NETWORK_RESET_RETRIES = 2;
+    private static final long NETWORK_RESET_RETRY_DELAY_MS = 250L;
+
     private final AtomicBoolean started = new AtomicBoolean(false);
     private final AtomicBoolean cancelled = new AtomicBoolean(false);
     private final AtomicBoolean terminalEmitted = new AtomicBoolean(false);
+    private final AtomicInteger networkEpoch = new AtomicInteger(0);
     private final AtomicReference<String> activeUploadId = new AtomicReference<>(null);
     private final AtomicReference<Future<?>> orchestratorFuture = new AtomicReference<>(null);
-    private final Set<HttpURLConnection> activeConnections = Collections.newSetFromMap(new ConcurrentHashMap<>());
-    private final Set<Future<?>> activeWorkerFutures = Collections.newSetFromMap(new ConcurrentHashMap<>());
+    private final Object connectionsLock = new Object();
+    private final Set<HttpURLConnection> activeConnections = new HashSet<>();
+    private final Set<Future<?>> activeWorkerFutures = new HashSet<>();
 
     private final AtomicLong inFlightAndDoneBytes = new AtomicLong(0L);
     private final AtomicLong maxReportedBytes = new AtomicLong(0L);
@@ -246,25 +252,88 @@ public final class FdbDirectUploader {
         }
     }
 
+    private void registerConnection(HttpURLConnection conn, Set<HttpURLConnection> sessionConns, AtomicBoolean sessionFailed) throws IOException {
+        synchronized (connectionsLock) {
+            if (cancelled.get() || (sessionFailed != null && sessionFailed.get())) {
+                throw new IOException("aborted");
+            }
+            activeConnections.add(conn);
+            if (sessionConns != null) {
+                sessionConns.add(conn);
+            }
+        }
+    }
+
+    private void unregisterConnection(HttpURLConnection conn, Set<HttpURLConnection> sessionConns) {
+        synchronized (connectionsLock) {
+            activeConnections.remove(conn);
+            if (sessionConns != null) {
+                sessionConns.remove(conn);
+            }
+        }
+    }
+
+    /**
+     * Proactively disconnects in-flight zombie HTTP sockets when network connectivity changes
+     * (e.g. Wi-Fi <-> Cellular) so blocked workers abort quickly and resume on the new interface.
+     */
+    public void onNetworkChanged() {
+        if (cancelled.get() || terminalEmitted.get()) {
+            return;
+        }
+        networkEpoch.incrementAndGet();
+        final List<HttpURLConnection> connsSnapshot;
+        synchronized (connectionsLock) {
+            if (activeConnections.isEmpty()) {
+                return;
+            }
+            connsSnapshot = new ArrayList<>(activeConnections);
+            activeConnections.clear();
+        }
+        try {
+            ABORT_EXECUTOR.submit(() -> {
+                for (HttpURLConnection conn : connsSnapshot) {
+                    try {
+                        conn.disconnect();
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+        } catch (Throwable ignored) {
+            for (HttpURLConnection conn : connsSnapshot) {
+                try {
+                    conn.disconnect();
+                } catch (Throwable ignored2) {
+                }
+            }
+        }
+    }
+
     public void cancel() {
         if (!cancelled.compareAndSet(false, true)) {
             return;
         }
         terminalEmitted.set(true);
-        for (HttpURLConnection conn : activeConnections) {
+        final List<HttpURLConnection> connsSnapshot;
+        final List<Future<?>> workersSnapshot;
+        synchronized (connectionsLock) {
+            connsSnapshot = new ArrayList<>(activeConnections);
+            activeConnections.clear();
+            workersSnapshot = new ArrayList<>(activeWorkerFutures);
+            activeWorkerFutures.clear();
+        }
+        for (HttpURLConnection conn : connsSnapshot) {
             try {
                 conn.disconnect();
             } catch (Throwable ignored) {
             }
         }
-        activeConnections.clear();
-        for (Future<?> f : activeWorkerFutures) {
+        for (Future<?> f : workersSnapshot) {
             try {
                 f.cancel(true);
             } catch (Throwable ignored) {
             }
         }
-        activeWorkerFutures.clear();
         Future<?> orch = orchestratorFuture.getAndSet(null);
         if (orch != null) {
             try {
@@ -420,7 +489,7 @@ public final class FdbDirectUploader {
         final AtomicBoolean sessionFailed = new AtomicBoolean(false);
         final AtomicReference<String> sessionErrorReason = new AtomicReference<>(null);
         final Object presignLock = new Object();
-        final Set<HttpURLConnection> sessionConns = Collections.newSetFromMap(new ConcurrentHashMap<>());
+        final Set<HttpURLConnection> sessionConns = new HashSet<>();
 
         int workerCount = Math.max(1, Math.min(concurrency, totalParts));
         List<Future<?>> workerFutures = new ArrayList<>(workerCount);
@@ -470,9 +539,14 @@ public final class FdbDirectUploader {
                         } catch (Throwable partErr) {
                             if (!cancelled.get()) {
                                 sessionErrorReason.compareAndSet(null, "part_" + partNum + ":" + safeErr(partErr));
-                                sessionFailed.set(true);
+                                List<HttpURLConnection> siblingConns;
+                                synchronized (connectionsLock) {
+                                    sessionFailed.set(true);
+                                    siblingConns = new ArrayList<>(sessionConns);
+                                    sessionConns.clear();
+                                }
                                 // Abort any sibling in-flight requests in this session quickly
-                                for (HttpURLConnection sc : sessionConns) {
+                                for (HttpURLConnection sc : siblingConns) {
                                     try {
                                         sc.disconnect();
                                     } catch (Throwable ignored) {
@@ -496,9 +570,14 @@ public final class FdbDirectUploader {
                     }
                 }
             };
-            Future<?> f = PART_EXECUTOR.submit(workerTask);
-            workerFutures.add(f);
-            activeWorkerFutures.add(f);
+            synchronized (connectionsLock) {
+                if (cancelled.get() || sessionFailed.get()) {
+                    break;
+                }
+                Future<?> f = PART_EXECUTOR.submit(workerTask);
+                workerFutures.add(f);
+                activeWorkerFutures.add(f);
+            }
         }
 
         for (Future<?> f : workerFutures) {
@@ -513,10 +592,14 @@ public final class FdbDirectUploader {
                 sessionErrorReason.compareAndSet(null, "worker_exec:" + safeErr(ee.getCause() != null ? ee.getCause() : ee));
                 sessionFailed.set(true);
             } finally {
-                activeWorkerFutures.remove(f);
+                synchronized (connectionsLock) {
+                    activeWorkerFutures.remove(f);
+                }
             }
         }
-        sessionConns.clear();
+        synchronized (connectionsLock) {
+            sessionConns.clear();
+        }
 
         if (cancelled.get()) {
             if (activeUploadId.compareAndSet(uploadId, null)) {
@@ -601,6 +684,7 @@ public final class FdbDirectUploader {
         boolean refreshedAfter403 = false;
         IOException lastErr = null;
         int maxRetries = RETRY_BACKOFF_MS.length;
+        int networkResetRetries = 0;
         for (int attempt = 0; attempt <= maxRetries; attempt++) {
             if (cancelled.get() || sessionFailed.get()) {
                 throw new IOException("aborted");
@@ -612,11 +696,12 @@ public final class FdbDirectUploader {
                     throw new IOException("aborted");
                 }
             }
-            String putUrl = getOrFetchPresignedUrl(uploadId, partNum, totalParts, presignedUrls, presignLock, false);
-            if (TextUtils.isEmpty(putUrl)) {
-                throw new PartUploadException("missing presigned url for part " + partNum, 0, true);
-            }
+            int epochBefore = networkEpoch.get();
             try {
+                String putUrl = getOrFetchPresignedUrl(uploadId, partNum, totalParts, presignedUrls, presignLock, false);
+                if (TextUtils.isEmpty(putUrl)) {
+                    throw new PartUploadException("missing presigned url for part " + partNum, 0, true);
+                }
                 return putPartToOss(raf, ioBuf, putUrl, offset, chunkLen, partContentType, sessionFailed, sessionConns);
             } catch (PartUploadException pue) {
                 lastErr = pue;
@@ -637,6 +722,14 @@ public final class FdbDirectUploader {
                 }
             } catch (IOException ioe) {
                 lastErr = ioe;
+                if (!cancelled.get() && !sessionFailed.get()
+                        && epochBefore != networkEpoch.get()
+                        && networkResetRetries < MAX_NETWORK_RESET_RETRIES) {
+                    networkResetRetries++;
+                    sleepInterruptibly(NETWORK_RESET_RETRY_DELAY_MS);
+                    attempt--;
+                    continue;
+                }
                 if (completedPartsCount.get() == 0 && attempt >= 1) {
                     throw ioe;
                 }
@@ -664,6 +757,7 @@ public final class FdbDirectUploader {
         }
 
         IOException lastErr = null;
+        int networkResetRetries = 0;
         for (int attempt = 0; attempt <= RETRY_BACKOFF_MS.length; attempt++) {
             if (cancelled.get() || sessionFailed.get()) {
                 throw new IOException("aborted");
@@ -675,6 +769,7 @@ public final class FdbDirectUploader {
                     throw new IOException("aborted");
                 }
             }
+            int epochBefore = networkEpoch.get();
             try {
                 return putPartToCdn(raf, ioBuf, putUrl, offset, chunkLen, sessionFailed, sessionConns);
             } catch (PartUploadException pue) {
@@ -684,6 +779,14 @@ public final class FdbDirectUploader {
                 }
             } catch (IOException ioe) {
                 lastErr = ioe;
+                if (!cancelled.get() && !sessionFailed.get()
+                        && epochBefore != networkEpoch.get()
+                        && networkResetRetries < MAX_NETWORK_RESET_RETRIES) {
+                    networkResetRetries++;
+                    sleepInterruptibly(NETWORK_RESET_RETRY_DELAY_MS);
+                    attempt--;
+                    continue;
+                }
             }
         }
         throw lastErr != null ? lastErr : new IOException("cdn_part_failed_" + partNum);
@@ -708,13 +811,15 @@ public final class FdbDirectUploader {
         long[] bytesAccounted = new long[1];
         boolean succeeded = false;
         try {
+            if (cancelled.get() || (sessionFailed != null && sessionFailed.get())) {
+                throw new IOException("aborted");
+            }
             conn = openHttpsConnection(presignedUrl, "PUT", CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", partContentType);
             conn.setFixedLengthStreamingMode(chunkLen);
 
-            activeConnections.add(conn);
-            sessionConns.add(conn);
+            registerConnection(conn, sessionConns, sessionFailed);
 
             streamChunkToConnection(raf, ioBuf, conn, offset, chunkLen, sessionFailed, bytesAccounted);
             int code = conn.getResponseCode();
@@ -738,8 +843,7 @@ public final class FdbDirectUploader {
                 rollbackProgressBytes(bytesAccounted[0]);
             }
             if (conn != null) {
-                activeConnections.remove(conn);
-                sessionConns.remove(conn);
+                unregisterConnection(conn, sessionConns);
                 if (!succeeded) {
                     try {
                         conn.disconnect();
@@ -766,14 +870,16 @@ public final class FdbDirectUploader {
         long[] bytesAccounted = new long[1];
         boolean succeeded = false;
         try {
+            if (cancelled.get() || (sessionFailed != null && sessionFailed.get())) {
+                throw new IOException("aborted");
+            }
             conn = openHttpsConnection(partUrl, "PUT", CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/octet-stream");
             conn.setRequestProperty("X-Fdb-Upload-Token", uploadToken);
             conn.setFixedLengthStreamingMode(chunkLen);
 
-            activeConnections.add(conn);
-            sessionConns.add(conn);
+            registerConnection(conn, sessionConns, sessionFailed);
 
             streamChunkToConnection(raf, ioBuf, conn, offset, chunkLen, sessionFailed, bytesAccounted);
             int code = conn.getResponseCode();
@@ -804,8 +910,7 @@ public final class FdbDirectUploader {
                 rollbackProgressBytes(bytesAccounted[0]);
             }
             if (conn != null) {
-                activeConnections.remove(conn);
-                sessionConns.remove(conn);
+                unregisterConnection(conn, sessionConns);
                 if (!succeeded) {
                     try {
                         conn.disconnect();
@@ -918,43 +1023,60 @@ public final class FdbDirectUploader {
 
     private JSONObject postControlJson(String urlStr, JSONObject payload, int connectTimeoutMs, int readTimeoutMs) throws IOException {
         byte[] bodyBytes = payload.toString().getBytes(StandardCharsets.UTF_8);
-        HttpURLConnection conn = null;
-        boolean ok = false;
-        try {
-            conn = openHttpsConnection(urlStr, "POST", connectTimeoutMs, readTimeoutMs);
-            conn.setDoOutput(true);
-            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            conn.setRequestProperty("Accept", "application/json");
-            conn.setRequestProperty("X-Fdb-Upload-Token", uploadToken);
-            conn.setFixedLengthStreamingMode(bodyBytes.length);
+        IOException lastErr = null;
+        for (int netAttempt = 0; netAttempt <= 1; netAttempt++) {
+            if (cancelled.get()) {
+                throw new IOException("aborted");
+            }
+            int epochBefore = networkEpoch.get();
+            HttpURLConnection conn = null;
+            boolean ok = false;
+            try {
+                conn = openHttpsConnection(urlStr, "POST", connectTimeoutMs, readTimeoutMs);
+                conn.setDoOutput(true);
+                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                conn.setRequestProperty("Accept", "application/json");
+                conn.setRequestProperty("X-Fdb-Upload-Token", uploadToken);
+                conn.setFixedLengthStreamingMode(bodyBytes.length);
 
-            activeConnections.add(conn);
-            try (OutputStream os = conn.getOutputStream()) {
-                os.write(bodyBytes);
-                os.flush();
-            }
-            int code = conn.getResponseCode();
-            String respBody = readResponseBody(conn, code >= 200 && code < 300);
-            if (code >= 200 && code < 300) {
-                ok = true;
-                try {
-                    return TextUtils.isEmpty(respBody) ? new JSONObject() : new JSONObject(respBody);
-                } catch (Throwable parseErr) {
-                    throw new IOException("invalid_json_response");
+                registerConnection(conn, null, null);
+                try (OutputStream os = conn.getOutputStream()) {
+                    os.write(bodyBytes);
+                    os.flush();
                 }
-            }
-            throw new PartUploadException("HTTP " + code + " on " + sanitizeUrlForLog(urlStr), code, true);
-        } finally {
-            if (conn != null) {
-                activeConnections.remove(conn);
-                if (!ok) {
+                int code = conn.getResponseCode();
+                String respBody = readResponseBody(conn, code >= 200 && code < 300);
+                if (code >= 200 && code < 300) {
+                    ok = true;
                     try {
-                        conn.disconnect();
-                    } catch (Throwable ignored) {
+                        return TextUtils.isEmpty(respBody) ? new JSONObject() : new JSONObject(respBody);
+                    } catch (Throwable parseErr) {
+                        throw new IOException("invalid_json_response");
+                    }
+                }
+                throw new PartUploadException("HTTP " + code + " on " + sanitizeUrlForLog(urlStr), code, true);
+            } catch (PartUploadException pue) {
+                throw pue;
+            } catch (IOException ioe) {
+                lastErr = ioe;
+                if (!cancelled.get() && epochBefore != networkEpoch.get() && netAttempt == 0) {
+                    sleepInterruptibly(NETWORK_RESET_RETRY_DELAY_MS);
+                    continue;
+                }
+                throw ioe;
+            } finally {
+                if (conn != null) {
+                    unregisterConnection(conn, null);
+                    if (!ok) {
+                        try {
+                            conn.disconnect();
+                        } catch (Throwable ignored) {
+                        }
                     }
                 }
             }
         }
+        throw lastErr != null ? lastErr : new IOException("control_request_failed");
     }
 
     private void sendAbortAsync(final String uploadId) {

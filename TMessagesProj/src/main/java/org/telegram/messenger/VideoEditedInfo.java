@@ -13,8 +13,12 @@ import android.graphics.Canvas;
 import android.graphics.Matrix;
 import android.graphics.PointF;
 import android.graphics.SurfaceTexture;
+import android.media.MediaCodecInfo;
 import android.media.MediaExtractor;
 import android.media.MediaFormat;
+import android.media.MediaMetadataRetriever;
+import android.os.Build;
+import android.os.Looper;
 import android.text.TextUtils;
 import android.view.View;
 
@@ -38,7 +42,10 @@ import org.telegram.ui.Stories.recorder.StoryEntry;
 import org.telegram.ui.Stories.recorder.Weather;
 
 import java.io.File;
+import java.io.RandomAccessFile;
+import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Locale;
 import java.util.concurrent.ConcurrentHashMap;
@@ -103,11 +110,14 @@ public class VideoEditedInfo {
 
     public ArrayList<MediaCodecVideoConvertor.MixedSoundInfo> mixedSoundInfos = new ArrayList<>();
 
-    // FaDianBao R20: allow skipping MediaCodec re-encode for unedited standard H.264/AAC MP4s
+    // FaDianBao R20/R22: allow skipping MediaCodec re-encode for unedited FastStart 8-bit SDR H.264/AAC MP4s
     public transient boolean fdbSkipConvertForSavedMessages;
+    private transient volatile int fdbDirectPassthroughState = -1;
+    private transient volatile String fdbDirectPassthroughPath;
     private static final int FDB_MAX_DIRECT_MP4_BITRATE = 25_000_000;
     private static final long FDB_MAX_DIRECT_MP4_BYTES = 500L * 1024L * 1024L;
     private static final ConcurrentHashMap<String, Boolean> FDB_MP4_CODEC_CACHE = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, Boolean> FDB_MP4_PATH_FAST_CACHE = new ConcurrentHashMap<>();
 
     public static class EmojiEntity extends TLRPC.TL_messageEntityCustomEmoji {
 
@@ -758,13 +768,26 @@ public class VideoEditedInfo {
         return !canSkipConvertForStandardMp4();
     }
 
+    private static boolean isMainThread() {
+        return Looper.myLooper() == Looper.getMainLooper();
+    }
+
     /**
-     * Pre-warms the MediaExtractor H.264/AAC MP4 codec check on a background thread so
-     * subsequent needConvert() calls on the UI thread hit the static cache in O(1).
+     * Pre-warms the MediaExtractor/FastStart H.264/AAC MP4 check on a background thread so
+     * subsequent needConvert() calls on the UI thread hit the in-memory cache in O(1) with zero IO.
      */
     public void prewarmDirectPassthroughCheck() {
-        if (canSkipConvertBasicChecks() && originalPath != null) {
-            isStandardH264AacMp4(originalPath);
+        if (isMainThread()) {
+            return;
+        }
+        String path = originalPath;
+        if (canSkipConvertBasicChecks() && path != null) {
+            boolean ok = isStandardH264AacMp4Internal(path);
+            fdbDirectPassthroughPath = path;
+            fdbDirectPassthroughState = ok ? 1 : 0;
+        } else {
+            fdbDirectPassthroughPath = path;
+            fdbDirectPassthroughState = 0;
         }
     }
 
@@ -778,7 +801,8 @@ public class VideoEditedInfo {
         if (startTime > 0 || endTime > 0) {
             return false;
         }
-        if (rotationValue != 0 || volume != 1f) {
+        int normalizedRotation = ((rotationValue % 360) + 360) % 360;
+        if (normalizedRotation != 0 || volume != 1f) {
             return false;
         }
         if (cropState != null || filterState != null || paintPath != null || blurPath != null
@@ -809,10 +833,215 @@ public class VideoEditedInfo {
         if (!canSkipConvertBasicChecks()) {
             return false;
         }
-        return isStandardH264AacMp4(originalPath);
+        String path = originalPath;
+        if (TextUtils.equals(path, fdbDirectPassthroughPath) && fdbDirectPassthroughState >= 0) {
+            return fdbDirectPassthroughState == 1;
+        }
+        if (isMainThread()) {
+            // Never perform MediaExtractor, MediaMetadataRetriever, or file stat IO synchronously on the main thread.
+            Boolean fastCached = path != null ? FDB_MP4_PATH_FAST_CACHE.get(path) : null;
+            return Boolean.TRUE.equals(fastCached);
+        }
+        boolean ok = isStandardH264AacMp4Internal(path);
+        fdbDirectPassthroughPath = path;
+        fdbDirectPassthroughState = ok ? 1 : 0;
+        return ok;
     }
 
     public static boolean isStandardH264AacMp4(String path) {
+        if (TextUtils.isEmpty(path) || !path.toLowerCase(Locale.US).endsWith(".mp4")) {
+            return false;
+        }
+        if (isMainThread()) {
+            Boolean fastCached = FDB_MP4_PATH_FAST_CACHE.get(path);
+            return Boolean.TRUE.equals(fastCached);
+        }
+        return isStandardH264AacMp4Internal(path);
+    }
+
+    private static boolean isMp4FastStart(File file, long fileLen) {
+        if (file == null || fileLen < 16L) {
+            return false;
+        }
+        boolean sawFtyp = false;
+        boolean sawMoov = false;
+        boolean sawMdat = false;
+        byte[] header = new byte[16];
+        try (RandomAccessFile raf = new RandomAccessFile(file, "r")) {
+            long pos = 0L;
+            for (int boxIdx = 0; boxIdx < 64 && pos + 8L <= fileLen; boxIdx++) {
+                raf.seek(pos);
+                raf.readFully(header, 0, 8);
+                long size = ((header[0] & 0xFFL) << 24)
+                        | ((header[1] & 0xFFL) << 16)
+                        | ((header[2] & 0xFFL) << 8)
+                        | (header[3] & 0xFFL);
+                String type = new String(header, 4, 4, StandardCharsets.ISO_8859_1);
+                long headerSize = 8L;
+                if (size == 1L) {
+                    if (pos + 16L > fileLen) {
+                        return false;
+                    }
+                    raf.readFully(header, 8, 8);
+                    size = ((header[8] & 0xFFL) << 56)
+                            | ((header[9] & 0xFFL) << 48)
+                            | ((header[10] & 0xFFL) << 40)
+                            | ((header[11] & 0xFFL) << 32)
+                            | ((header[12] & 0xFFL) << 24)
+                            | ((header[13] & 0xFFL) << 16)
+                            | ((header[14] & 0xFFL) << 8)
+                            | (header[15] & 0xFFL);
+                    headerSize = 16L;
+                } else if (size == 0L) {
+                    size = fileLen - pos;
+                }
+                if (size < headerSize || size > fileLen - pos) {
+                    return false;
+                }
+                if ("ftyp".equals(type)) {
+                    sawFtyp = true;
+                } else if ("moov".equals(type)) {
+                    if (sawMdat) {
+                        return false;
+                    }
+                    sawMoov = true;
+                } else if ("mdat".equals(type)) {
+                    if (!sawMoov) {
+                        return false;
+                    }
+                    sawMdat = true;
+                } else if ("moof".equals(type)) {
+                    // Fragmented MP4: fall back to standard converter for safe progressive MP4 remuxing.
+                    return false;
+                }
+                pos += size;
+            }
+            return sawFtyp && sawMoov && sawMdat;
+        } catch (Throwable e) {
+            if (BuildVars.LOGS_ENABLED) {
+                FileLog.d("VideoEditedInfo: FastStart box probe failed: " + e.getMessage());
+            }
+            return false;
+        }
+    }
+
+    private static boolean isHdrVideoFormat(MediaFormat format) {
+        if (format == null) {
+            return false;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            if (format.containsKey(MediaFormat.KEY_COLOR_TRANSFER)) {
+                int transfer = format.getInteger(MediaFormat.KEY_COLOR_TRANSFER);
+                if (transfer == MediaFormat.COLOR_TRANSFER_ST2084 || transfer == MediaFormat.COLOR_TRANSFER_HLG) {
+                    return true;
+                }
+            }
+            if (format.containsKey(MediaFormat.KEY_COLOR_STANDARD)) {
+                int standard = format.getInteger(MediaFormat.KEY_COLOR_STANDARD);
+                if (standard == MediaFormat.COLOR_STANDARD_BT2020) {
+                    return true;
+                }
+            }
+            if (format.containsKey(MediaFormat.KEY_HDR_STATIC_INFO)) {
+                return true;
+            }
+        }
+        if (format.containsKey("hdr10-plus-info")) {
+            return true;
+        }
+        return false;
+    }
+
+    private static boolean isStandard8BitAvcProfile(MediaFormat format) {
+        if (format == null) {
+            return false;
+        }
+        if (format.containsKey(MediaFormat.KEY_PROFILE)) {
+            int profile = format.getInteger(MediaFormat.KEY_PROFILE);
+            boolean allowed8Bit = profile == MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline
+                    || profile == MediaCodecInfo.CodecProfileLevel.AVCProfileMain
+                    || profile == MediaCodecInfo.CodecProfileLevel.AVCProfileExtended
+                    || profile == MediaCodecInfo.CodecProfileLevel.AVCProfileHigh
+                    || profile == MediaCodecInfo.CodecProfileLevel.AVCProfileConstrainedBaseline
+                    || profile == MediaCodecInfo.CodecProfileLevel.AVCProfileConstrainedHigh;
+            if (!allowed8Bit) {
+                return false;
+            }
+        }
+        if (format.containsKey("csd-0")) {
+            try {
+                ByteBuffer csd0 = format.getByteBuffer("csd-0");
+                if (!isAvc8BitProfileFromCsd0(csd0)) {
+                    return false;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return true;
+    }
+
+    private static boolean isAvc8BitProfileFromCsd0(ByteBuffer csd0) {
+        if (csd0 == null) {
+            return true;
+        }
+        ByteBuffer buf = csd0.asReadOnlyBuffer();
+        int remaining = buf.remaining();
+        if (remaining < 4) {
+            return true;
+        }
+        byte[] data = new byte[Math.min(remaining, 256)];
+        buf.get(data);
+        int profileIdc = -1;
+        for (int i = 0; i + 4 < data.length; i++) {
+            if (data[i] == 0 && data[i + 1] == 0) {
+                int nalIdx = -1;
+                if (data[i + 2] == 1) {
+                    nalIdx = i + 3;
+                } else if (data[i + 2] == 0 && data[i + 3] == 1 && i + 5 < data.length) {
+                    nalIdx = i + 4;
+                }
+                if (nalIdx > 0 && nalIdx + 1 < data.length) {
+                    int nalType = data[nalIdx] & 0x1F;
+                    if (nalType == 7) {
+                        profileIdc = data[nalIdx + 1] & 0xFF;
+                        break;
+                    }
+                }
+            }
+        }
+        if (profileIdc < 0 && data[0] == 1 && data.length >= 4) {
+            profileIdc = data[1] & 0xFF;
+        }
+        if (profileIdc < 0) {
+            return true;
+        }
+        return profileIdc == 66 || profileIdc == 77 || profileIdc == 88 || profileIdc == 100;
+    }
+
+    private static int readContainerRotation(String path) {
+        MediaMetadataRetriever retriever = null;
+        try {
+            retriever = new MediaMetadataRetriever();
+            retriever.setDataSource(path);
+            String rotStr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION);
+            if (TextUtils.isEmpty(rotStr)) {
+                return 0;
+            }
+            int deg = Integer.parseInt(rotStr.trim());
+            return ((deg % 360) + 360) % 360;
+        } catch (Throwable e) {
+            return -1;
+        } finally {
+            if (retriever != null) {
+                try {
+                    retriever.release();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
+
+    private static boolean isStandardH264AacMp4Internal(String path) {
         if (TextUtils.isEmpty(path) || !path.toLowerCase(Locale.US).endsWith(".mp4")) {
             return false;
         }
@@ -827,52 +1056,72 @@ public class VideoEditedInfo {
         String cacheKey = path + "|" + len + "|" + file.lastModified();
         Boolean cached = FDB_MP4_CODEC_CACHE.get(cacheKey);
         if (cached != null) {
+            cacheFastPathResult(path, cached);
             return cached;
         }
         boolean ok = false;
-        MediaExtractor extractor = null;
-        try {
-            extractor = new MediaExtractor();
-            extractor.setDataSource(path);
-            int trackCount = extractor.getTrackCount();
-            int videoTracks = 0;
-            int audioTracks = 0;
-            boolean unsupported = false;
-            for (int i = 0; i < trackCount; i++) {
-                MediaFormat format = extractor.getTrackFormat(i);
-                String mime = format != null ? format.getString(MediaFormat.KEY_MIME) : null;
-                if (mime == null) {
-                    unsupported = true;
-                    break;
-                }
-                String lower = mime.toLowerCase(Locale.US);
-                if (lower.startsWith("video/")) {
-                    if ("video/avc".equals(lower)) {
-                        videoTracks++;
-                    } else {
+        if (isMp4FastStart(file, len)) {
+            MediaExtractor extractor = null;
+            try {
+                extractor = new MediaExtractor();
+                extractor.setDataSource(path);
+                int trackCount = extractor.getTrackCount();
+                int videoTracks = 0;
+                int audioTracks = 0;
+                boolean unsupported = false;
+                boolean hasVideoTrackRotation = false;
+                int videoTrackRotation = 0;
+                for (int i = 0; i < trackCount; i++) {
+                    MediaFormat format = extractor.getTrackFormat(i);
+                    String mime = format != null ? format.getString(MediaFormat.KEY_MIME) : null;
+                    if (mime == null) {
                         unsupported = true;
                         break;
                     }
-                } else if (lower.startsWith("audio/")) {
-                    if ("audio/mp4a-latm".equals(lower)) {
-                        audioTracks++;
-                    } else {
-                        unsupported = true;
-                        break;
+                    String lower = mime.toLowerCase(Locale.US);
+                    if (lower.startsWith("video/")) {
+                        if ("video/avc".equals(lower)) {
+                            if (isHdrVideoFormat(format) || !isStandard8BitAvcProfile(format)) {
+                                unsupported = true;
+                                break;
+                            }
+                            if (format.containsKey(MediaFormat.KEY_ROTATION)) {
+                                hasVideoTrackRotation = true;
+                                videoTrackRotation = ((format.getInteger(MediaFormat.KEY_ROTATION) % 360) + 360) % 360;
+                                if (videoTrackRotation != 0) {
+                                    unsupported = true;
+                                    break;
+                                }
+                            }
+                            videoTracks++;
+                        } else {
+                            unsupported = true;
+                            break;
+                        }
+                    } else if (lower.startsWith("audio/")) {
+                        if ("audio/mp4a-latm".equals(lower)) {
+                            audioTracks++;
+                        } else {
+                            unsupported = true;
+                            break;
+                        }
                     }
                 }
-            }
-            ok = !unsupported && videoTracks == 1 && audioTracks <= 1;
-        } catch (Throwable e) {
-            if (BuildVars.LOGS_ENABLED) {
-                FileLog.d("VideoEditedInfo: MediaExtractor probe failed: " + e.getMessage());
-            }
-            ok = false;
-        } finally {
-            if (extractor != null) {
-                try {
-                    extractor.release();
-                } catch (Throwable ignored) {
+                if (!unsupported && videoTracks == 1 && audioTracks <= 1) {
+                    int containerRotation = readContainerRotation(path);
+                    ok = containerRotation == 0 && (!hasVideoTrackRotation || videoTrackRotation == containerRotation);
+                }
+            } catch (Throwable e) {
+                if (BuildVars.LOGS_ENABLED) {
+                    FileLog.d("VideoEditedInfo: MediaExtractor probe failed: " + e.getMessage());
+                }
+                ok = false;
+            } finally {
+                if (extractor != null) {
+                    try {
+                        extractor.release();
+                    } catch (Throwable ignored) {
+                    }
                 }
             }
         }
@@ -880,7 +1129,18 @@ public class VideoEditedInfo {
             FDB_MP4_CODEC_CACHE.clear();
         }
         FDB_MP4_CODEC_CACHE.put(cacheKey, ok);
+        cacheFastPathResult(path, ok);
         return ok;
+    }
+
+    private static void cacheFastPathResult(String path, boolean ok) {
+        if (TextUtils.isEmpty(path)) {
+            return;
+        }
+        if (FDB_MP4_PATH_FAST_CACHE.size() >= 128) {
+            FDB_MP4_PATH_FAST_CACHE.clear();
+        }
+        FDB_MP4_PATH_FAST_CACHE.put(path, ok);
     }
 
     public boolean canAutoPlaySourceVideo() {

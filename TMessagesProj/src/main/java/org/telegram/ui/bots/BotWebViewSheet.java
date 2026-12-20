@@ -196,6 +196,8 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
     
     private BottomSheetTabs bottomTabs;
     private BottomSheetTabs.ClipTools bottomTabsClip;
+    private Runnable bottomTabsInvalidateListener;
+    private Runnable bottomTabsRelayoutListener;
 
     private long lastSwipeTime;
 
@@ -359,7 +361,7 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
 
     public boolean fromTab;
     public boolean showExpanded;
-    public float showOffsetY;
+    public float showOffsetY = Float.MAX_VALUE;
 
     public boolean restoreState(BaseFragment fragment, BottomSheetTabs.WebTabData tab) {
         if (tab == null || tab.props == null) return false;
@@ -379,6 +381,7 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
         }
         needCloseConfirmation = tab.confirmDismiss;
         fullsize = tab.fullsize;
+        defaultFullsize = tab.fullsize;
         needsContext = tab.needsContext;
         sensors = tab.sensors;
         if (sensors != null) {
@@ -398,6 +401,7 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
             tab.webView.setAlpha(1f);
             tab.webView.setVisibility(View.VISIBLE);
             tab.webView.onResume();
+            tab.webView.resumeTimers();
             webViewContainer.replaceWebView(currentAccount, tab.webView, tab.proxy, tab.trustedOrigin, tab.sameOrigin);
             webViewContainer.setState(tab.ready || tab.webView.isPageLoaded(), tab.lastUrl);
             if (Theme.isCurrentThemeDark() != tab.themeIsDark) {
@@ -804,6 +808,8 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
                                 NotificationCenter.getInstance(currentAccount).removeObserver(BotWebViewSheet.this, NotificationCenter.webViewResultSent);
                                 NotificationCenter.getGlobalInstance().removeObserver(BotWebViewSheet.this, NotificationCenter.didSetNewTheme);
                                 NotificationCenter.getInstance(currentAccount).removeObserver(BotWebViewSheet.this, NotificationCenter.botDownloadsUpdate);
+                                activeSheets.remove(BotWebViewSheet.this);
+                                stopListeningBottomTabs();
                                 if (!superDismissed) {
                                     BotWebViewSheet.super.dismiss();
                                     superDismissed = true;
@@ -1022,8 +1028,18 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
 
         bottomTabs = LaunchActivity.instance != null ? LaunchActivity.instance.getBottomSheetTabs() : null;
         if (bottomTabs != null) {
-            bottomTabs.listen(windowView::invalidate, this::relayout);
+            bottomTabsInvalidateListener = windowView::invalidate;
+            bottomTabsRelayoutListener = this::relayout;
+            bottomTabs.listen(bottomTabsInvalidateListener, bottomTabsRelayoutListener);
             bottomTabsClip = new BottomSheetTabs.ClipTools(bottomTabs);
+        }
+    }
+
+    private void stopListeningBottomTabs() {
+        if (bottomTabs != null && (bottomTabsInvalidateListener != null || bottomTabsRelayoutListener != null)) {
+            bottomTabs.stopListening(bottomTabsInvalidateListener, bottomTabsRelayoutListener);
+            bottomTabsInvalidateListener = null;
+            bottomTabsRelayoutListener = null;
         }
     }
 
@@ -1098,6 +1114,7 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
     @Override
     protected void onStop() {
         detachFdbFlagSecure();
+        stopListeningBottomTabs();
         super.onStop();
 
         Context context = getContext();
@@ -1368,6 +1385,9 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
         super.onDetachedFromWindow();
 
         setAttached(false);
+        if (dismissed) {
+            stopListeningBottomTabs();
+        }
 
         if (springAnimation != null) {
             springAnimation.cancel();
@@ -2024,14 +2044,16 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
         final long pollTimeout = Math.max(0, POLL_PERIOD - (System.currentTimeMillis() - requestProps.responseTime));
         boolean sameOrigin = false;
         String url = null;
-        fullsize = null;
+        if (!fromTab) {
+            fullsize = null;
+        }
         if (requestProps.response instanceof TLRPC.TL_webViewResultUrl) {
             TLRPC.TL_webViewResultUrl resultUrl = (TLRPC.TL_webViewResultUrl) requestProps.response;
             queryId = resultUrl.query_id;
             url = resultUrl.url;
             sameOrigin = resultUrl.same_origin;
-            fullsize = resultUrl.fullsize;
             if (!fromTab) {
+                fullsize = resultUrl.fullsize;
                 setFullscreen(resultUrl.fullscreen, !fromTab);
             }
         } else if (requestProps.response instanceof TLRPC.TL_appWebViewResultUrl) { // deprecated
@@ -2254,6 +2276,7 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
             }
             webViewContainer.destroyWebView();
             swipeContainer.stickTo(swipeContainer.getHeight() + (botButtons != null ? botButtons.getTotalHeight() : 0) + insets.top + insets.bottom + windowView.measureKeyboardHeight() + (isFullSize() ? dp(200) : 0), true, () -> {
+                stopListeningBottomTabs();
                 if (!superDismissed) {
                     super.dismiss();
                     superDismissed = true;
@@ -2272,6 +2295,7 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
 
     public void release() {
         if (superDismissed) return;
+        stopListeningBottomTabs();
         // FDB Round 9: move preserved WebView directly into LaunchActivity's attached offscreen 1x1
         // keep-alive container BEFORE closing this Dialog window so Chromium never throttles timers/WS.
         if (lastTab != null && lastTab.webView != null && LaunchActivity.instance != null) {

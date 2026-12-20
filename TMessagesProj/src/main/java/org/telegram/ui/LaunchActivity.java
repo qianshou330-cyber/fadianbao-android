@@ -579,21 +579,51 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             @Override
             public void onRestoreTab(BottomSheetTabs.WebTabData tab) {
                 BottomSheetTabs tabs = getBottomSheetTabs();
-                if (tabs != null && tab != null) {
-                    if (bottomSheetTabsOverlay != null) {
-                        bottomSheetTabsOverlay.stopAnimations();
-                    }
-                    tabs.openTab(tab);
+                if (tabs == null || tab == null) {
                     updateMiniAppFloatingBubble();
+                    return;
                 }
+                if (bottomSheetTabsOverlay != null) {
+                    bottomSheetTabsOverlay.stopAnimations();
+                }
+                if (!tabs.getTabs().contains(tab)) {
+                    updateMiniAppFloatingBubble();
+                    return;
+                }
+                tabs.openTab(tab);
+                updateMiniAppFloatingBubble();
             }
 
             @Override
             public void onCloseTab(BottomSheetTabs.WebTabData tab) {
                 BottomSheetTabs tabs = getBottomSheetTabs();
-                if (tabs != null && tab != null) {
-                    tabs.removeTab(tab, success -> updateMiniAppFloatingBubble());
+                if (tabs == null || tab == null) {
+                    updateMiniAppFloatingBubble();
+                    return;
                 }
+                if (bottomSheetTabsOverlay != null) {
+                    bottomSheetTabsOverlay.stopAnimations();
+                }
+                tabs.removeTab(tab, success -> updateMiniAppFloatingBubble());
+            }
+
+            @Override
+            public void onCloseAllTabs(ArrayList<BottomSheetTabs.WebTabData> toClose) {
+                BottomSheetTabs tabs = getBottomSheetTabs();
+                if (tabs == null || toClose == null || toClose.isEmpty()) {
+                    updateMiniAppFloatingBubble();
+                    return;
+                }
+                if (bottomSheetTabsOverlay != null) {
+                    bottomSheetTabsOverlay.stopAnimations();
+                }
+                for (int i = 0; i < toClose.size(); i++) {
+                    BottomSheetTabs.WebTabData item = toClose.get(i);
+                    if (item != null) {
+                        tabs.removeTab(item, success -> updateMiniAppFloatingBubble());
+                    }
+                }
+                updateMiniAppFloatingBubble();
             }
         });
         frameLayout.addView(miniAppFloatingBubble, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP | Gravity.LEFT));
@@ -982,6 +1012,58 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         webViewSheet.show();
     }
 
+    private boolean miniAppKeepAlivePaused = false;
+    private boolean miniAppKeepAliveTimersPaused = false;
+
+    private void pauseMiniAppKeepAliveWebViews() {
+        miniAppKeepAlivePaused = true;
+        if (miniAppKeepAliveContainer == null) {
+            return;
+        }
+        int count = miniAppKeepAliveContainer.getChildCount();
+        for (int i = 0; i < count; i++) {
+            View child = miniAppKeepAliveContainer.getChildAt(i);
+            if (child instanceof android.webkit.WebView) {
+                android.webkit.WebView wv = (android.webkit.WebView) child;
+                try {
+                    wv.onPause();
+                    if (!miniAppKeepAliveTimersPaused) {
+                        wv.pauseTimers();
+                        miniAppKeepAliveTimersPaused = true;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
+
+    private void resumeMiniAppKeepAliveWebViews() {
+        miniAppKeepAlivePaused = false;
+        if (miniAppKeepAliveContainer == null) {
+            miniAppKeepAliveTimersPaused = false;
+            return;
+        }
+        int count = miniAppKeepAliveContainer.getChildCount();
+        boolean resumedTimers = false;
+        for (int i = 0; i < count; i++) {
+            View child = miniAppKeepAliveContainer.getChildAt(i);
+            if (child instanceof android.webkit.WebView) {
+                android.webkit.WebView wv = (android.webkit.WebView) child;
+                try {
+                    if (miniAppKeepAliveTimersPaused && !resumedTimers) {
+                        wv.resumeTimers();
+                        resumedTimers = true;
+                    }
+                    wv.onResume();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        if (resumedTimers || count == 0) {
+            miniAppKeepAliveTimersPaused = false;
+        }
+    }
+
     public void attachMiniAppKeepAlive(BottomSheetTabs.WebTabData tab) {
         if (tab == null || tab.webView == null || miniAppKeepAliveContainer == null) {
             return;
@@ -1000,10 +1082,25 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             }
         }
         tab.webView.setVisibility(View.VISIBLE);
-        try {
-            tab.webView.onResume();
-            tab.webView.resumeTimers();
-        } catch (Throwable ignored) {
+        if (!isResumed || !isStarted || miniAppKeepAlivePaused) {
+            try {
+                tab.webView.onPause();
+                if (!miniAppKeepAliveTimersPaused) {
+                    tab.webView.pauseTimers();
+                    miniAppKeepAliveTimersPaused = true;
+                }
+            } catch (Throwable ignored) {
+            }
+        } else {
+            try {
+                if (miniAppKeepAliveTimersPaused) {
+                    tab.webView.resumeTimers();
+                    miniAppKeepAliveTimersPaused = false;
+                }
+                tab.webView.onResume();
+                tab.webView.resumeTimers();
+            } catch (Throwable ignored) {
+            }
         }
         updateMiniAppFloatingBubble();
     }
@@ -2341,8 +2438,14 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                                         sb.append("&story=").append(Uri.encode(fdbSegs.get(2)));
                                     } else if (fdbSegs.size() >= 3 && "a".equalsIgnoreCase(fdbSegs.get(1)) && AndroidUtilities.isNumeric(fdbSegs.get(2))) {
                                         sb.append("&album=").append(Uri.encode(fdbSegs.get(2)));
+                                    } else if (fdbSegs.size() >= 3 && "c".equalsIgnoreCase(fdbSegs.get(1)) && AndroidUtilities.isNumeric(fdbSegs.get(2))) {
+                                        sb.append("&collection=").append(Uri.encode(fdbSegs.get(2)));
                                     } else if (fdbSegs.size() >= 2 && AndroidUtilities.isNumeric(fdbSegs.get(1))) {
                                         sb.append("&post=").append(Uri.encode(fdbSegs.get(1)));
+                                    } else if (fdbSegs.size() >= 2 && !TextUtils.isEmpty(fdbSegs.get(1))
+                                            && !"s".equalsIgnoreCase(fdbSegs.get(1)) && !"a".equalsIgnoreCase(fdbSegs.get(1)) && !"c".equalsIgnoreCase(fdbSegs.get(1))
+                                            && TextUtils.isEmpty(data.getQueryParameter("appname"))) {
+                                        sb.append("&appname=").append(Uri.encode(fdbSegs.get(1)));
                                     }
                                     if (!TextUtils.isEmpty(rawQuery)) {
                                         sb.append('&').append(rawQuery);
@@ -2389,8 +2492,14 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                                             sb.append("&story=").append(Uri.encode(segs.get(3)));
                                         } else if (segs.size() >= 4 && "a".equalsIgnoreCase(segs.get(2)) && AndroidUtilities.isNumeric(segs.get(3))) {
                                             sb.append("&album=").append(Uri.encode(segs.get(3)));
+                                        } else if (segs.size() >= 4 && "c".equalsIgnoreCase(segs.get(2)) && AndroidUtilities.isNumeric(segs.get(3))) {
+                                            sb.append("&collection=").append(Uri.encode(segs.get(3)));
                                         } else if (segs.size() >= 3 && AndroidUtilities.isNumeric(segs.get(2))) {
                                             sb.append("&post=").append(Uri.encode(segs.get(2)));
+                                        } else if (segs.size() >= 3 && !TextUtils.isEmpty(segs.get(2))
+                                                && !"s".equalsIgnoreCase(segs.get(2)) && !"a".equalsIgnoreCase(segs.get(2)) && !"c".equalsIgnoreCase(segs.get(2))
+                                                && TextUtils.isEmpty(data.getQueryParameter("appname"))) {
+                                            sb.append("&appname=").append(Uri.encode(segs.get(2)));
                                         }
                                         if (!TextUtils.isEmpty(rawQuery)) {
                                             sb.append('&').append(rawQuery);
@@ -2797,6 +2906,8 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                                         }
                                         botAppMaybe = data.getQueryParameter("appname");
                                         startApp = data.getQueryParameter("startapp");
+                                        botCompact = TextUtils.equals(data.getQueryParameter("mode"), "compact");
+                                        botFullscreen = TextUtils.equals(data.getQueryParameter("mode"), "fullscreen");
                                         openProfile = data.getBooleanQueryParameter("profile", false);
                                         noPaidMessagesToken = data.getQueryParameter("free");
                                         if ("telegrampassport".equals(username)) {
@@ -7467,6 +7578,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             VoIPPiPView.getInstance().onPause();
         }
         SpoilerEffect2.pause(true);
+        pauseMiniAppKeepAliveWebViews();
         //if (refreshRateController != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
         //    refreshRateController.stop();
         //}
@@ -7625,6 +7737,10 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         }
         if (RtmpStreamActivity.instance != null) {
             RtmpStreamActivity.instance.onPause();
+        }
+        pauseMiniAppKeepAliveWebViews();
+        if (miniAppFloatingBubble != null) {
+            miniAppFloatingBubble.dismissSwitcherSheet();
         }
     }
 
@@ -7986,6 +8102,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         }
         invalidateTabletMode();
         SpoilerEffect2.pause(false);
+        resumeMiniAppKeepAliveWebViews();
 
         if (ApplicationLoader.applicationLoaderInstance != null) {
             ApplicationLoader.applicationLoaderInstance.onResume();

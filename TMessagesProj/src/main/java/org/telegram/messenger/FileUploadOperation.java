@@ -88,6 +88,7 @@ public class FileUploadOperation {
     private SparseArray<UploadCachedResult> cachedResults = new SparseArray<>();
     private boolean[] recalculatedEstimatedSize = {false, false};
     protected long lastProgressUpdateTime;
+    private final Object directUploadLock = new Object();
     private volatile FdbDirectUploader directUploader;
 
     public volatile boolean caughtPremiumFloodWait;
@@ -116,10 +117,12 @@ public class FileUploadOperation {
     }
 
     public void start() {
-        if (state != 0) {
-            return;
+        synchronized (directUploadLock) {
+            if (state != 0) {
+                return;
+            }
+            state = 1;
         }
-        state = 1;
         AutoDeleteMediaTask.lockFile(uploadingFilePath);
         Utilities.stageQueue.postRunnable(() -> {
             if (state != 1) {
@@ -131,6 +134,9 @@ public class FileUploadOperation {
                 FileLog.d("start upload on slow network = " + slowNetwork);
             }
             if (tryStartDirectUpload()) {
+                return;
+            }
+            if (state != 1) {
                 return;
             }
             for (int a = 0, count = (slowNetwork ? initialRequestsSlowNetworkCount : initialRequestsCount); a < count; a++) {
@@ -161,6 +167,9 @@ public class FileUploadOperation {
     }
 
     private boolean tryStartDirectUpload() {
+        if (state != 1) {
+            return true;
+        }
         if (isEncrypted || forceSmallFile || estimatedSize != 0 || uploadingFilePath == null) {
             return false;
         }
@@ -182,9 +191,17 @@ public class FileUploadOperation {
         }
         if (isInternalProtectedFile(cacheFile)) {
             FileLog.e(new Exception("trying to upload internal file"));
-            state = 4;
-            delegate.didFailedUploadingFile(this);
-            cleanup();
+            boolean shouldFail;
+            synchronized (directUploadLock) {
+                shouldFail = (state == 1);
+                if (shouldFail) {
+                    state = 4;
+                }
+            }
+            if (shouldFail) {
+                delegate.didFailedUploadingFile(this);
+                cleanup();
+            }
             return true;
         }
 
@@ -221,11 +238,13 @@ public class FileUploadOperation {
                     @Override
                     public void onSuccess(int completedParts, boolean instantHit, String mode) {
                         Utilities.stageQueue.postRunnable(() -> {
-                            if (state != 1 || directUploader != holder[0]) {
-                                return;
+                            synchronized (directUploadLock) {
+                                if (state != 1 || directUploader != holder[0]) {
+                                    return;
+                                }
+                                directUploader = null;
+                                state = 3;
                             }
-                            directUploader = null;
-                            state = 3;
                             uploadedBytesCount = totalFileSize;
                             delegate.didChangedUploadProgress(FileUploadOperation.this, totalFileSize, totalFileSize);
 
@@ -247,10 +266,12 @@ public class FileUploadOperation {
                     @Override
                     public void onFallbackToMtproto(String reason) {
                         Utilities.stageQueue.postRunnable(() -> {
-                            if (state != 1 || directUploader != holder[0]) {
-                                return;
+                            synchronized (directUploadLock) {
+                                if (state != 1 || directUploader != holder[0]) {
+                                    return;
+                                }
+                                directUploader = null;
                             }
-                            directUploader = null;
                             FileLog.w("FdbDirectUpload: fallback to MTProto reason=" + (reason != null ? reason : "error"));
                             isLastPart = false;
                             nextPartFirst = false;
@@ -273,9 +294,17 @@ public class FileUploadOperation {
                     }
                 }
         );
-        holder[0] = uploader;
-        directUploader = uploader;
+        synchronized (directUploadLock) {
+            if (state != 1) {
+                return true;
+            }
+            holder[0] = uploader;
+            directUploader = uploader;
+        }
         uploader.start();
+        if (state != 1) {
+            uploader.cancel();
+        }
         return true;
     }
 
@@ -315,8 +344,13 @@ public class FileUploadOperation {
             return;
         }
         Utilities.stageQueue.postRunnable(() -> {
-            if (directUploader != null) {
+            final FdbDirectUploader activeDirect;
+            synchronized (directUploadLock) {
+                activeDirect = directUploader;
+            }
+            if (activeDirect != null) {
                 slowNetwork = slow;
+                activeDirect.onNetworkChanged();
                 return;
             }
             if (slowNetwork != slow) {
@@ -355,12 +389,15 @@ public class FileUploadOperation {
     }
 
     public void cancel() {
-        if (state == 3) {
-            return;
+        final FdbDirectUploader activeDirect;
+        synchronized (directUploadLock) {
+            if (state == 3 || state == 2) {
+                return;
+            }
+            state = 2;
+            activeDirect = directUploader;
+            directUploader = null;
         }
-        state = 2;
-        final FdbDirectUploader activeDirect = directUploader;
-        directUploader = null;
         if (activeDirect != null) {
             activeDirect.cancel();
         }

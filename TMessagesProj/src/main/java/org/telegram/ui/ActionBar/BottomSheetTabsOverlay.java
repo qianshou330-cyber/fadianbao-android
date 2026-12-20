@@ -507,10 +507,29 @@ public class BottomSheetTabsOverlay extends View {
         return true;
     }
 
+    private Runnable pendingReleaseRunnable;
+
     public void stopAnimations() {
         if (animator != null) {
-            animator.cancel();
+            ValueAnimator anim = animator;
             animator = null;
+            anim.cancel();
+        }
+        if (pendingReleaseRunnable != null) {
+            Runnable r = pendingReleaseRunnable;
+            pendingReleaseRunnable = null;
+            r.run();
+        }
+        if (dismissingSheet != null) {
+            Sheet s = dismissingSheet;
+            dismissingSheet = null;
+            dismissingTab = null;
+            dismissProgress = 0;
+            if (s.getWindowView() != null) {
+                s.getWindowView().setDrawingFromOverlay(false);
+            }
+            s.release();
+            invalidate();
         }
     }
 
@@ -524,6 +543,11 @@ public class BottomSheetTabsOverlay extends View {
                 animator = null;
             }
         }
+        if (pendingReleaseRunnable != null) {
+            Runnable r = pendingReleaseRunnable;
+            pendingReleaseRunnable = null;
+            r.run();
+        }
 
         dismissingSheet = sheet;
         sheet.setLastVisible(false);
@@ -536,11 +560,29 @@ public class BottomSheetTabsOverlay extends View {
         BottomSheetTabs.WebTabData tab = sheet.saveState();
         dismissingTab = tabsView.pushTab(tab);
         post(() -> {
-            if (sheet != null && sheet.getWindowView() != null) {
+            if (dismissingSheet == sheet && sheet.getWindowView() != null) {
                 sheet.getWindowView().setDrawingFromOverlay(true);
             }
         });
         invalidate();
+
+        final boolean[] animCancelled = new boolean[] { false };
+        final boolean[] sheetReleased = new boolean[] { false };
+        final Runnable releaseOnce = () -> {
+            if (sheetReleased[0]) {
+                return;
+            }
+            sheetReleased[0] = true;
+            if (sheet.getWindowView() != null) {
+                sheet.getWindowView().setDrawingFromOverlay(false);
+            }
+            sheet.release();
+            if (dismissingSheet == sheet) {
+                dismissingSheet = null;
+                dismissingTab = null;
+            }
+            invalidate();
+        };
 
         dismissProgress = 0;
         animator = ValueAnimator.ofFloat(0, 1);
@@ -550,16 +592,36 @@ public class BottomSheetTabsOverlay extends View {
         });
         animator.addListener(new AnimatorListenerAdapter() {
             @Override
+            public void onAnimationCancel(Animator animation) {
+                animCancelled[0] = true;
+            }
+
+            @Override
             public void onAnimationEnd(Animator animation) {
+                if (animator == animation) {
+                    animator = null;
+                }
+                if (animCancelled[0]) {
+                    if (pendingReleaseRunnable == releaseOnce) {
+                        pendingReleaseRunnable = null;
+                    }
+                    releaseOnce.run();
+                    return;
+                }
                 View view = tab.webView != null ? tab.webView : tab.view2;
                 if (view != null && tab.previewBitmap == null && tab.viewWidth > 0 && tab.viewHeight > 0) {
                     if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                        pendingReleaseRunnable = releaseOnce;
                         renderHardwareViewToBitmap(view, -tab.viewScroll, b -> {
                             tab.previewBitmap = b;
-                            sheet.getWindowView().setDrawingFromOverlay(false);
-                            sheet.release();
+                            if (pendingReleaseRunnable == releaseOnce) {
+                                pendingReleaseRunnable = null;
+                            }
+                            releaseOnce.run();
                         });
-                        dismissingSheet = null;
+                        if (dismissingSheet == sheet) {
+                            dismissingSheet = null;
+                        }
                         invalidate();
                         return;
                     } else {
@@ -569,10 +631,7 @@ public class BottomSheetTabsOverlay extends View {
                         view.draw(canvas);
                     }
                 }
-                sheet.getWindowView().setDrawingFromOverlay(false);
-                sheet.release();
-                dismissingSheet = null;
-                invalidate();
+                releaseOnce.run();
             }
         });
         AndroidUtilities.applySpring(animator, 220, 30, 1);

@@ -18,6 +18,7 @@ import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
@@ -28,6 +29,7 @@ import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.UserObject;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.BottomSheetTabs;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.AvatarDrawable;
@@ -38,16 +40,18 @@ import org.telegram.ui.Components.LayoutHelper;
 import java.util.ArrayList;
 
 /**
- * FDB Round 9/13: WeChat/Douyin-style sleek draggable edge-snapping Floating Pill
- * for live minimized Mini Apps. Keeps the minimized WebView alive in LaunchActivity's
- * offscreen keep-alive host, dynamically adapts to Light/Dark theme, and restores
- * fullscreen immediately on tap without reloading.
+ * FDB Round 9/13/22: WeChat/Douyin-style sleek draggable edge-snapping Floating Pill
+ * for live minimized Mini Apps. Keeps minimized WebViews alive in LaunchActivity's
+ * offscreen keep-alive host, dynamically adapts to Light/Dark theme, restores
+ * immediately on tap for single Mini App, and opens a multi-app switcher when multiple
+ * Mini Apps are running.
  */
 public class FdbMiniAppFloatingBubble extends FrameLayout implements NotificationCenter.NotificationCenterDelegate {
 
     public interface Callback {
         void onRestoreTab(BottomSheetTabs.WebTabData tab);
         void onCloseTab(BottomSheetTabs.WebTabData tab);
+        default void onCloseAllTabs(ArrayList<BottomSheetTabs.WebTabData> tabs) {}
     }
 
     private final BackupImageView avatarView;
@@ -59,9 +63,12 @@ public class FdbMiniAppFloatingBubble extends FrameLayout implements Notificatio
     private final Paint closeBgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint closeCrossPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
+    private final ArrayList<BottomSheetTabs.WebTabData> miniAppTabs = new ArrayList<>();
     private BottomSheetTabs.WebTabData activeTab;
     private int miniAppCount = 0;
     private Callback callback;
+    private BottomSheet switcherSheet;
+    private Runnable pendingShowRunnable;
 
     private final int touchSlop;
     private float downRawX;
@@ -176,6 +183,11 @@ public class FdbMiniAppFloatingBubble extends FrameLayout implements Notificatio
     @Override
     protected void onDetachedFromWindow() {
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.didSetNewTheme);
+        if (pendingShowRunnable != null) {
+            removeCallbacks(pendingShowRunnable);
+            pendingShowRunnable = null;
+        }
+        dismissSwitcherSheet();
         super.onDetachedFromWindow();
     }
 
@@ -190,26 +202,46 @@ public class FdbMiniAppFloatingBubble extends FrameLayout implements Notificatio
         this.callback = callback;
     }
 
+    public void dismissSwitcherSheet() {
+        if (switcherSheet != null) {
+            try {
+                if (switcherSheet.isShowing()) {
+                    switcherSheet.dismiss();
+                }
+            } catch (Throwable ignored) {
+            }
+            switcherSheet = null;
+        }
+    }
+
     public void updateTabs(ArrayList<BottomSheetTabs.WebTabData> allTabs) {
-        BottomSheetTabs.WebTabData found = null;
-        int count = 0;
+        miniAppTabs.clear();
         if (allTabs != null) {
             for (int i = 0; i < allTabs.size(); i++) {
                 BottomSheetTabs.WebTabData tab = allTabs.get(i);
                 if (isMiniAppTab(tab)) {
-                    if (found == null) {
-                        found = tab;
-                    }
-                    count++;
+                    miniAppTabs.add(tab);
                 }
             }
         }
-        activeTab = found;
-        miniAppCount = count;
+        activeTab = miniAppTabs.isEmpty() ? null : miniAppTabs.get(0);
+        miniAppCount = miniAppTabs.size();
+
+        if (pendingShowRunnable != null) {
+            removeCallbacks(pendingShowRunnable);
+            pendingShowRunnable = null;
+        }
+
+        if (miniAppCount <= 1) {
+            dismissSwitcherSheet();
+        }
 
         if (activeTab == null) {
             if (getVisibility() != GONE) {
                 animate().cancel();
+                setAlpha(1f);
+                setScaleX(1f);
+                setScaleY(1f);
                 setVisibility(GONE);
             }
             return;
@@ -236,20 +268,219 @@ public class FdbMiniAppFloatingBubble extends FrameLayout implements Notificatio
 
         boolean wasGone = getVisibility() != VISIBLE;
         if (wasGone) {
+            animate().cancel();
             setVisibility(VISIBLE);
             setAlpha(0f);
             setScaleX(0.85f);
             setScaleY(0.85f);
-            post(() -> {
+            pendingShowRunnable = () -> {
+                pendingShowRunnable = null;
+                if (activeTab == null || getVisibility() != VISIBLE) {
+                    return;
+                }
                 applySnappedPosition(false);
                 animate().alpha(1f).scaleX(1f).scaleY(1f)
                         .setDuration(220)
                         .setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT)
                         .start();
-            });
+            };
+            post(pendingShowRunnable);
         } else {
-            post(() -> applySnappedPosition(false));
+            if (getAlpha() < 0.99f || getScaleX() < 0.99f) {
+                animate().alpha(1f).scaleX(1f).scaleY(1f)
+                        .setDuration(140)
+                        .setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT)
+                        .start();
+            }
+            post(() -> {
+                if (activeTab != null && getVisibility() == VISIBLE && !dragging) {
+                    applySnappedPosition(false);
+                }
+            });
         }
+    }
+
+    private void showMultiAppSwitcher() {
+        if (miniAppTabs.size() <= 1 || callback == null || getContext() == null) {
+            return;
+        }
+        dismissSwitcherSheet();
+        final Context context = getContext();
+        final boolean dark = Theme.isCurrentThemeDark();
+        final int surfaceBg = dark ? 0xFF1C212B : 0xFFFFFFFF;
+        final int cardBg = dark ? 0xFF262D3B : 0xFFF3F5F9;
+        final int titleColor = dark ? 0xFFF8FAFC : 0xFF0F172A;
+        final int subColor = dark ? 0xFF94A3B8 : 0xFF64748B;
+        final int handleColor = dark ? 0x40FFFFFF : 0x260F172A;
+        final int itemCloseBg = dark ? 0x24FFFFFF : 0x140F172A;
+        final int itemCloseStroke = dark ? 0xE6FFFFFF : 0xB80F172A;
+
+        final ArrayList<BottomSheetTabs.WebTabData> snapshot = new ArrayList<>(miniAppTabs);
+
+        LinearLayout root = new LinearLayout(context);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(16), dp(10), dp(16), dp(18));
+        GradientDrawable rootBg = new GradientDrawable();
+        rootBg.setColor(surfaceBg);
+        rootBg.setCornerRadii(new float[] { dp(18), dp(18), dp(18), dp(18), 0, 0, 0, 0 });
+        root.setBackground(rootBg);
+
+        View handle = new View(context);
+        GradientDrawable handleBg = new GradientDrawable();
+        handleBg.setColor(handleColor);
+        handleBg.setCornerRadius(dp(2));
+        handle.setBackground(handleBg);
+        root.addView(handle, LayoutHelper.createLinear(36, 4, Gravity.CENTER_HORIZONTAL, 0, 0, 0, 12));
+
+        LinearLayout header = new LinearLayout(context);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        TextView headerTitle = new TextView(context);
+        headerTitle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
+        headerTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        headerTitle.setTextColor(titleColor);
+        headerTitle.setText("正在运行的小程序 (" + snapshot.size() + ")");
+        header.addView(headerTitle, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f, Gravity.CENTER_VERTICAL));
+
+        TextView closeAllBtn = new TextView(context);
+        closeAllBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
+        closeAllBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        closeAllBtn.setTextColor(0xFFEF4444);
+        closeAllBtn.setText("全部关闭");
+        closeAllBtn.setPadding(dp(10), dp(5), dp(10), dp(5));
+        GradientDrawable closeAllBg = new GradientDrawable();
+        closeAllBg.setColor(dark ? 0x29EF4444 : 0x18EF4444);
+        closeAllBg.setCornerRadius(dp(12));
+        closeAllBtn.setBackground(closeAllBg);
+        header.addView(closeAllBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_VERTICAL));
+        root.addView(header, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 12));
+
+        ScrollView scrollView = new ScrollView(context);
+        scrollView.setVerticalScrollBarEnabled(false);
+        LinearLayout itemsContainer = new LinearLayout(context);
+        itemsContainer.setOrientation(LinearLayout.VERTICAL);
+        scrollView.addView(itemsContainer, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        root.addView(scrollView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+        final BottomSheet sheet = new BottomSheet.Builder(context)
+                .setCustomView(root)
+                .setApplyTopPadding(false)
+                .setApplyBottomPadding(false)
+                .create();
+        sheet.setOnDismissListener(d -> {
+            if (switcherSheet == sheet) {
+                switcherSheet = null;
+            }
+        });
+
+        closeAllBtn.setOnClickListener(v -> {
+            ArrayList<BottomSheetTabs.WebTabData> toClose = new ArrayList<>(snapshot);
+            dismissSwitcherSheet();
+            if (callback != null) {
+                callback.onCloseAllTabs(toClose);
+            }
+        });
+
+        for (int i = 0; i < snapshot.size(); i++) {
+            final BottomSheetTabs.WebTabData item = snapshot.get(i);
+            final String itemTitle = resolveShortTitle(item);
+
+            LinearLayout itemRow = new LinearLayout(context);
+            itemRow.setOrientation(LinearLayout.HORIZONTAL);
+            itemRow.setGravity(Gravity.CENTER_VERTICAL);
+            itemRow.setPadding(dp(12), dp(10), dp(10), dp(10));
+            GradientDrawable rowBg = new GradientDrawable();
+            rowBg.setColor(cardBg);
+            rowBg.setCornerRadius(dp(14));
+            itemRow.setBackground(rowBg);
+
+            FrameLayout itemAvatarWrap = new FrameLayout(context);
+            BackupImageView itemAvatar = new BackupImageView(context);
+            itemAvatar.setRoundRadius(dp(18));
+            AvatarDrawable itemAvatarDrawable = new AvatarDrawable();
+            TLRPC.User botUser = item.props != null
+                    ? MessagesController.getInstance(item.props.currentAccount).getUser(item.props.botId)
+                    : null;
+            if (botUser != null) {
+                itemAvatarDrawable.setInfo(item.props.currentAccount, botUser);
+                itemAvatar.setForUserOrChat(botUser, itemAvatarDrawable);
+            } else {
+                itemAvatarDrawable.setInfo(item.getBotId(), itemTitle, null);
+                itemAvatar.setImage((ImageLocation) null, null, itemAvatarDrawable, null);
+            }
+            itemAvatarWrap.addView(itemAvatar, LayoutHelper.createFrame(36, 36, Gravity.CENTER));
+
+            View itemDot = new View(context);
+            GradientDrawable itemDotBg = new GradientDrawable();
+            itemDotBg.setShape(GradientDrawable.OVAL);
+            itemDotBg.setColor(0xFF22C55E);
+            itemDotBg.setStroke(dp(1.5f), cardBg);
+            itemDot.setBackground(itemDotBg);
+            itemAvatarWrap.addView(itemDot, LayoutHelper.createFrame(10, 10, Gravity.BOTTOM | Gravity.RIGHT));
+            itemRow.addView(itemAvatarWrap, LayoutHelper.createLinear(36, 36, Gravity.CENTER_VERTICAL));
+
+            LinearLayout textCol = new LinearLayout(context);
+            textCol.setOrientation(LinearLayout.VERTICAL);
+            TextView nameView = new TextView(context);
+            nameView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14.5f);
+            nameView.setTypeface(Typeface.DEFAULT_BOLD);
+            nameView.setTextColor(titleColor);
+            nameView.setSingleLine(true);
+            nameView.setEllipsize(TextUtils.TruncateAt.END);
+            nameView.setText(itemTitle);
+            textCol.addView(nameView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+            TextView subView = new TextView(context);
+            subView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12f);
+            subView.setTextColor(subColor);
+            subView.setSingleLine(true);
+            subView.setText("后台运行中 · 点击恢复");
+            textCol.addView(subView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 2, 0, 0));
+            itemRow.addView(textCol, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f, Gravity.CENTER_VERTICAL, 12, 0, 10, 0));
+
+            final Paint itemCloseBgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            itemCloseBgPaint.setColor(itemCloseBg);
+            final Paint itemCloseCrossPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            itemCloseCrossPaint.setColor(itemCloseStroke);
+            itemCloseCrossPaint.setStyle(Paint.Style.STROKE);
+            itemCloseCrossPaint.setStrokeCap(Paint.Cap.ROUND);
+            itemCloseCrossPaint.setStrokeWidth(dp(1.7f));
+            View itemCloseBtn = new View(context) {
+                @Override
+                protected void onDraw(@NonNull Canvas canvas) {
+                    float cx = getWidth() / 2f;
+                    float cy = getHeight() / 2f;
+                    canvas.drawCircle(cx, cy, Math.min(cx, cy) - dp(2), itemCloseBgPaint);
+                    float r = dp(4.2f);
+                    canvas.drawLine(cx - r, cy - r, cx + r, cy + r, itemCloseCrossPaint);
+                    canvas.drawLine(cx - r, cy + r, cx + r, cy - r, itemCloseCrossPaint);
+                }
+            };
+            itemCloseBtn.setOnClickListener(v -> {
+                snapshot.remove(item);
+                itemsContainer.removeView(itemRow);
+                headerTitle.setText("正在运行的小程序 (" + snapshot.size() + ")");
+                if (callback != null) {
+                    callback.onCloseTab(item);
+                }
+                if (snapshot.isEmpty()) {
+                    dismissSwitcherSheet();
+                }
+            });
+            itemRow.addView(itemCloseBtn, LayoutHelper.createLinear(32, 32, Gravity.CENTER_VERTICAL));
+
+            itemRow.setOnClickListener(v -> {
+                dismissSwitcherSheet();
+                if (callback != null) {
+                    callback.onRestoreTab(item);
+                }
+            });
+
+            itemsContainer.addView(itemRow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, i == snapshot.size() - 1 ? 0 : 8));
+        }
+
+        switcherSheet = sheet;
+        sheet.show();
     }
 
     public static boolean isMiniAppTab(BottomSheetTabs.WebTabData tab) {
@@ -348,6 +579,7 @@ public class FdbMiniAppFloatingBubble extends FrameLayout implements Notificatio
             animate()
                     .translationX(targetX)
                     .translationY(targetY)
+                    .alpha(1f)
                     .scaleX(1f)
                     .scaleY(1f)
                     .setDuration(240)
@@ -371,7 +603,13 @@ public class FdbMiniAppFloatingBubble extends FrameLayout implements Notificatio
         }
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN: {
+                if (pendingShowRunnable != null) {
+                    removeCallbacks(pendingShowRunnable);
+                    pendingShowRunnable = null;
+                    applySnappedPosition(false);
+                }
                 animate().cancel();
+                setAlpha(1f);
                 downRawX = event.getRawX();
                 downRawY = event.getRawY();
                 startTransX = getTranslationX();
@@ -429,11 +667,13 @@ public class FdbMiniAppFloatingBubble extends FrameLayout implements Notificatio
                     }
                     applySnappedPosition(true);
                 } else {
-                    animate().scaleX(1f).scaleY(1f).setDuration(120).start();
+                    animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(120).start();
                     BottomSheetTabs.WebTabData tab = activeTab;
                     if (callback != null && tab != null) {
                         if (downInClose) {
                             callback.onCloseTab(tab);
+                        } else if (miniAppTabs.size() > 1) {
+                            showMultiAppSwitcher();
                         } else {
                             callback.onRestoreTab(tab);
                         }

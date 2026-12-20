@@ -1056,6 +1056,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
     private static final long FDB_MINIAPP_FAILOVER_TIMEOUT_MS = 3500L;
     private String fdbEnterpriseFallbackUrl;
     private boolean fdbEnterpriseFailoverUsed;
+    private boolean fdbPageCommittedVisible;
     private Runnable fdbEnterpriseFailoverTimeoutRunnable;
 
     public void cancelEnterpriseFailoverTimer() {
@@ -1065,12 +1066,18 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
         }
     }
 
+    public void onEnterprisePageCommitVisible() {
+        fdbPageCommittedVisible = true;
+        cancelEnterpriseFailoverTimer();
+    }
+
     public boolean tryEnterpriseMiniAppFailover(String reason) {
         if (!bot || fdbEnterpriseFailoverUsed || TextUtils.isEmpty(fdbEnterpriseFallbackUrl) || webView == null) {
             return false;
         }
         final String targetUrl = fdbEnterpriseFallbackUrl;
         fdbEnterpriseFailoverUsed = true;
+        fdbPageCommittedVisible = false;
         cancelEnterpriseFailoverTimer();
         FileLog.w("FdbMiniAppFailover: switching to fallback_url (" + reason + ") -> " + targetUrl);
         isPageLoaded = false;
@@ -1099,6 +1106,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
         this.currentAccount = currentAccount;
         cancelEnterpriseFailoverTimer();
         fdbEnterpriseFailoverUsed = false;
+        fdbPageCommittedVisible = false;
         fdbEnterpriseFallbackUrl = bot
                 ? FdbConfig.getInstance(currentAccount).getMiniAppEnterpriseFallbackUrl(botUser != null ? botUser.id : 0L, url)
                 : null;
@@ -1118,12 +1126,13 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
             checkCreateWebView();
             if (webView != null) {
                 webView.onResume();
+                webView.resumeTimers();
                 webView.loadUrl(url);
                 if (!TextUtils.isEmpty(fdbEnterpriseFallbackUrl) && !fdbEnterpriseFailoverUsed) {
                     cancelEnterpriseFailoverTimer();
                     fdbEnterpriseFailoverTimeoutRunnable = () -> {
                         fdbEnterpriseFailoverTimeoutRunnable = null;
-                        if (!isPageLoaded && !fdbEnterpriseFailoverUsed && webView != null) {
+                        if (!isPageLoaded && !fdbPageCommittedVisible && !fdbEnterpriseFailoverUsed && webView != null) {
                             tryEnterpriseMiniAppFailover("load_timeout_3500ms");
                         }
                     };
@@ -4300,6 +4309,9 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
 
                 @Override
                 public void onPageCommitVisible(WebView view, String url) {
+                    if (botWebViewContainer != null && !errorShown && !TextUtils.isEmpty(url) && !"about:blank".equals(url)) {
+                        botWebViewContainer.onEnterprisePageCommitVisible();
+                    }
                     if (MyWebView.this.whenPageLoaded != null) {
                         Runnable callback = MyWebView.this.whenPageLoaded;
                         MyWebView.this.whenPageLoaded = null;
