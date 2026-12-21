@@ -1494,7 +1494,7 @@ public class ChatEditTypeActivity extends BaseFragment implements NotificationCe
                 }
             }
         }
-        if (name == null || name.length() < 4) {
+        if (name == null || name.length() < 5) {
             if (isChannel) {
                 checkTextView.setText(LocaleController.getString(R.string.LinkInvalidShort));
             } else {
@@ -1524,16 +1524,12 @@ public class ChatEditTypeActivity extends BaseFragment implements NotificationCe
                         checkTextView.setTextColorByKey(Theme.key_windowBackgroundWhiteGreenText);
                         lastNameAvailable = true;
                     } else {
-                        if (error != null && "USERNAME_INVALID".equals(error.text) && req.username.length() == 4) {
-                            checkTextView.setText(LocaleController.getString(R.string.UsernameInvalidShort));
-                            ThemeBind.textColor(checkTextView.getTextView(), Theme.key_text_RedRegular);
+                        if (error != null && "USERNAME_INVALID".equals(error.text)) {
+                            checkTextView.setText(LocaleController.getString(req.username.length() < 5 ? R.string.LinkInvalidShort : R.string.LinkInvalid));
+                            checkTextView.setTextColorByKey(Theme.key_text_RedRegular);
                         } else if (error != null && "USERNAME_PURCHASE_AVAILABLE".equals(error.text)) {
-                            if (req.username.length() == 4) {
-                                checkTextView.setText(LocaleController.getString(R.string.UsernameInvalidShortPurchase));
-                            } else {
-                                checkTextView.setText(LocaleController.getString(R.string.UsernameInUsePurchase));
-                            }
-                            ThemeBind.textColor(checkTextView.getTextView(), Theme.key_windowBackgroundWhiteGrayText8);
+                            checkTextView.setText(LocaleController.getString(R.string.UsernameInUse));
+                            checkTextView.setTextColorByKey(Theme.key_text_RedRegular);
                         } else if (error != null && "CHANNELS_ADMIN_PUBLIC_TOO_MUCH".equals(error.text)) {
                             canCreatePublic = false;
                             showPremiumIncreaseLimitDialog();

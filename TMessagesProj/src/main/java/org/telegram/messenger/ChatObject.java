@@ -300,7 +300,7 @@ public class ChatObject {
                         currentSpeakingPeers.remove(key);
 
                         if (BuildVars.LOGS_ENABLED) {
-                            Log.d("GroupCall", "remove from speaking id=" + key);
+                            FileLog.d("GroupCall: remove from speaking id=" + key);
                         }
                         i--;
                     }
@@ -809,7 +809,7 @@ public class ChatObject {
 
                         if (currentSpeakingPeers.get(peerId, null) == null) {
                             if (BuildVars.LOGS_ENABLED) {
-                                Log.d("GroupCall", "add to current speaking id=" + peerId);
+                                FileLog.d("GroupCall: add to current speaking id=" + peerId);
                             }
                             currentSpeakingPeers.put(peerId, participant);
                             updateCurrentSpeakingList = true;
@@ -820,7 +820,7 @@ public class ChatObject {
                                 currentSpeakingPeers.remove(peerId);
 
                                 if (BuildVars.LOGS_ENABLED) {
-                                    Log.d("GroupCall", "remove from speaking id=" + peerId);
+                                    FileLog.d("GroupCall: remove from speaking id=" + peerId);
                                 }
 
                                 updateCurrentSpeakingList = true;
@@ -1087,7 +1087,7 @@ public class ChatObject {
                         visibleParticipants.remove(oldParticipant);
                         if (currentSpeakingPeers.get(pid, null) != null) {
                             if (BuildVars.LOGS_ENABLED) {
-                                Log.d("GroupCall", "left remove from speaking id=" + pid);
+                                FileLog.d("GroupCall: left remove from speaking id=" + pid);
                             }
                             currentSpeakingPeers.remove(pid);
                             speakingUpdated = true;
@@ -1119,7 +1119,7 @@ public class ChatObject {
                         if (participant.muted && currentSpeakingPeers.get(pid, null) != null) {
                             currentSpeakingPeers.remove(pid);
                             if (BuildVars.LOGS_ENABLED) {
-                                Log.d("GroupCall", "muted remove from speaking id=" + pid);
+                                FileLog.d("GroupCall: muted remove from speaking id=" + pid);
                             }
                             speakingUpdated = true;
                         }

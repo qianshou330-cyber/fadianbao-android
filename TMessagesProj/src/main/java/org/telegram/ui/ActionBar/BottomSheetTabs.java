@@ -7,6 +7,7 @@ import static org.telegram.messenger.LocaleController.getString;
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
+import android.app.Activity;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -319,7 +320,88 @@ public class BottomSheetTabs extends FrameLayout {
     public ArrayList<TabDrawable> getTabDrawables(int currentAccount) {
         ArrayList<TabDrawable> tabDrawables = BottomSheetTabs.tabDrawables.get(currentAccount);
         if (tabDrawables == null) BottomSheetTabs.tabDrawables.put(currentAccount, tabDrawables = new ArrayList<>());
+        ArrayList<WebTabData> accountTabs = BottomSheetTabs.tabs.get(currentAccount);
+        if (accountTabs != null && !accountTabs.isEmpty()) {
+            for (int i = 0; i < accountTabs.size(); ++i) {
+                WebTabData tab = accountTabs.get(i);
+                if (tab == null) continue;
+                boolean found = false;
+                for (int j = 0; j < tabDrawables.size(); ++j) {
+                    if (tabDrawables.get(j).tab == tab) {
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) {
+                    TabDrawable drawable = new TabDrawable(this, tab);
+                    drawable.index = i;
+                    drawable.position = i;
+                    drawable.animatedPosition.set(i, true);
+                    drawable.animatedAlpha.set(1f, true);
+                    tabDrawables.add(drawable);
+                }
+            }
+        }
         return tabDrawables;
+    }
+
+    public static void onActivityDestroyed(Activity activity, HashSet<View> destroyedViews, boolean isLastInstance) {
+        if (activity == null) {
+            return;
+        }
+        for (ArrayList<WebTabData> accountTabs : tabs.values()) {
+            if (accountTabs == null) continue;
+            for (int i = 0; i < accountTabs.size(); ++i) {
+                WebTabData tab = accountTabs.get(i);
+                if (tab == null) continue;
+                if (tab.webView != null) {
+                    boolean hostedByActivity = isLastInstance
+                            || (destroyedViews != null && destroyedViews.contains(tab.webView))
+                            || AndroidUtilities.findActivity(tab.webView.getContext()) == activity
+                            || tab.webView.isDestroyed();
+                    if (hostedByActivity) {
+                        if (tab.sensors != null) {
+                            try {
+                                tab.sensors.detachWebView(tab.webView);
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                        if (!tab.webView.isDestroyed()) {
+                            try {
+                                AndroidUtilities.removeFromParent(tab.webView);
+                                tab.webView.stopLoading();
+                                tab.webView.onPause();
+                                tab.webView.destroy();
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                        tab.webView = null;
+                        tab.proxy = null;
+                        tab.ready = false;
+                    }
+                }
+                if (tab.view2 != null && (isLastInstance || AndroidUtilities.findActivity(tab.view2.getContext()) == activity)) {
+                    try {
+                        AndroidUtilities.removeFromParent(tab.view2);
+                    } catch (Throwable ignored) {
+                    }
+                    tab.view2 = null;
+                }
+            }
+        }
+        for (ArrayList<TabDrawable> accountDrawables : tabDrawables.values()) {
+            if (accountDrawables == null) continue;
+            for (int i = accountDrawables.size() - 1; i >= 0; --i) {
+                TabDrawable drawable = accountDrawables.get(i);
+                if (drawable == null || drawable.parentView == null || isLastInstance
+                        || AndroidUtilities.findActivity(drawable.parentView.getContext()) == activity) {
+                    if (drawable != null && drawable.closeRipple != null) {
+                        drawable.closeRipple.setCallback(null);
+                    }
+                    accountDrawables.remove(i);
+                }
+            }
+        }
     }
 
     public TabDrawable findTabDrawable(WebTabData tab) {

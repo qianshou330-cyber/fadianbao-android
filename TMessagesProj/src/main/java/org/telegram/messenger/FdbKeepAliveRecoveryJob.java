@@ -46,11 +46,19 @@ public class FdbKeepAliveRecoveryJob extends JobService implements NotificationC
     private Runnable connectedGraceRunnable;
     private final List<Integer> observedAccounts = new ArrayList<>();
 
-    public static void resetBackoff(Context context) {
+    private static void resetBackoffAttemptOnly(Context context) {
         if (context == null) return;
         try {
             SharedPreferences sp = context.getApplicationContext().getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
             sp.edit().putInt(KEY_ATTEMPT, 0).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static void resetBackoff(Context context) {
+        if (context == null) return;
+        resetBackoffAttemptOnly(context);
+        try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                 JobScheduler js = (JobScheduler) context.getApplicationContext().getSystemService(Context.JOB_SCHEDULER_SERVICE);
                 if (js != null) {
@@ -74,7 +82,9 @@ public class FdbKeepAliveRecoveryJob extends JobService implements NotificationC
         if (context == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) {
             return;
         }
-        if (!org.telegram.ui.FdbPrivacyConsentDialog.hasConsented() || !hasActiveLoggedInAccount()) {
+        if (!org.telegram.ui.FdbPrivacyConsentDialog.hasConsented()
+                || !hasActiveLoggedInAccount()
+                || !ApplicationLoader.isPushServiceEnabled()) {
             resetBackoff(context);
             return;
         }
@@ -164,8 +174,8 @@ public class FdbKeepAliveRecoveryJob extends JobService implements NotificationC
                 } catch (Throwable ignored) {
                 }
             }
-            if (!hasActiveLoggedInAccount()) {
-                resetBackoff(FdbKeepAliveRecoveryJob.this);
+            if (!hasActiveLoggedInAccount() || !ApplicationLoader.isPushServiceEnabled()) {
+                resetBackoffAttemptOnly(FdbKeepAliveRecoveryJob.this);
             } else if (allowReschedule) {
                 boolean isForeground = !ApplicationLoader.mainInterfacePaused && !ApplicationLoader.mainInterfaceStopped;
                 if (!isForeground && org.telegram.ui.FdbPrivacyConsentDialog.hasConsented()) {
@@ -189,9 +199,8 @@ public class FdbKeepAliveRecoveryJob extends JobService implements NotificationC
 
     @Override
     public boolean onStartJob(JobParameters params) {
-        if (!org.telegram.ui.FdbPrivacyConsentDialog.hasConsented()) {
-            resetBackoff(this);
-            jobFinished(params, false);
+        if (!org.telegram.ui.FdbPrivacyConsentDialog.hasConsented() || !ApplicationLoader.isPushServiceEnabled()) {
+            resetBackoffAttemptOnly(this);
             return false;
         }
         cleanupObserversAndTimers();
@@ -205,6 +214,13 @@ public class FdbKeepAliveRecoveryJob extends JobService implements NotificationC
                 FileLog.e("FdbKeepAliveRecoveryJob postInit error", e);
             }
         }
+        if (!ApplicationLoader.isPushServiceEnabled()) {
+            resetBackoffAttemptOnly(this);
+            cleanupObserversAndTimers();
+            activeParams = null;
+            jobCompleted = true;
+            return false;
+        }
         final boolean isForeground = !ApplicationLoader.mainInterfacePaused && !ApplicationLoader.mainInterfaceStopped;
         try {
             for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
@@ -214,8 +230,10 @@ public class FdbKeepAliveRecoveryJob extends JobService implements NotificationC
                 }
             }
             if (observedAccounts.isEmpty()) {
-                resetBackoff(this);
-                completeJob(false, false);
+                resetBackoffAttemptOnly(this);
+                cleanupObserversAndTimers();
+                activeParams = null;
+                jobCompleted = true;
                 return false;
             }
             ConnectionsManager.clearDnsCache();
@@ -225,8 +243,8 @@ public class FdbKeepAliveRecoveryJob extends JobService implements NotificationC
                 ConnectionsManager.getInstance(acc).checkConnection();
             }
             if (isForeground) {
+                resetBackoffAttemptOnly(this);
                 ApplicationLoader.startPushService();
-                resetBackoff(this);
             }
             finishTimeoutRunnable = () -> completeJob(false);
             AndroidUtilities.runOnUIThread(finishTimeoutRunnable, RECOVERY_MAX_WAIT_MS);
@@ -248,8 +266,8 @@ public class FdbKeepAliveRecoveryJob extends JobService implements NotificationC
     public boolean onStopJob(JobParameters params) {
         jobStopped = true;
         completeJob(true, false);
-        if (!hasActiveLoggedInAccount()) {
-            resetBackoff(this);
+        if (!hasActiveLoggedInAccount() || !ApplicationLoader.isPushServiceEnabled()) {
+            resetBackoffAttemptOnly(this);
             return false;
         }
         return true;

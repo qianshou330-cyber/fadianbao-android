@@ -17,6 +17,7 @@ import com.google.android.gms.cast.framework.SessionManagerListener;
 import com.google.android.gms.cast.framework.media.RemoteMediaClient;
 
 import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.BuildVars;
 import org.telegram.ui.CastSync;
 import org.telegram.ui.PhotoViewer;
 
@@ -34,7 +35,11 @@ public class ChromecastController implements SessionManagerListener<CastSession>
 
     private ChromecastController() {
         CastContext castContext = CastContext.getSharedInstance(ApplicationLoader.applicationContext);
-        castContext.addCastStateListener(i -> Log.d(CAST_STATE, "onCastStateChanged " + i));  // ???
+        castContext.addCastStateListener(i -> {
+            if (BuildVars.LOGS_ENABLED) {
+                Log.d(CAST_STATE, "onCastStateChanged " + i);
+            }
+        });
 
         state = new ChromecastControllerState();
 
@@ -49,7 +54,9 @@ public class ChromecastController implements SessionManagerListener<CastSession>
     }
 
     public void setCurrentMediaAndCastIfNeeded(ChromecastMediaVariations newMedia) {
-        Log.d(CAST_CONTROLLER, "set current media");
+        if (BuildVars.LOGS_ENABLED) {
+            Log.d(CAST_CONTROLLER, "set current media");
+        }
         ChromecastMediaVariations currentMedia = state.getMedia();
         if (CastSync.isActive() && eq(currentMedia, newMedia)) {
 //            CastSync.syncInterface();
@@ -183,7 +190,9 @@ public class ChromecastController implements SessionManagerListener<CastSession>
                     index += 1;
                 }
             }
-            Log.e(CAST_CLIENT_TAG, "next attempt " + lastMediaErrorCode + " " + index + " " + attempt);
+            if (BuildVars.LOGS_ENABLED) {
+                Log.e(CAST_CLIENT_TAG, "next attempt " + lastMediaErrorCode + " " + index + " " + attempt);
+            }
             loadImpl();
         }
 
@@ -205,12 +214,16 @@ public class ChromecastController implements SessionManagerListener<CastSession>
 
         @Override
         public void onAdBreakStatusUpdated() {
-            Log.d(CAST_CLIENT_TAG, "onAdBreakStatusUpdated " + session.getSessionId());
+            if (BuildVars.LOGS_ENABLED) {
+                Log.d(CAST_CLIENT_TAG, "onAdBreakStatusUpdated " + session.getSessionId());
+            }
         }
 
         @Override
         public void onMediaError(@NonNull MediaError mediaError) {
-            Log.d(CAST_CLIENT_TAG, "onMediaError " + session.getSessionId() + " " + mediaError.getDetailedErrorCode() + " " + mediaError.getRequestId());
+            if (BuildVars.LOGS_ENABLED) {
+                Log.d(CAST_CLIENT_TAG, "onMediaError " + session.getSessionId() + " " + mediaError.getDetailedErrorCode() + " " + mediaError.getRequestId());
+            }
 
             final Integer errorCode = mediaError.getDetailedErrorCode();
             lastMediaErrorCode = errorCode != null ? errorCode : -1;
@@ -218,31 +231,43 @@ public class ChromecastController implements SessionManagerListener<CastSession>
 
         @Override
         public void onMetadataUpdated() {
-            Log.d(CAST_CLIENT_TAG, "onMetadataUpdated " + session.getSessionId());
+            if (BuildVars.LOGS_ENABLED) {
+                Log.d(CAST_CLIENT_TAG, "onMetadataUpdated " + session.getSessionId());
+            }
         }
 
         @Override
         public void onPreloadStatusUpdated() {
-            Log.d(CAST_CLIENT_TAG, "onPreloadStatusUpdated " + session.getSessionId());
+            if (BuildVars.LOGS_ENABLED) {
+                Log.d(CAST_CLIENT_TAG, "onPreloadStatusUpdated " + session.getSessionId());
+            }
         }
 
         @Override
         public void onQueueStatusUpdated() {
-            Log.d(CAST_CLIENT_TAG, "onQueueStatusUpdated " + session.getSessionId());
+            if (BuildVars.LOGS_ENABLED) {
+                Log.d(CAST_CLIENT_TAG, "onQueueStatusUpdated " + session.getSessionId());
+            }
         }
 
         @Override
         public void onSendingRemoteMediaRequest() {
-            Log.d(CAST_CLIENT_TAG, "onSendingRemoteMediaRequest " + session.getSessionId());
+            if (BuildVars.LOGS_ENABLED) {
+                Log.d(CAST_CLIENT_TAG, "onSendingRemoteMediaRequest " + session.getSessionId());
+            }
         }
 
         @Override
         public void onStatusUpdated() {
-            Log.d(CAST_CLIENT_TAG, "onStatusUpdated " + session.getSessionId());
+            if (BuildVars.LOGS_ENABLED) {
+                Log.d(CAST_CLIENT_TAG, "onStatusUpdated " + session.getSessionId());
+            }
 
             final int idleReason = client.getIdleReason();
             if (idleReason != lastIdleReason) {
-                Log.d(CAST_CLIENT_TAG, "idleReason " + idleReason);
+                if (BuildVars.LOGS_ENABLED) {
+                    Log.d(CAST_CLIENT_TAG, "idleReason " + idleReason);
+                }
                 lastIdleReason = idleReason;
                 if (idleReason == MediaStatus.IDLE_REASON_CANCELED) {
                     close();
@@ -265,50 +290,68 @@ public class ChromecastController implements SessionManagerListener<CastSession>
 
     @Override
     public void onSessionStarting(@NonNull CastSession castSession) {
-        Log.d(CAST_SESSION_TAG, "onSessionStarting " + castSession.getSessionId());
+        if (BuildVars.LOGS_ENABLED) {
+            Log.d(CAST_SESSION_TAG, "onSessionStarting " + castSession.getSessionId());
+        }
         tryInitClient(castSession);
     }
 
     @Override
     public void onSessionStarted(@NonNull CastSession castSession, @NonNull String s) {
-        Log.d(CAST_SESSION_TAG, "onSessionStarted " + castSession.getSessionId() + " " + s);
+        if (BuildVars.LOGS_ENABLED) {
+            Log.d(CAST_SESSION_TAG, "onSessionStarted " + castSession.getSessionId() + " " + s);
+        }
         tryInitClient(castSession);
     }
 
     @Override
     public void onSessionEnded(@NonNull CastSession castSession, int i) {
-        Log.d(CAST_SESSION_TAG, "onSessionEnded " + castSession.getSessionId() + " " + i);
+        if (BuildVars.LOGS_ENABLED) {
+            Log.d(CAST_SESSION_TAG, "onSessionEnded " + castSession.getSessionId() + " " + i);
+        }
         state.setClient(null);
     }
 
     @Override
     public void onSessionEnding(@NonNull CastSession castSession) {
-        Log.d(CAST_SESSION_TAG, "onSessionEnding " + castSession.getSessionId());
+        if (BuildVars.LOGS_ENABLED) {
+            Log.d(CAST_SESSION_TAG, "onSessionEnding " + castSession.getSessionId());
+        }
     }
 
     @Override
     public void onSessionResumeFailed(@NonNull CastSession castSession, int i) {
-        Log.d(CAST_SESSION_TAG, "onSessionResumeFailed " + castSession.getSessionId() + " " + i);
+        if (BuildVars.LOGS_ENABLED) {
+            Log.d(CAST_SESSION_TAG, "onSessionResumeFailed " + castSession.getSessionId() + " " + i);
+        }
     }
 
     @Override
     public void onSessionResumed(@NonNull CastSession castSession, boolean b) {
-        Log.d(CAST_SESSION_TAG, "onSessionResumed " + castSession.getSessionId() + " " + b);
+        if (BuildVars.LOGS_ENABLED) {
+            Log.d(CAST_SESSION_TAG, "onSessionResumed " + castSession.getSessionId() + " " + b);
+        }
     }
 
     @Override
     public void onSessionResuming(@NonNull CastSession castSession, @NonNull String s) {
-        Log.d(CAST_SESSION_TAG, "onSessionResuming " + castSession.getSessionId() + " " + s);
+        if (BuildVars.LOGS_ENABLED) {
+            Log.d(CAST_SESSION_TAG, "onSessionResuming " + castSession.getSessionId() + " " + s);
+        }
     }
 
     @Override
     public void onSessionStartFailed(@NonNull CastSession castSession, int i) {
-        Log.d(CAST_SESSION_TAG, "onSessionStartFailed " + castSession.getSessionId() + " " + i);
+        if (BuildVars.LOGS_ENABLED) {
+            Log.d(CAST_SESSION_TAG, "onSessionStartFailed " + castSession.getSessionId() + " " + i);
+        }
     }
 
     @Override
     public void onSessionSuspended(@NonNull CastSession castSession, int i) {
-        Log.d(CAST_SESSION_TAG, "onSessionStartSuspended " + castSession.getSessionId() + " " + i);
+        if (BuildVars.LOGS_ENABLED) {
+            Log.d(CAST_SESSION_TAG, "onSessionStartSuspended " + castSession.getSessionId() + " " + i);
+        }
     }
 
 }

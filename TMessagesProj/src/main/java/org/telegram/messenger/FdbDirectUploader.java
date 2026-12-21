@@ -721,14 +721,28 @@ public final class FdbDirectUploader {
                 // If OSS was already working (>0 completed parts) and a 403 occurs (e.g. 15-min URL expiry), refresh once.
                 // Decrement attempt so even a 403 on the final attempt gets one clean retry with the refreshed URL.
                 if (pue.httpCode == 403 && completedPartsCount.get() > 0 && !refreshedAfter403) {
-                    refreshedAfter403 = true;
-                    String refreshed = getOrFetchPresignedUrl(uploadId, partNum, totalParts, presignedUrls, presignLock, true);
+                    String refreshed = null;
+                    boolean transientRefreshError = false;
+                    try {
+                        refreshed = getOrFetchPresignedUrl(uploadId, partNum, totalParts, presignedUrls, presignLock, true);
+                    } catch (IOException refreshErr) {
+                        lastErr = refreshErr;
+                        transientRefreshError = !(refreshErr instanceof PartUploadException && ((PartUploadException) refreshErr).nonRetryable);
+                        if (BuildVars.LOGS_ENABLED) {
+                            FileLog.e("FdbDirectUploader 403 presign refresh failed part=" + partNum, refreshErr);
+                        }
+                    }
                     if (!TextUtils.isEmpty(refreshed)) {
+                        refreshedAfter403 = true;
                         if (attempt >= maxRetries) {
                             attempt = maxRetries - 1;
                         }
                         continue;
                     }
+                    if (transientRefreshError) {
+                        continue;
+                    }
+                    refreshedAfter403 = true;
                 }
                 if (pue.nonRetryable) {
                     throw pue;

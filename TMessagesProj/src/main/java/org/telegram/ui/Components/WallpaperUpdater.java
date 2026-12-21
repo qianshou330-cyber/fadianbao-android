@@ -113,8 +113,14 @@ public class WallpaperUpdater {
             final Activity activity = parentFragment.getParentActivity();
             if (activity != null) {
                 if (Build.VERSION.SDK_INT >= 33) {
-                    if (activity.checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) != PackageManager.PERMISSION_GRANTED) {
-                        activity.requestPermissions(new String[]{Manifest.permission.READ_MEDIA_IMAGES}, BasePermissionsActivity.REQUEST_CODE_EXTERNAL_STORAGE);
+                    boolean hasMediaAccess = activity.checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED
+                            || (Build.VERSION.SDK_INT >= 34 && activity.checkSelfPermission(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED);
+                    if (!hasMediaAccess) {
+                        if (Build.VERSION.SDK_INT >= 34) {
+                            activity.requestPermissions(new String[]{Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED}, BasePermissionsActivity.REQUEST_CODE_EXTERNAL_STORAGE);
+                        } else {
+                            activity.requestPermissions(new String[]{Manifest.permission.READ_MEDIA_IMAGES}, BasePermissionsActivity.REQUEST_CODE_EXTERNAL_STORAGE);
+                        }
                         return;
                     }
                 } else if (Build.VERSION.SDK_INT >= 23) {

@@ -621,11 +621,15 @@ def run_qr_and_deeplink_matrix(
         ("xss_javascript_blocked", "javascript:alert(1)", "negative", False),
     ]
 
+    in_app_root_vectors = {"aiwl_root_user", "www_aiwl_root_user", "aiwl_root_story_link"}
     run_adb(["logcat", "-c"], timeout=10)
     for name, url, kind, capture_shot in vectors:
         back_to_chat_list(max_backs=4)
         wait_s = 2.2 if kind == "positive" else 1.2
-        res = run_adb(["shell", f"am start -a android.intent.action.VIEW -d '{url}' {PKG}"], timeout=20)
+        if name in in_app_root_vectors:
+            res = run_adb(["shell", f"am start -a android.intent.action.VIEW -d '{url}' -n {PKG}/org.telegram.ui.LaunchActivity"], timeout=20)
+        else:
+            res = run_adb(["shell", f"am start -a android.intent.action.VIEW -d '{url}' {PKG}"], timeout=20)
         time.sleep(wait_s)
         if capture_shot:
             shot_fn(f"deeplink_{name}", f"深链/扫码向量验证：{url}", dump=False)
@@ -1430,13 +1434,13 @@ def main() -> int:
         swipe_up(w, h, wait=0.9)
         swipe_up(w, h, wait=0.9)
         swipe_up(w, h, wait=0.9)
-        footer_root = shot("about_version_footer", "设置底部：发电报 Android 版 v4.0.22（含检查更新 / 导出脱敏诊断日志 / 隐私政策）")
+        footer_root = shot("about_version_footer", "设置底部：发电报 Android 版 v4.0.23（含检查更新 / 导出脱敏诊断日志 / 隐私政策）")
         footer_texts = collect_texts(footer_root)
         if any(k in footer_texts for k in ("使用账号密码登录", "请输入手机号", "下一步")):
             raise RuntimeError(f"P0 REGRESSION: about_version_footer dropped to login screen! texts={footer_texts[:12]}")
         if not tap_text(["检查发电报版本更新"], wait=2.4, root=footer_root):
             tap(int(w * 0.50), int(h * 0.78), wait=2.4)
-        shot("update_check", "点击检查更新后的结果提示（HTTPS 链路正常返回当前版本已是最新 v4.0.22）", dump=False)
+        shot("update_check", "点击检查更新后的结果提示（HTTPS 链路正常返回当前版本已是最新 v4.0.23）", dump=False)
         back_to_chat_list()
 
     # ── C. Admin account ───────────────────────────────────────────────────

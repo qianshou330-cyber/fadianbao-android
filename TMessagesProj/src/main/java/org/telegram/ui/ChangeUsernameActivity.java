@@ -1380,8 +1380,8 @@ public class ChangeUsernameActivity extends BaseFragment {
                 }
             }
         }
-        if (name == null || name.length() < 3) {
-            final String shortMsg = "用户名至少需要 3 个字符";
+        if (name == null || name.length() < 5) {
+            final String shortMsg = LocaleController.getString(R.string.UsernameInvalidShort);
             if (alert) {
                 AlertsCreator.showSimpleAlert(this, shortMsg);
             } else {
@@ -1462,18 +1462,14 @@ public class ChangeUsernameActivity extends BaseFragment {
                                     statusTextView.setText(org.telegram.messenger.FdbConfig.USERNAME_LOCKED_TEXT);
                                     statusTextView.setTag(Theme.key_text_RedRegular);
                                     ThemeBind.textColor(statusTextView, Theme.key_text_RedRegular);
-                                } else if (error != null && "USERNAME_INVALID".equals(error.text) && req.username.length() == 4) {
-                                    statusTextView.setText(LocaleController.getString(R.string.UsernameInvalidShort));
+                                } else if (error != null && "USERNAME_INVALID".equals(error.text)) {
+                                    statusTextView.setText(LocaleController.getString(req.username.length() < 5 ? R.string.UsernameInvalidShort : R.string.UsernameInvalid));
                                     statusTextView.setTag(Theme.key_text_RedRegular);
                                     ThemeBind.textColor(statusTextView, Theme.key_text_RedRegular);
                                 } else if (error != null && "USERNAME_PURCHASE_AVAILABLE".equals(error.text)) {
-                                    if (req.username.length() == 4) {
-                                        statusTextView.setText(LocaleController.getString(R.string.UsernameInvalidShortPurchase));
-                                    } else {
-                                        statusTextView.setText(LocaleController.getString(R.string.UsernameInUsePurchase));
-                                    }
-                                    statusTextView.setTag(Theme.key_windowBackgroundWhiteGrayText8);
-                                    ThemeBind.textColor(statusTextView, Theme.key_windowBackgroundWhiteGrayText8);
+                                    statusTextView.setText(LocaleController.getString(R.string.UsernameInUse));
+                                    statusTextView.setTag(Theme.key_text_RedRegular);
+                                    ThemeBind.textColor(statusTextView, Theme.key_text_RedRegular);
                                 } else {
                                     statusTextView.setText(LocaleController.getString(R.string.UsernameInUse));
                                     statusTextView.setTag(Theme.key_text_RedRegular);

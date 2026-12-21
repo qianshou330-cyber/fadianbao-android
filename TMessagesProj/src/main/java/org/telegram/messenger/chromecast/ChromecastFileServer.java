@@ -131,12 +131,16 @@ public class ChromecastFileServer extends NanoHTTPD {
     public Response serve(IHTTPSession session) {
         final int reqId = this.reqId.incrementAndGet();
 
-        Log.d(TAG, "Request " + reqId + " " + session.getMethod() + " " + session.getUri() + " " + session.getHeaders().get("range"));
+        if (org.telegram.messenger.BuildVars.LOGS_ENABLED) {
+            Log.d(TAG, "Request " + reqId + " " + session.getMethod() + " " + session.getUri() + " " + session.getHeaders().get("range"));
+        }
         try {
             // Log.d(TAG, "Response " + reqId);
             return addCorsHeaders(serveImpl(session));
         } catch (Throwable e) {
-            Log.d(TAG, "Error " + reqId);
+            if (org.telegram.messenger.BuildVars.LOGS_ENABLED) {
+                Log.d(TAG, "Error " + reqId);
+            }
             return addCorsHeaders(newFixedLengthResponse(Response.Status.INTERNAL_ERROR, "text/plain", "Error reading file"));
         }
     }

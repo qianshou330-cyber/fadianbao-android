@@ -2536,35 +2536,40 @@ public class NotificationsController extends BaseController implements Notificat
         return null;
     }
 
-    char[] spoilerChars = new char[] {
+    private static final char[] SPOILER_CHARS = new char[] {
         '⠌', '⡢', '⢑', '⠨', '⠥', '⠮', '⡑'
     };
 
-    private String replaceSpoilers(MessageObject messageObject) {
+    public static String replaceSpoilers(MessageObject messageObject) {
         if (messageObject == null || messageObject.messageOwner == null) {
             return null;
         }
         messageObject.spoilLoginCode();
-        String text = messageObject.messageOwner.message;
+        String text = !TextUtils.isEmpty(messageObject.messageOwner.message)
+                ? messageObject.messageOwner.message
+                : (messageObject.messageText != null ? messageObject.messageText.toString() : null);
         if (text == null) {
             return null;
         }
-        if (messageObject.messageOwner.entities == null || messageObject.messageOwner.entities.isEmpty()) {
-            return text;
-        }
-        StringBuilder stringBuilder = new StringBuilder(text);
-        int textLen = stringBuilder.length();
-        for (int i = 0; i < messageObject.messageOwner.entities.size(); i++) {
-            if (messageObject.messageOwner.entities.get(i) instanceof TLRPC.TL_messageEntitySpoiler) {
-                TLRPC.TL_messageEntitySpoiler spoiler = (TLRPC.TL_messageEntitySpoiler) messageObject.messageOwner.entities.get(i);
-                int start = Math.max(0, spoiler.offset);
-                int end = Math.min(textLen, spoiler.offset + spoiler.length);
-                for (int j = start; j < end; j++) {
-                    stringBuilder.setCharAt(j, spoilerChars[(j - start) % spoilerChars.length]);
+        synchronized (messageObject.messageOwner) {
+            ArrayList<TLRPC.MessageEntity> entities = messageObject.messageOwner.entities;
+            if (entities == null || entities.isEmpty()) {
+                return text;
+            }
+            StringBuilder stringBuilder = new StringBuilder(text);
+            int textLen = stringBuilder.length();
+            for (int i = 0; i < entities.size(); i++) {
+                TLRPC.MessageEntity entity = entities.get(i);
+                if (entity instanceof TLRPC.TL_messageEntitySpoiler) {
+                    int start = Math.max(0, entity.offset);
+                    int end = Math.min(textLen, entity.offset + entity.length);
+                    for (int j = start; j < end; j++) {
+                        stringBuilder.setCharAt(j, SPOILER_CHARS[(j - start) % SPOILER_CHARS.length]);
+                    }
                 }
             }
+            return stringBuilder.toString();
         }
-        return stringBuilder.toString();
     }
 
     private String getStringForMessage(MessageObject messageObject, boolean shortMessage, boolean[] text, boolean[] preview) {
@@ -2742,7 +2747,8 @@ public class NotificationsController extends BaseController implements Notificat
                             }
                         } else if (messageObject.messageOwner.media instanceof TLRPC.TL_messageMediaPhoto) {
                             if (!shortMessage && Build.VERSION.SDK_INT >= 19 && !TextUtils.isEmpty(messageObject.messageOwner.message)) {
-                                msg = LocaleController.formatString(R.string.NotificationMessageText, name, "\uD83D\uDDBC " + messageObject.messageOwner.message);
+                                String maskedMsg = replaceSpoilers(messageObject);
+                                msg = LocaleController.formatString(R.string.NotificationMessageText, name, "\uD83D\uDDBC " + (maskedMsg != null ? maskedMsg : messageObject.messageOwner.message));
                                 text[0] = true;
                             } else {
                                 if (messageObject.messageOwner.media.ttl_seconds != 0) {
@@ -2753,7 +2759,8 @@ public class NotificationsController extends BaseController implements Notificat
                             }
                         } else if (messageObject.isVideo()) {
                             if (!shortMessage && Build.VERSION.SDK_INT >= 19 && !TextUtils.isEmpty(messageObject.messageOwner.message)) {
-                                msg = LocaleController.formatString(R.string.NotificationMessageText, name, "\uD83D\uDCF9 " + messageObject.messageOwner.message);
+                                String maskedMsg = replaceSpoilers(messageObject);
+                                msg = LocaleController.formatString(R.string.NotificationMessageText, name, "\uD83D\uDCF9 " + (maskedMsg != null ? maskedMsg : messageObject.messageOwner.message));
                                 text[0] = true;
                             } else {
                                 if (messageObject.messageOwner.media.ttl_seconds != 0) {
@@ -2802,14 +2809,16 @@ public class NotificationsController extends BaseController implements Notificat
                                 }
                             } else if (messageObject.isGif()) {
                                 if (!shortMessage && Build.VERSION.SDK_INT >= 19 && !TextUtils.isEmpty(messageObject.messageOwner.message)) {
-                                    msg = LocaleController.formatString(R.string.NotificationMessageText, name, "\uD83C\uDFAC " + messageObject.messageOwner.message);
+                                    String maskedMsg = replaceSpoilers(messageObject);
+                                    msg = LocaleController.formatString(R.string.NotificationMessageText, name, "\uD83C\uDFAC " + (maskedMsg != null ? maskedMsg : messageObject.messageOwner.message));
                                     text[0] = true;
                                 } else {
                                     msg = LocaleController.formatString(R.string.NotificationMessageGif, name);
                                 }
                             } else {
                                 if (!shortMessage && Build.VERSION.SDK_INT >= 19 && !TextUtils.isEmpty(messageObject.messageOwner.message)) {
-                                    msg = LocaleController.formatString(R.string.NotificationMessageText, name, "\uD83D\uDCCE " + messageObject.messageOwner.message);
+                                    String maskedMsg = replaceSpoilers(messageObject);
+                                    msg = LocaleController.formatString(R.string.NotificationMessageText, name, "\uD83D\uDCCE " + (maskedMsg != null ? maskedMsg : messageObject.messageOwner.message));
                                     text[0] = true;
                                 } else {
                                     msg = LocaleController.formatString(R.string.NotificationMessageDocument, name);
@@ -2817,7 +2826,8 @@ public class NotificationsController extends BaseController implements Notificat
                             }
                         } else {
                             if (!shortMessage && !TextUtils.isEmpty(messageObject.messageText)) {
-                                msg = LocaleController.formatString(R.string.NotificationMessageText, name, messageObject.messageText);
+                                String maskedMsg = replaceSpoilers(messageObject);
+                                msg = LocaleController.formatString(R.string.NotificationMessageText, name, maskedMsg != null ? maskedMsg : messageObject.messageText);
                                 text[0] = true;
                             } else {
                                 msg = LocaleController.formatString(R.string.NotificationMessageNoText, name);
@@ -2975,14 +2985,16 @@ public class NotificationsController extends BaseController implements Notificat
                                         msg = LocaleController.formatString(R.string.NotificationActionPinnedMusic, name, getTitle(chat));
                                     } else if (object.isVideo()) {
                                         if (Build.VERSION.SDK_INT >= 19 && !TextUtils.isEmpty(object.messageOwner.message)) {
-                                            String message = "\uD83D\uDCF9 " + object.messageOwner.message;
+                                            String maskedObj = replaceSpoilers(object);
+                                            String message = "\uD83D\uDCF9 " + (maskedObj != null ? maskedObj : object.messageOwner.message);
                                             msg = LocaleController.formatString(R.string.NotificationActionPinnedText, name, message, getTitle(chat));
                                         } else {
                                             msg = LocaleController.formatString(R.string.NotificationActionPinnedVideo, name, getTitle(chat));
                                         }
                                     } else if (object.isGif()) {
                                         if (Build.VERSION.SDK_INT >= 19 && !TextUtils.isEmpty(object.messageOwner.message)) {
-                                            String message = "\uD83C\uDFAC " + object.messageOwner.message;
+                                            String maskedObj = replaceSpoilers(object);
+                                            String message = "\uD83C\uDFAC " + (maskedObj != null ? maskedObj : object.messageOwner.message);
                                             msg = LocaleController.formatString(R.string.NotificationActionPinnedText, name, message, getTitle(chat));
                                         } else {
                                             msg = LocaleController.formatString(R.string.NotificationActionPinnedGif, name, getTitle(chat));
@@ -3000,7 +3012,8 @@ public class NotificationsController extends BaseController implements Notificat
                                         }
                                     } else if (object.messageOwner.media instanceof TLRPC.TL_messageMediaDocument) {
                                         if (Build.VERSION.SDK_INT >= 19 && !TextUtils.isEmpty(object.messageOwner.message)) {
-                                            String message = "\uD83D\uDCCE " + object.messageOwner.message;
+                                            String maskedObj = replaceSpoilers(object);
+                                            String message = "\uD83D\uDCCE " + (maskedObj != null ? maskedObj : object.messageOwner.message);
                                             msg = LocaleController.formatString(R.string.NotificationActionPinnedText, name, message, getTitle(chat));
                                         } else {
                                             msg = LocaleController.formatString(R.string.NotificationActionPinnedFile, name, getTitle(chat));
@@ -3024,7 +3037,8 @@ public class NotificationsController extends BaseController implements Notificat
                                         msg = LocaleController.formatString(R.string.NotificationActionPinnedTodo2, name, getTitle(chat), mediaPoll.todo.title.text);
                                     } else if (object.messageOwner.media instanceof TLRPC.TL_messageMediaPhoto) {
                                         if (Build.VERSION.SDK_INT >= 19 && !TextUtils.isEmpty(object.messageOwner.message)) {
-                                            String message = "\uD83D\uDDBC " + object.messageOwner.message;
+                                            String maskedObj = replaceSpoilers(object);
+                                            String message = "\uD83D\uDDBC " + (maskedObj != null ? maskedObj : object.messageOwner.message);
                                             msg = LocaleController.formatString(R.string.NotificationActionPinnedText, name, message, getTitle(chat));
                                         } else {
                                             msg = LocaleController.formatString(R.string.NotificationActionPinnedPhoto, name, getTitle(chat));
@@ -3032,7 +3046,8 @@ public class NotificationsController extends BaseController implements Notificat
                                     } else if (object.messageOwner.media instanceof TLRPC.TL_messageMediaGame) {
                                         msg = LocaleController.formatString(R.string.NotificationActionPinnedGame, name, getTitle(chat));
                                     } else if (object.messageText != null && object.messageText.length() > 0) {
-                                        CharSequence message = object.messageText;
+                                        String maskedObj = replaceSpoilers(object);
+                                        CharSequence message = maskedObj != null ? maskedObj : object.messageText;
                                         if (message.length() > 20) {
                                             message = message.subSequence(0, 20) + "...";
                                         }
@@ -3050,14 +3065,16 @@ public class NotificationsController extends BaseController implements Notificat
                                         msg = LocaleController.formatString(R.string.NotificationActionPinnedMusicChannel, getTitle(chat));
                                     } else if (object.isVideo()) {
                                         if (Build.VERSION.SDK_INT >= 19 && !TextUtils.isEmpty(object.messageOwner.message)) {
-                                            String message = "\uD83D\uDCF9 " + object.messageOwner.message;
+                                            String maskedObj = replaceSpoilers(object);
+                                            String message = "\uD83D\uDCF9 " + (maskedObj != null ? maskedObj : object.messageOwner.message);
                                             msg = LocaleController.formatString(R.string.NotificationActionPinnedTextChannel, getTitle(chat), message);
                                         } else {
                                             msg = LocaleController.formatString(R.string.NotificationActionPinnedVideoChannel, getTitle(chat));
                                         }
                                     } else if (object.isGif()) {
                                         if (Build.VERSION.SDK_INT >= 19 && !TextUtils.isEmpty(object.messageOwner.message)) {
-                                            String message = "\uD83C\uDFAC " + object.messageOwner.message;
+                                            String maskedObj = replaceSpoilers(object);
+                                            String message = "\uD83C\uDFAC " + (maskedObj != null ? maskedObj : object.messageOwner.message);
                                             msg = LocaleController.formatString(R.string.NotificationActionPinnedTextChannel, getTitle(chat), message);
                                         } else {
                                             msg = LocaleController.formatString(R.string.NotificationActionPinnedGifChannel, getTitle(chat));
@@ -3075,7 +3092,8 @@ public class NotificationsController extends BaseController implements Notificat
                                         }
                                     } else if (object.messageOwner.media instanceof TLRPC.TL_messageMediaDocument) {
                                         if (Build.VERSION.SDK_INT >= 19 && !TextUtils.isEmpty(object.messageOwner.message)) {
-                                            String message = "\uD83D\uDCCE " + object.messageOwner.message;
+                                            String maskedObj = replaceSpoilers(object);
+                                            String message = "\uD83D\uDCCE " + (maskedObj != null ? maskedObj : object.messageOwner.message);
                                             msg = LocaleController.formatString(R.string.NotificationActionPinnedTextChannel, getTitle(chat), message);
                                         } else {
                                             msg = LocaleController.formatString(R.string.NotificationActionPinnedFileChannel, getTitle(chat));
@@ -3099,7 +3117,8 @@ public class NotificationsController extends BaseController implements Notificat
                                         msg = LocaleController.formatString(R.string.NotificationActionPinnedTodoChannel2, getTitle(chat), mediaPoll.todo.title.text);
                                     } else if (object.messageOwner.media instanceof TLRPC.TL_messageMediaPhoto) {
                                         if (Build.VERSION.SDK_INT >= 19 && !TextUtils.isEmpty(object.messageOwner.message)) {
-                                            String message = "\uD83D\uDDBC " + object.messageOwner.message;
+                                            String maskedObj = replaceSpoilers(object);
+                                            String message = "\uD83D\uDDBC " + (maskedObj != null ? maskedObj : object.messageOwner.message);
                                             msg = LocaleController.formatString(R.string.NotificationActionPinnedTextChannel, getTitle(chat), message);
                                         } else {
                                             msg = LocaleController.formatString(R.string.NotificationActionPinnedPhotoChannel, getTitle(chat));
@@ -3107,7 +3126,8 @@ public class NotificationsController extends BaseController implements Notificat
                                     } else if (object.messageOwner.media instanceof TLRPC.TL_messageMediaGame) {
                                         msg = LocaleController.formatString(R.string.NotificationActionPinnedGameChannel, getTitle(chat));
                                     } else if (object.messageText != null && object.messageText.length() > 0) {
-                                        CharSequence message = object.messageText;
+                                        String maskedObj = replaceSpoilers(object);
+                                        CharSequence message = maskedObj != null ? maskedObj : object.messageText;
                                         if (message.length() > 20) {
                                             message = message.subSequence(0, 20) + "...";
                                         }
@@ -3136,7 +3156,8 @@ public class NotificationsController extends BaseController implements Notificat
                     } else if (ChatObject.isChannel(chat) && !chat.megagroup) {
                         if (messageObject.isMediaEmpty()) {
                             if (!shortMessage && !TextUtils.isEmpty(messageObject.messageOwner.message)) {
-                                msg = LocaleController.formatString(R.string.NotificationMessageText, name, messageObject.messageOwner.message);
+                                String maskedMsg = replaceSpoilers(messageObject);
+                                msg = LocaleController.formatString(R.string.NotificationMessageText, name, maskedMsg != null ? maskedMsg : messageObject.messageOwner.message);
                                 text[0] = true;
                             } else {
                                 msg = LocaleController.formatString(R.string.ChannelMessageNoText, name);
@@ -3146,14 +3167,16 @@ public class NotificationsController extends BaseController implements Notificat
                             msg = LocaleController.formatPluralString("NotificationChannelMessagePaidMedia", (int) paidMedia.stars_amount, getTitle(chat));
                         } else if (messageObject.messageOwner.media instanceof TLRPC.TL_messageMediaPhoto) {
                             if (!shortMessage && Build.VERSION.SDK_INT >= 19 && !TextUtils.isEmpty(messageObject.messageOwner.message)) {
-                                msg = LocaleController.formatString(R.string.NotificationMessageText, name, "\uD83D\uDDBC " + messageObject.messageOwner.message);
+                                String maskedMsg = replaceSpoilers(messageObject);
+                                msg = LocaleController.formatString(R.string.NotificationMessageText, name, "\uD83D\uDDBC " + (maskedMsg != null ? maskedMsg : messageObject.messageOwner.message));
                                 text[0] = true;
                             } else {
                                 msg = LocaleController.formatString(R.string.ChannelMessagePhoto, name);
                             }
                         } else if (messageObject.isVideo()) {
                             if (!shortMessage && Build.VERSION.SDK_INT >= 19 && !TextUtils.isEmpty(messageObject.messageOwner.message)) {
-                                msg = LocaleController.formatString(R.string.NotificationMessageText, name, "\uD83D\uDCF9 " + messageObject.messageOwner.message);
+                                String maskedMsg = replaceSpoilers(messageObject);
+                                msg = LocaleController.formatString(R.string.NotificationMessageText, name, "\uD83D\uDCF9 " + (maskedMsg != null ? maskedMsg : messageObject.messageOwner.message));
                                 text[0] = true;
                             } else {
                                 msg = LocaleController.formatString(R.string.ChannelMessageVideo, name);
@@ -3194,14 +3217,16 @@ public class NotificationsController extends BaseController implements Notificat
                                 }
                             } else if (messageObject.isGif()) {
                                 if (!shortMessage && Build.VERSION.SDK_INT >= 19 && !TextUtils.isEmpty(messageObject.messageOwner.message)) {
-                                    msg = LocaleController.formatString(R.string.NotificationMessageText, name, "\uD83C\uDFAC " + messageObject.messageOwner.message);
+                                    String maskedMsg = replaceSpoilers(messageObject);
+                                    msg = LocaleController.formatString(R.string.NotificationMessageText, name, "\uD83C\uDFAC " + (maskedMsg != null ? maskedMsg : messageObject.messageOwner.message));
                                     text[0] = true;
                                 } else {
                                     msg = LocaleController.formatString(R.string.ChannelMessageGIF, name);
                                 }
                             } else {
                                 if (!shortMessage && Build.VERSION.SDK_INT >= 19 && !TextUtils.isEmpty(messageObject.messageOwner.message)) {
-                                    msg = LocaleController.formatString(R.string.NotificationMessageText, name, "\uD83D\uDCCE " + messageObject.messageOwner.message);
+                                    String maskedMsg = replaceSpoilers(messageObject);
+                                    msg = LocaleController.formatString(R.string.NotificationMessageText, name, "\uD83D\uDCCE " + (maskedMsg != null ? maskedMsg : messageObject.messageOwner.message));
                                     text[0] = true;
                                 } else {
                                     msg = LocaleController.formatString(R.string.ChannelMessageDocument, name);
@@ -3209,7 +3234,8 @@ public class NotificationsController extends BaseController implements Notificat
                             }
                         } else {
                             if (!shortMessage && !TextUtils.isEmpty(messageObject.messageText)) {
-                                msg = LocaleController.formatString(R.string.NotificationMessageText, name, messageObject.messageText);
+                                String maskedMsg = replaceSpoilers(messageObject);
+                                msg = LocaleController.formatString(R.string.NotificationMessageText, name, maskedMsg != null ? maskedMsg : messageObject.messageText);
                                 text[0] = true;
                             } else {
                                 msg = LocaleController.formatString(R.string.ChannelMessageNoText, name);
@@ -3218,7 +3244,8 @@ public class NotificationsController extends BaseController implements Notificat
                     } else {
                         if (messageObject.isMediaEmpty()) {
                             if (!shortMessage && !TextUtils.isEmpty(messageObject.messageOwner.message)) {
-                                msg = LocaleController.formatString(R.string.NotificationMessageGroupText, name, getTitle(chat), messageObject.messageOwner.message);
+                                String maskedMsg = replaceSpoilers(messageObject);
+                                msg = LocaleController.formatString(R.string.NotificationMessageGroupText, name, getTitle(chat), maskedMsg != null ? maskedMsg : messageObject.messageOwner.message);
                             } else {
                                 msg = LocaleController.formatString(R.string.NotificationMessageGroupNoText, name, getTitle(chat));
                             }
@@ -3227,13 +3254,15 @@ public class NotificationsController extends BaseController implements Notificat
                             msg = LocaleController.formatPluralString("NotificationChatMessagePaidMedia", (int) paidMedia.stars_amount, name, getTitle(chat));
                         } else if (messageObject.messageOwner.media instanceof TLRPC.TL_messageMediaPhoto) {
                             if (!shortMessage && Build.VERSION.SDK_INT >= 19 && !TextUtils.isEmpty(messageObject.messageOwner.message)) {
-                                msg = LocaleController.formatString(R.string.NotificationMessageGroupText, name, getTitle(chat), "\uD83D\uDDBC " + messageObject.messageOwner.message);
+                                String maskedMsg = replaceSpoilers(messageObject);
+                                msg = LocaleController.formatString(R.string.NotificationMessageGroupText, name, getTitle(chat), "\uD83D\uDDBC " + (maskedMsg != null ? maskedMsg : messageObject.messageOwner.message));
                             } else {
                                 msg = LocaleController.formatString(R.string.NotificationMessageGroupPhoto, name, getTitle(chat));
                             }
                         } else if (messageObject.isVideo()) {
                             if (!shortMessage && Build.VERSION.SDK_INT >= 19 && !TextUtils.isEmpty(messageObject.messageOwner.message)) {
-                                msg = LocaleController.formatString(R.string.NotificationMessageGroupText, name, getTitle(chat), "\uD83D\uDCF9 " + messageObject.messageOwner.message);
+                                String maskedMsg = replaceSpoilers(messageObject);
+                                msg = LocaleController.formatString(R.string.NotificationMessageGroupText, name, getTitle(chat), "\uD83D\uDCF9 " + (maskedMsg != null ? maskedMsg : messageObject.messageOwner.message));
                             } else {
                                 msg = LocaleController.formatString(R.string.NotificationMessageGroupVideo, name, getTitle(chat));
                             }
@@ -3277,20 +3306,23 @@ public class NotificationsController extends BaseController implements Notificat
                                 }
                             } else if (messageObject.isGif()) {
                                 if (!shortMessage && Build.VERSION.SDK_INT >= 19 && !TextUtils.isEmpty(messageObject.messageOwner.message)) {
-                                    msg = LocaleController.formatString(R.string.NotificationMessageGroupText, name, getTitle(chat), "\uD83C\uDFAC " + messageObject.messageOwner.message);
+                                    String maskedMsg = replaceSpoilers(messageObject);
+                                    msg = LocaleController.formatString(R.string.NotificationMessageGroupText, name, getTitle(chat), "\uD83C\uDFAC " + (maskedMsg != null ? maskedMsg : messageObject.messageOwner.message));
                                 } else {
                                     msg = LocaleController.formatString(R.string.NotificationMessageGroupGif, name, getTitle(chat));
                                 }
                             } else {
                                 if (!shortMessage && Build.VERSION.SDK_INT >= 19 && !TextUtils.isEmpty(messageObject.messageOwner.message)) {
-                                    msg = LocaleController.formatString(R.string.NotificationMessageGroupText, name, getTitle(chat), "\uD83D\uDCCE " + messageObject.messageOwner.message);
+                                    String maskedMsg = replaceSpoilers(messageObject);
+                                    msg = LocaleController.formatString(R.string.NotificationMessageGroupText, name, getTitle(chat), "\uD83D\uDCCE " + (maskedMsg != null ? maskedMsg : messageObject.messageOwner.message));
                                 } else {
                                     msg = LocaleController.formatString(R.string.NotificationMessageGroupDocument, name, getTitle(chat));
                                 }
                             }
                         } else {
                             if (!shortMessage && !TextUtils.isEmpty(messageObject.messageText)) {
-                                msg = LocaleController.formatString(R.string.NotificationMessageGroupText, name, getTitle(chat), messageObject.messageText);
+                                String maskedMsg = replaceSpoilers(messageObject);
+                                msg = LocaleController.formatString(R.string.NotificationMessageGroupText, name, getTitle(chat), maskedMsg != null ? maskedMsg : messageObject.messageText);
                             } else {
                                 msg = LocaleController.formatString(R.string.NotificationMessageGroupNoText, name, getTitle(chat));
                             }
@@ -3318,7 +3350,7 @@ public class NotificationsController extends BaseController implements Notificat
         try {
             Intent intent = new Intent(ApplicationLoader.applicationContext, NotificationRepeat.class);
             intent.putExtra("currentAccount", currentAccount);
-            PendingIntent pintent = PendingIntent.getService(ApplicationLoader.applicationContext, 0, intent, PendingIntent.FLAG_MUTABLE);
+            PendingIntent pintent = PendingIntent.getService(ApplicationLoader.applicationContext, 0, intent, PendingIntent.FLAG_IMMUTABLE);
             SharedPreferences preferences = getAccountInstance().getNotificationsSettings();
             int minutes = preferences.getInt("repeat_messages", 60);
             if (minutes > 0 && personalCount > 0) {
@@ -4704,7 +4736,7 @@ public class NotificationsController extends BaseController implements Notificat
                 if (lastMessageObject.isStoryReactionPush) {
                     dismissIntent.putExtra("storyReaction", true);
                 }
-                mBuilder.setDeleteIntent(PendingIntent.getBroadcast(ApplicationLoader.applicationContext, 1, dismissIntent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+                mBuilder.setDeleteIntent(PendingIntent.getBroadcast(ApplicationLoader.applicationContext, 1, dismissIntent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
             } catch (Throwable e) {
                 FileLog.e(e);
             }
@@ -4833,7 +4865,7 @@ public class NotificationsController extends BaseController implements Notificat
                                     callbackIntent.putExtra("data", buttonTypeCallback.data);
                                 }
                                 callbackIntent.putExtra("mid", lastMessageObject.getId());
-                                mBuilder.addAction(0, button.text, PendingIntent.getBroadcast(ApplicationLoader.applicationContext, lastButtonId++, callbackIntent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+                                mBuilder.addAction(0, button.text, PendingIntent.getBroadcast(ApplicationLoader.applicationContext, lastButtonId++, callbackIntent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
                                 hasCallback = true;
                             }
                         }
@@ -4845,9 +4877,9 @@ public class NotificationsController extends BaseController implements Notificat
                 Intent replyIntent = new Intent(ApplicationLoader.applicationContext, PopupReplyReceiver.class);
                 replyIntent.putExtra("currentAccount", currentAccount);
                 if (Build.VERSION.SDK_INT <= 19) {
-                    mBuilder.addAction(R.drawable.ic_ab_reply2, LocaleController.getString(R.string.Reply), PendingIntent.getBroadcast(ApplicationLoader.applicationContext, 2, replyIntent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+                    mBuilder.addAction(R.drawable.ic_ab_reply2, LocaleController.getString(R.string.Reply), PendingIntent.getBroadcast(ApplicationLoader.applicationContext, 2, replyIntent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
                 } else {
-                    mBuilder.addAction(R.drawable.ic_ab_reply, LocaleController.getString(R.string.Reply), PendingIntent.getBroadcast(ApplicationLoader.applicationContext, 2, replyIntent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+                    mBuilder.addAction(R.drawable.ic_ab_reply, LocaleController.getString(R.string.Reply), PendingIntent.getBroadcast(ApplicationLoader.applicationContext, 2, replyIntent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
                 }
             }
             showExtraNotifications(mBuilder, detailText, dialog_id, topicId, chatName, vibrationPattern, ledColor, sound, configImportance, isDefault, isInApp, notifyDisabled, chatType);
@@ -5547,7 +5579,8 @@ public class NotificationsController extends BaseController implements Notificat
                                     }, 20_000);
 
                                     if (!TextUtils.isEmpty(messageObject.caption)) {
-                                        messagingStyle.addMessage(messageObject.caption, ((long) messageObject.messageOwner.date) * 1000, person);
+                                        String maskedCaption = replaceSpoilers(messageObject);
+                                        messagingStyle.addMessage(maskedCaption != null ? maskedCaption : messageObject.caption, ((long) messageObject.messageOwner.date) * 1000, person);
                                     }
                                     setPhoto = true;
                                 }
@@ -5640,7 +5673,7 @@ public class NotificationsController extends BaseController implements Notificat
             msgHeardIntent.putExtra("dialog_id", dialogId);
             msgHeardIntent.putExtra("max_id", maxId);
             msgHeardIntent.putExtra("currentAccount", currentAccount);
-            PendingIntent readPendingIntent = PendingIntent.getBroadcast(ApplicationLoader.applicationContext, internalId, msgHeardIntent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+            PendingIntent readPendingIntent = PendingIntent.getBroadcast(ApplicationLoader.applicationContext, internalId, msgHeardIntent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
             NotificationCompat.Action readAction = new NotificationCompat.Action.Builder(R.drawable.msg_markread, LocaleController.getString(R.string.MarkAsRead), readPendingIntent)
                     .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ)
                     .setShowsUserInterface(false)
@@ -5705,7 +5738,7 @@ public class NotificationsController extends BaseController implements Notificat
                 if (lastMessageObject != null && lastMessageObject.isStoryReactionPush) {
                     dismissIntent.putExtra("storyReaction", true);
                 }
-                builder.setDeleteIntent(PendingIntent.getBroadcast(ApplicationLoader.applicationContext, internalId, dismissIntent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+                builder.setDeleteIntent(PendingIntent.getBroadcast(ApplicationLoader.applicationContext, internalId, dismissIntent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
             } catch (Exception e) {
                 FileLog.e(e);
             }
@@ -5731,12 +5764,12 @@ public class NotificationsController extends BaseController implements Notificat
                     if (copybutton != null) break;
                 }
             }
-            if (copybutton != null) {
+            if (copybutton != null && !waitingForPasscode && !AndroidUtilities.needShowPasscode() && !SharedConfig.isWaitingForPasscodeEnter) {
                 Intent copyIntent = new Intent(ApplicationLoader.applicationContext, CopyCodeReceiver.class);
                 copyIntent.addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES);
                 copyIntent.setAction("org.telegram.messenger.ACTION_COPY_CODE");
                 copyIntent.putExtra("text", copyButtonType.copy_text);
-                PendingIntent copyPendingIntent = PendingIntent.getBroadcast(ApplicationLoader.applicationContext, internalId, copyIntent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+                PendingIntent copyPendingIntent = PendingIntent.getBroadcast(ApplicationLoader.applicationContext, internalId, copyIntent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
                 NotificationCompat.Action copyAction = new NotificationCompat.Action.Builder(R.drawable.msg_copy, copybutton.text, copyPendingIntent)
                         .setShowsUserInterface(false)
                         .build();
@@ -5775,7 +5808,7 @@ public class NotificationsController extends BaseController implements Notificat
                                     callbackIntent.putExtra("data", buttonTypeCallback.data);
                                 }
                                 callbackIntent.putExtra("mid", rowsMid);
-                                builder.addAction(0, button.text, PendingIntent.getBroadcast(ApplicationLoader.applicationContext, lastButtonId++, callbackIntent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+                                builder.addAction(0, button.text, PendingIntent.getBroadcast(ApplicationLoader.applicationContext, lastButtonId++, callbackIntent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
                             }
                         }
                     }

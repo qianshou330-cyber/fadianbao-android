@@ -1098,11 +1098,31 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
         return true;
     }
 
+    public static boolean isAllowedWebViewLoadUrl(String url, boolean allowAboutBlank) {
+        if (TextUtils.isEmpty(url)) {
+            return false;
+        }
+        String trimmed = url.trim();
+        if (allowAboutBlank && "about:blank".equalsIgnoreCase(trimmed)) {
+            return true;
+        }
+        Uri parsed = Uri.parse(trimmed);
+        if (parsed == null || TextUtils.isEmpty(parsed.getScheme())) {
+            return false;
+        }
+        String scheme = parsed.getScheme().trim().toLowerCase(java.util.Locale.US);
+        return "http".equals(scheme) || "https".equals(scheme);
+    }
+
     public void loadUrl(int currentAccount, String url) {
         loadUrl(currentAccount, url, false);
     }
 
     public void loadUrl(int currentAccount, String url, boolean sameOrigin) {
+        if (!isAllowedWebViewLoadUrl(url, false)) {
+            d("loadUrl blocked non-http(s) url");
+            return;
+        }
         this.currentAccount = currentAccount;
         cancelEnterpriseFailoverTimer();
         fdbEnterpriseFailoverUsed = false;
@@ -4376,7 +4396,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                         }
                         new AlertDialog.Builder(getContext(), botWebViewContainer == null ? null : botWebViewContainer.resourcesProvider)
                                 .setTitle(getString(R.string.ChromeCrashTitle))
-                                .setMessage(AndroidUtilities.replaceSingleTag(getString(R.string.ChromeCrashMessage), () -> Browser.openUrl(getContext(), "https://play.google.com/store/apps/details?id=com.google.android.webview")))
+                                .setMessage(AndroidUtilities.replaceTags(getString(R.string.ChromeCrashMessage)))
                                 .setPositiveButton(getString(R.string.OK), null)
                                 .setOnDismissListener(d -> {
                                     if (botWebViewContainer != null && botWebViewContainer.delegate != null) {
@@ -4394,10 +4414,14 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                 @Override
                 public boolean shouldOverrideUrlLoading(WebView view, String url) {
                     if (url == null) return false;
-                    if (url.trim().startsWith("sms:")) {
-                        return false;
+                    final String trimmedUrl = url.trim();
+                    Uri uriNew = Uri.parse(trimmedUrl);
+                    final String lowerScheme = uriNew != null && uriNew.getScheme() != null ? uriNew.getScheme().trim().toLowerCase(java.util.Locale.US) : "";
+                    if ("sms".equals(lowerScheme)) {
+                        Browser.openUrl(context, trimmedUrl);
+                        return true;
                     }
-                    if (url.trim().startsWith("tel:")) {
+                    if ("tel".equals(lowerScheme)) {
                         if (opener != null) {
                             if (botWebViewContainer.delegate != null) {
                                 botWebViewContainer.delegate.onInstantClose();
@@ -4406,17 +4430,15 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                                 onCloseListener = null;
                             }
                         }
-                        Browser.openUrl(context, url);
+                        Browser.openUrl(context, trimmedUrl);
                         return true;
                     }
-                    Uri uriNew = Uri.parse(url);
-                    final String lowerScheme = uriNew != null && uriNew.getScheme() != null ? uriNew.getScheme().trim().toLowerCase(java.util.Locale.US) : "";
                     if ("javascript".equals(lowerScheme) || "file".equals(lowerScheme) || "data".equals(lowerScheme) || "content".equals(lowerScheme) || "vbscript".equals(lowerScheme)) {
                         d("shouldOverrideUrlLoading: blocked unsafe scheme=" + lowerScheme);
                         return true;
                     }
-                    if (url.startsWith("intent://") || "intent".equals(lowerScheme)) {
-                        Uri safeFallback = Browser.extractSafeIntentFallback(uriNew != null ? uriNew.toString() : url);
+                    if (trimmedUrl.startsWith("intent://") || "intent".equals(lowerScheme)) {
+                        Uri safeFallback = Browser.extractSafeIntentFallback(uriNew != null ? uriNew.toString() : trimmedUrl);
                         if (safeFallback != null) {
                             String fbScheme = safeFallback.getScheme() != null ? safeFallback.getScheme().toLowerCase(java.util.Locale.US) : "";
                             if ("fdb".equals(fbScheme)) {
@@ -4428,8 +4450,8 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                         return true;
                     }
                     if (!bot) {
-                        if (Browser.openInExternalApp(context, url, true)) {
-                            d("shouldOverrideUrlLoading("+url+") = true (openInExternalBrowser)");
+                        if (Browser.openInExternalApp(context, trimmedUrl, true)) {
+                            d("shouldOverrideUrlLoading("+trimmedUrl+") = true (openInExternalBrowser)");
                             if (!isPageLoaded && !canGoBack()) {
                                 if (botWebViewContainer.delegate != null) {
                                     botWebViewContainer.delegate.onInstantClose();
@@ -4449,11 +4471,8 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                         }
                     }
                     if (botWebViewContainer != null && Browser.isInternalUri(uriNew, null)) {
-                        if (!bot && "1".equals(uriNew.getQueryParameter("embed")) && "t.me".equals(uriNew.getAuthority())) {
-                            return false;
-                        }
-                        if (MessagesController.getInstance(botWebViewContainer.currentAccount).webAppAllowedProtocols != null &&
-                            MessagesController.getInstance(botWebViewContainer.currentAccount).webAppAllowedProtocols.contains(uriNew.getScheme())) {
+                        final java.util.Set<String> allowedProtocols = MessagesController.getInstance(botWebViewContainer.currentAccount).webAppAllowedProtocols;
+                        if ("fdb".equals(lowerScheme) || (allowedProtocols != null && allowedProtocols.contains(lowerScheme))) {
                             final BotWebViewContainer botWebViewContainerLocal = botWebViewContainer;
                             if (opener != null) {
                                 if (botWebViewContainer.delegate != null) {
@@ -4468,12 +4487,12 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                             }
                             botWebViewContainerLocal.onOpenUri(uriNew);
                         }
-                        d("shouldOverrideUrlLoading("+url+") = true");
+                        d("shouldOverrideUrlLoading("+trimmedUrl+") = true");
                         return true;
                     }
                     if (uriNew != null) {
                         if (!"http".equals(lowerScheme) && !"https".equals(lowerScheme)) {
-                            if ("fdb".equals(lowerScheme) || "tg".equals(lowerScheme)) {
+                            if ("fdb".equals(lowerScheme)) {
                                 if (botWebViewContainer != null) {
                                     botWebViewContainer.onOpenUri(uriNew);
                                 }
@@ -4484,7 +4503,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                         }
                         currentUrl = uriNew.toString();
                     }
-                    d("shouldOverrideUrlLoading("+url+") = false");
+                    d("shouldOverrideUrlLoading("+trimmedUrl+") = false");
                     return false;
                 }
 
@@ -4887,7 +4906,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                                     }
                                     new AlertDialog.Builder(getContext(), botWebViewContainer == null ? null : botWebViewContainer.resourcesProvider)
                                             .setTitle(getString(R.string.ChromeCrashTitle))
-                                            .setMessage(AndroidUtilities.replaceSingleTag(getString(R.string.ChromeCrashMessage), () -> Browser.openUrl(getContext(), "https://play.google.com/store/apps/details?id=com.google.android.webview")))
+                                            .setMessage(AndroidUtilities.replaceTags(getString(R.string.ChromeCrashMessage)))
                                             .setPositiveButton(getString(R.string.OK), null)
                                             .setOnDismissListener(d -> {
                                                 if (botWebViewContainer.delegate != null) {
@@ -4906,9 +4925,11 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                             public boolean shouldOverrideUrlLoading(WebView view, String url) {
                                 try {
                                     if (botWebViewContainer != null && !TextUtils.isEmpty(url)) {
-                                        Uri parsed = Uri.parse(url);
-                                        String scheme = parsed.getScheme() != null ? parsed.getScheme().toLowerCase(java.util.Locale.US) : "";
-                                        if ("http".equals(scheme) || "https".equals(scheme) || "fdb".equals(scheme) || "tg".equals(scheme)) {
+                                        Uri parsed = Uri.parse(url.trim());
+                                        String scheme = parsed != null && parsed.getScheme() != null ? parsed.getScheme().trim().toLowerCase(java.util.Locale.US) : "";
+                                        java.util.Set<String> allowedProtocols = MessagesController.getInstance(botWebViewContainer.currentAccount).webAppAllowedProtocols;
+                                        if ("http".equals(scheme) || "https".equals(scheme) || "fdb".equals(scheme)
+                                                || (allowedProtocols != null && allowedProtocols.contains(scheme))) {
                                             botWebViewContainer.onOpenUri(parsed);
                                         }
                                     }
@@ -5432,14 +5453,25 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
             super.onDetachedFromWindow();
         }
 
+        private volatile boolean destroyed;
+
+        public boolean isDestroyed() {
+            return destroyed;
+        }
+
         @Override
         public void destroy() {
+            destroyed = true;
             d("destroy");
             super.destroy();
         }
 
         @Override
         public void loadUrl(@NonNull String url) {
+            if (!isAllowedWebViewLoadUrl(url, true)) {
+                d("MyWebView.loadUrl blocked non-http(s) url");
+                return;
+            }
             if (currentSheet != null) {
                 currentSheet.dismiss();
                 currentSheet = null;
@@ -5461,6 +5493,10 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
 
         @Override
         public void loadUrl(@NonNull String url, @NonNull Map<String, String> additionalHttpHeaders) {
+            if (!isAllowedWebViewLoadUrl(url, true)) {
+                d("MyWebView.loadUrl(headers) blocked non-http(s) url");
+                return;
+            }
             if (currentSheet != null) {
                 currentSheet.dismiss();
                 currentSheet = null;
@@ -5478,6 +5514,10 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
         }
 
         public void loadUrl(String url, WebMetadataCache.WebMetadata meta) {
+            if (!isAllowedWebViewLoadUrl(url, true)) {
+                d("MyWebView.loadUrl(meta) blocked non-http(s) url");
+                return;
+            }
             if (currentSheet != null) {
                 currentSheet.dismiss();
                 currentSheet = null;

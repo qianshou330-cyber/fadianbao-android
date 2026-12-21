@@ -195,6 +195,15 @@ public class FdbMiniAppFloatingBubble extends FrameLayout implements Notificatio
     public void didReceivedNotification(int id, int account, Object... args) {
         if (id == NotificationCenter.didSetNewTheme) {
             updateColors();
+            if (switcherSheet != null && switcherSheet.isShowing()) {
+                dismissSwitcherSheet();
+                if (miniAppTabs.size() > 1
+                        && !org.telegram.messenger.SharedConfig.appLocked
+                        && !org.telegram.messenger.SharedConfig.isWaitingForPasscodeEnter
+                        && !AndroidUtilities.needShowPasscode()) {
+                    showMultiAppSwitcher();
+                }
+            }
         }
     }
 
@@ -302,6 +311,12 @@ public class FdbMiniAppFloatingBubble extends FrameLayout implements Notificatio
 
     private void showMultiAppSwitcher() {
         if (miniAppTabs.size() <= 1 || callback == null || getContext() == null) {
+            return;
+        }
+        if (org.telegram.messenger.SharedConfig.appLocked
+                || org.telegram.messenger.SharedConfig.isWaitingForPasscodeEnter
+                || AndroidUtilities.needShowPasscode()) {
+            dismissSwitcherSheet();
             return;
         }
         dismissSwitcherSheet();

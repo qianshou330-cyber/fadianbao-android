@@ -981,14 +981,16 @@ public class PopupNotificationActivity extends Activity implements NotificationC
                     imageView.setVisibility(View.GONE);
                     messageText.setVisibility(View.VISIBLE);
                     messageText.setTextSize(TypedValue.COMPLEX_UNIT_SP, SharedConfig.fontSize);
-                    messageText.setText(messageObject.messageText);
+                    String maskedText = NotificationsController.replaceSpoilers(messageObject);
+                    messageText.setText(maskedText != null ? maskedText : messageObject.messageText);
                 } else {
                     imageView.setVisibility(View.VISIBLE);
                     messageText.setVisibility(View.GONE);
                 }
             } else if (messageObject.type == MessageObject.TYPE_GEO) {
                 messageText.setVisibility(View.GONE);
-                messageText.setText(messageObject.messageText);
+                String maskedGeoText = NotificationsController.replaceSpoilers(messageObject);
+                messageText.setText(maskedGeoText != null ? maskedGeoText : messageObject.messageText);
                 imageView.setVisibility(View.VISIBLE);
                 TLRPC.GeoPoint geoPoint = messageObject.messageOwner.media.geo;
                 double lat = geoPoint.lat;
@@ -1060,7 +1062,8 @@ public class PopupNotificationActivity extends Activity implements NotificationC
             }
             TextView messageText = view.findViewWithTag(301);
             messageText.setTextSize(TypedValue.COMPLEX_UNIT_SP, SharedConfig.fontSize);
-            messageText.setText(messageObject.messageText);
+            String maskedText = NotificationsController.replaceSpoilers(messageObject);
+            messageText.setText(maskedText != null ? maskedText : messageObject.messageText);
         }
         if (view.getParent() == null) {
             messageContainer.addView(view);

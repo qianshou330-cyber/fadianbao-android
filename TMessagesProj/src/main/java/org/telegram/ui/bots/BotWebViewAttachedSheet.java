@@ -291,33 +291,44 @@ public class BotWebViewAttachedSheet implements NotificationCenter.NotificationC
         }
         needCloseConfirmation = tab.confirmDismiss;
         currentAccount = tab.props != null ? tab.props.currentAccount : UserConfig.selectedAccount;
-        if (tab.webView != null) {
+        boolean reusedLiveWebView = false;
+        if (tab.webView != null && !tab.webView.isDestroyed()) {
+            try {
 //            tab.webView.resumeTimers();
-            tab.webView.onResume();
-            webViewContainer.replaceWebView(currentAccount, tab.webView, tab.proxy, tab.trustedOrigin, tab.sameOrigin);
-            webViewContainer.setState(tab.ready || tab.webView.isPageLoaded(), tab.lastUrl);
-            if (Theme.isCurrentThemeDark() != tab.themeIsDark) {
+                tab.webView.onResume();
+                webViewContainer.replaceWebView(currentAccount, tab.webView, tab.proxy, tab.trustedOrigin, tab.sameOrigin);
+                webViewContainer.setState(tab.ready || tab.webView.isPageLoaded(), tab.lastUrl);
+                if (Theme.isCurrentThemeDark() != tab.themeIsDark) {
 //                webViewContainer.notifyThemeChanged();
-                if (webViewContainer.getWebView() != null) {
-                    webViewContainer.getWebView().animate().cancel();
-                    webViewContainer.getWebView().animate().alpha(0).start();
+                    if (webViewContainer.getWebView() != null) {
+                        webViewContainer.getWebView().animate().cancel();
+                        webViewContainer.getWebView().animate().alpha(0).start();
+                    }
+
+                    progressView.setLoadProgress(0);
+                    progressView.setAlpha(1f);
+                    progressView.setVisibility(View.VISIBLE);
+
+                    webViewContainer.setBotUser(MessagesController.getInstance(currentAccount).getUser(botId));
+                    webViewContainer.loadFlickerAndSettingsItem(currentAccount, botId, settingsItem);
+                    webViewContainer.setState(false, null);
+                    if (webViewContainer.getWebView() != null) {
+                        webViewContainer.getWebView().loadUrl("about:blank");
+                    }
+
+                    tab.props.response = null;
+                    tab.props.responseTime = 0;
                 }
-
-                progressView.setLoadProgress(0);
-                progressView.setAlpha(1f);
-                progressView.setVisibility(View.VISIBLE);
-
-                webViewContainer.setBotUser(MessagesController.getInstance(currentAccount).getUser(botId));
-                webViewContainer.loadFlickerAndSettingsItem(currentAccount, botId, settingsItem);
-                webViewContainer.setState(false, null);
-                if (webViewContainer.getWebView() != null) {
-                    webViewContainer.getWebView().loadUrl("about:blank");
-                }
-
-                tab.props.response = null;
-                tab.props.responseTime = 0;
+                reusedLiveWebView = true;
+            } catch (Throwable e) {
+                FileLog.e("BotWebViewAttachedSheet restoreState WebView reuse failed", e);
+                reusedLiveWebView = false;
             }
-        } else {
+        }
+        if (!reusedLiveWebView) {
+            tab.webView = null;
+            tab.proxy = null;
+            tab.ready = false;
             tab.props.response = null;
             tab.props.responseTime = 0;
         }

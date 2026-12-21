@@ -205,9 +205,9 @@ public class Browser {
     }
 
     private static final java.util.regex.Pattern FDB_ROOT_USERNAME_PATH_PATTERN =
-            java.util.regex.Pattern.compile("^/([A-Za-z0-9_]{5,32})$");
+            java.util.regex.Pattern.compile("^/([A-Za-z0-9_]{5,32})/?$");
     private static final java.util.regex.Pattern FDB_MULTI_STORY_PATH_PATTERN =
-            java.util.regex.Pattern.compile("^/([A-Za-z][A-Za-z0-9_]{4,31})/s/([0-9]+)/?$");
+            java.util.regex.Pattern.compile("^/([A-Za-z][A-Za-z0-9_]{4,31})/s/([0-9]+|live)/?$", java.util.regex.Pattern.CASE_INSENSITIVE);
     private static final java.util.regex.Pattern FDB_MULTI_ALBUM_PATH_PATTERN =
             java.util.regex.Pattern.compile("^/([A-Za-z][A-Za-z0-9_]{4,31})/a/([0-9]+)/?$");
     private static final java.util.regex.Pattern FDB_MULTI_POST_PATH_PATTERN =
@@ -234,9 +234,9 @@ public class Browser {
     }
 
     /**
-     * Parses multi-segment branded root paths like /&lt;user&gt;/s/&lt;storyId&gt;, /&lt;user&gt;/a/&lt;albumId&gt;,
-     * or /&lt;user&gt;/&lt;postId&gt; while strictly rejecting reserved root website paths.
-     * Returns {username, kind ("story"|"album"|"post"), id} or null.
+     * Parses multi-segment branded root paths like /&lt;user&gt;/s/&lt;storyId|live&gt;, /&lt;user&gt;/a/&lt;albumId&gt;,
+     * /&lt;user&gt;/&lt;postId&gt;, or /&lt;group&gt;/&lt;topicId&gt;/&lt;postId&gt; while strictly rejecting reserved root website paths.
+     * Returns {username, kind ("story"|"album"|"post"), id} or {username, "thread_post", threadId, postId} or null.
      */
     public static String[] parseFdbMultiSegmentUsernamePath(String path) {
         if (TextUtils.isEmpty(path)) {
@@ -246,7 +246,7 @@ public class Browser {
         if (ms.matches()) {
             String candidate = ms.group(1);
             if (!TextUtils.isEmpty(candidate) && !FDB_RESERVED_ROOT_PATHS.contains(candidate.toLowerCase(java.util.Locale.US))) {
-                return new String[]{candidate, "story", ms.group(2)};
+                return new String[]{candidate, "story", ms.group(2).toLowerCase(java.util.Locale.US)};
             }
             return null;
         }
@@ -262,8 +262,10 @@ public class Browser {
         if (mp.matches()) {
             String candidate = mp.group(1);
             if (!TextUtils.isEmpty(candidate) && !FDB_RESERVED_ROOT_PATHS.contains(candidate.toLowerCase(java.util.Locale.US))) {
-                String postVal = !TextUtils.isEmpty(mp.group(3)) ? mp.group(3) : mp.group(2);
-                return new String[]{candidate, "post", postVal};
+                if (!TextUtils.isEmpty(mp.group(3))) {
+                    return new String[]{candidate, "thread_post", mp.group(2), mp.group(3)};
+                }
+                return new String[]{candidate, "post", mp.group(2)};
             }
             return null;
         }
@@ -337,12 +339,10 @@ public class Browser {
     }
 
     public static boolean urlMustNotHaveConfirmation(String url) {
-        return (
-            isTelegraphUrl(url, false, true) ||
-            url.matches("^(https://)?t\\.me/iv\\??(/.*|$)") || // t.me/iv?
-            url.matches("^(https://)?telegram\\.org/(blog|tour)(/.*|$)") || // telegram.org/blog, telegram.org/tour
-            url.matches("^(https://)?fragment\\.com(/.*|$)") // fragment.com
-        );
+        if (TextUtils.isEmpty(url)) {
+            return false;
+        }
+        return isTelegraphUrl(url, false, true);
     }
 
     public static boolean isGetPremiumUrl(String url) {

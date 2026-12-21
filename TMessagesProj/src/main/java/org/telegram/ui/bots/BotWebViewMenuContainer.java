@@ -235,11 +235,22 @@ public class BotWebViewMenuContainer extends FrameLayout implements Notification
         botUrl = tab.props.buttonUrl;
         loadedResponse = tab.props.response;
         loadedResponseTime = tab.props.responseTime;
-        if (tab.webView != null) {
+        boolean reusedLiveWebView = false;
+        if (tab.webView != null && !tab.webView.isDestroyed()) {
+            try {
 //            tab.webView.resumeTimers();
-            tab.webView.onResume();
-            webViewContainer.replaceWebView(currentAccount, tab.webView, tab.proxy, tab.trustedOrigin, tab.sameOrigin);
-        } else {
+                tab.webView.onResume();
+                webViewContainer.replaceWebView(currentAccount, tab.webView, tab.proxy, tab.trustedOrigin, tab.sameOrigin);
+                reusedLiveWebView = true;
+            } catch (Throwable e) {
+                FileLog.e("BotWebViewMenuContainer restoreState WebView reuse failed", e);
+                reusedLiveWebView = false;
+            }
+        }
+        if (!reusedLiveWebView) {
+            tab.webView = null;
+            tab.proxy = null;
+            tab.ready = false;
             tab.props.response = null;
             tab.props.responseTime = 0;
         }

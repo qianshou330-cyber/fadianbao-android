@@ -30,6 +30,8 @@ public class NotificationsService extends Service {
     private static final String FDB_KEEPALIVE_CHANNEL_ID = "fdb_keepalive_push_channel";
     private static final String FDB_KEEPALIVE_CHANNEL_NAME = "发电报消息推送服务";
 
+    private boolean foregroundStarted = false;
+
     @Override
     public void onCreate() {
         super.onCreate();
@@ -39,13 +41,16 @@ public class NotificationsService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        ensureKeepAliveForeground();
-        FdbKeepAliveRecoveryJob.resetBackoff(this);
+        boolean ok = ensureKeepAliveForeground();
+        if (ok) {
+            FdbKeepAliveRecoveryJob.resetBackoff(this);
+        }
         return START_STICKY;
     }
 
     @Override
     public void onTimeout(int startId, int fgsType) {
+        foregroundStarted = false;
         try {
             stopForeground(true);
         } catch (Throwable ignore) {
@@ -58,9 +63,12 @@ public class NotificationsService extends Service {
         FdbKeepAliveRecoveryJob.scheduleExponentialBackoff(this);
     }
 
-    private void ensureKeepAliveForeground() {
+    private boolean ensureKeepAliveForeground() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-            return;
+            return true;
+        }
+        if (foregroundStarted) {
+            return true;
         }
         try {
             NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
@@ -115,14 +123,21 @@ public class NotificationsService extends Service {
             } else {
                 startForeground(FDB_KEEPALIVE_NOTIF_ID, notification);
             }
+            foregroundStarted = true;
+            return true;
         } catch (Throwable e) {
+            foregroundStarted = false;
             if (BuildVars.LOGS_ENABLED) {
                 FileLog.e("NotificationsService startForeground failed", e);
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                FdbKeepAliveRecoveryJob.scheduleExponentialBackoff(this);
             }
             try {
                 stopSelf();
             } catch (Throwable ignore) {
             }
+            return false;
         }
     }
 
@@ -132,6 +147,7 @@ public class NotificationsService extends Service {
     }
 
     public void onDestroy() {
+        foregroundStarted = false;
         super.onDestroy();
     }
 }

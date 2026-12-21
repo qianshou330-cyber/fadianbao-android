@@ -69,7 +69,13 @@ public class FileLog {
     private static final int MAX_RECENT_DIAGNOSTIC_ERRORS = 50;
     private static final java.util.ArrayDeque<String> RECENT_REDACTED_ERRORS = new java.util.ArrayDeque<>(MAX_RECENT_DIAGNOSTIC_ERRORS);
     private static final java.util.regex.Pattern SENSITIVE_PARAM_PATTERN = java.util.regex.Pattern.compile(
-            "(?i)([?&#;\\s]|^)(sig|token|access_token|refresh_token|auth_token|tgWebAppData|password|passwd|secret|phone|phone_number)=([^&\\s#\"',;]+)"
+            "(?i)([?&#;\\s]|^)(sig|token|access_token|refresh_token|auth_token|tgWebAppData|initData|init_data|password|passwd|secret|phone|phone_number|code|phone_code|hash|x-fdb-upload-token)=([^&\\s#\"',;]+)"
+    );
+    private static final java.util.regex.Pattern SENSITIVE_JSON_PATTERN = java.util.regex.Pattern.compile(
+            "(?i)(\"(?:sig|token|access_token|refresh_token|auth_token|tgWebAppData|initData|init_data|password|passwd|secret|phone|phone_number|code|phone_code|hash|authorization|cookie|set-cookie|x-fdb-upload-token)\"\\s*:\\s*)(\"(?:[^\"\\\\]|\\\\.)*\"|[0-9]+)"
+    );
+    private static final java.util.regex.Pattern SENSITIVE_HEADER_PATTERN = java.util.regex.Pattern.compile(
+            "(?i)(^|[\\r\\n\\s,;])((?:Authorization|Cookie|Set-Cookie|X-Fdb-Upload-Token)\\s*[:=]\\s*)([^\\r\\n,;]+)"
     );
     private static final java.util.regex.Pattern BEARER_PATTERN = java.util.regex.Pattern.compile(
             "(?i)(Bearer\\s+)[A-Za-z0-9._~+/=-]+"
@@ -80,6 +86,8 @@ public class FileLog {
             return raw;
         }
         String sanitized = SENSITIVE_PARAM_PATTERN.matcher(raw).replaceAll("$1$2=[REDACTED]");
+        sanitized = SENSITIVE_JSON_PATTERN.matcher(sanitized).replaceAll("$1\"[REDACTED]\"");
+        sanitized = SENSITIVE_HEADER_PATTERN.matcher(sanitized).replaceAll("$1$2[REDACTED]");
         sanitized = BEARER_PATTERN.matcher(sanitized).replaceAll("$1[REDACTED]");
         return sanitized;
     }

@@ -103,7 +103,7 @@ public class TelegramMediaSession {
         Intent activityIntent = new Intent(appContext, LaunchActivity.class);
         PendingIntent pi = PendingIntent.getActivity(
                 appContext, 99, activityIntent,
-                PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         session.setSessionActivity(pi);
 
         Bundle extras = new Bundle();

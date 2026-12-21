@@ -409,23 +409,11 @@ public class CreateBotAlert {
                                 highlightBotFather(
                                     context,
                                     replaceSingleLink(
-                                        premium ?
-                                            formatString(R.string.CreateManagedBotLimitText, m.config.botsCreateLimitPremium.get()) :
-                                            formatString(R.string.CreateManagedBotLimitTextPremium, m.config.botsCreateLimitPremium.get(), m.config.botsCreateLimitDefault.get()),
+                                        formatString(R.string.CreateManagedBotLimitText, m.config.botsCreateLimitDefault.get()),
                                         Theme.getColor(Theme.key_undo_cancelColor, resourcesProvider),
-                                        () -> {
-                                            sheet.dismiss();
-
-                                            BaseFragment lastFragment = LaunchActivity.getSafeLastFragment();
-                                            if (lastFragment != null) {
-                                                lastFragment.presentFragment(new PremiumPreviewFragment("create_bot"));
-                                            }
-                                        }
+                                        () -> sheet.dismiss()
                                     ),
-                                    () -> {
-                                        sheet.dismiss();
-                                        Browser.openUrl(context, "https://t.me/BotFather?start=deletebot");
-                                    },
+                                    () -> sheet.dismiss(),
                                     resourcesProvider
                                 )
                             )

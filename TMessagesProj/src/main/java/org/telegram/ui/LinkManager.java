@@ -123,14 +123,16 @@ public class LinkManager {
     private boolean handleHttp(Uri uri) {
         final String host = uri.getHost();
         if (host == null) return false;
-        final Matcher prefixMatcher = LaunchActivity.PREFIX_T_ME_PATTERN.matcher(host.toLowerCase());
-        final boolean isPrefix = prefixMatcher.find();
-        if (!"telegram.me".equalsIgnoreCase(host) && !"t.me".equalsIgnoreCase(host) && !"telegram.dog".equalsIgnoreCase(host) && !isPrefix)
+        final String lowerHost = host.toLowerCase(Locale.US);
+        final String configuredHost = MessagesController.getLinkHost(MessagesController.getInstance(currentAccount).linkPrefix).toLowerCase(Locale.US);
+        final String pubBase = org.telegram.messenger.FdbConfig.getPublicBaseUrl();
+        final String pubHost = !TextUtils.isEmpty(pubBase) ? Uri.parse(pubBase).getHost() : null;
+        final boolean isFdbHost = "aiwl2027.com".equals(lowerHost) || "www.aiwl2027.com".equals(lowerHost)
+                || "fdb.im".equals(lowerHost) || "fadianbao.im".equals(lowerHost)
+                || (!TextUtils.isEmpty(configuredHost) && lowerHost.equals(configuredHost))
+                || (!TextUtils.isEmpty(pubHost) && lowerHost.equalsIgnoreCase(pubHost));
+        if (!isFdbHost)
             return false;
-
-        if (isPrefix) {
-            uri = Uri.parse("https://t.me/" + prefixMatcher.group(1) + (TextUtils.isEmpty(uri.getPath()) ? "" : uri.getPath()) + (TextUtils.isEmpty(uri.getQuery()) ? "" : "?" + uri.getQuery()));
-        }
 
         String path = uri.getPath();
         if (path == null || path.length() <= 1) return false;
@@ -341,6 +343,10 @@ public class LinkManager {
         final String fifth  = segments.size() > 4 ? segments.get(4) : null;
 
         // legacy paths:
+        if ("username".equalsIgnoreCase(first)) { // open_settings = 16;
+            presentFragment(new ChangeUsernameActivity());
+            return true;
+        }
         if ("theme".equalsIgnoreCase(first) || "themes".equalsIgnoreCase(first)) { // open_settings = 2;
             presentFragment(new ThemeActivity(ThemeActivity.THEME_TYPE_BASIC));
             return true;

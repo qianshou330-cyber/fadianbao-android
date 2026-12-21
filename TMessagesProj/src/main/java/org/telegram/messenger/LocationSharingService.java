@@ -139,7 +139,7 @@ public class LocationSharingService extends Service implements NotificationCente
                 Intent intent2 = new Intent(ApplicationLoader.applicationContext, LaunchActivity.class);
                 intent2.setAction("org.tmessages.openlocations");
                 intent2.addCategory(Intent.CATEGORY_LAUNCHER);
-                PendingIntent contentIntent = PendingIntent.getActivity(ApplicationLoader.applicationContext, 0, intent2, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+                PendingIntent contentIntent = PendingIntent.getActivity(ApplicationLoader.applicationContext, 0, intent2, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
 
                 builder = new NotificationCompat.Builder(ApplicationLoader.applicationContext);
                 builder.setWhen(System.currentTimeMillis());
@@ -149,7 +149,7 @@ public class LocationSharingService extends Service implements NotificationCente
                 builder.setChannelId(NotificationsController.OTHER_NOTIFICATIONS_CHANNEL);
                 builder.setContentTitle(LocaleController.getString(R.string.AppName));
                 Intent stopIntent = new Intent(ApplicationLoader.applicationContext, StopLiveLocationReceiver.class);
-                builder.addAction(0, LocaleController.getString(R.string.StopLiveLocation), PendingIntent.getBroadcast(ApplicationLoader.applicationContext, 2, stopIntent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+                builder.addAction(0, LocaleController.getString(R.string.StopLiveLocation), PendingIntent.getBroadcast(ApplicationLoader.applicationContext, 2, stopIntent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
             }
 
             updateNotification(false);
@@ -207,7 +207,7 @@ public class LocationSharingService extends Service implements NotificationCente
             Intent intent = new Intent(context, LaunchActivity.class);
             intent.setAction("org.tmessages.openlocations");
             intent.addCategory(Intent.CATEGORY_LAUNCHER);
-            PendingIntent contentIntent = PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+            PendingIntent contentIntent = PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
             Intent stopIntent = new Intent(context, StopLiveLocationReceiver.class);
 
             final String text = LocaleController.getString(R.string.LiveLocationPausedText);
@@ -219,7 +219,7 @@ public class LocationSharingService extends Service implements NotificationCente
             builder.setStyle(new NotificationCompat.BigTextStyle().bigText(text));
             builder.setContentIntent(contentIntent);
             builder.setAutoCancel(true);
-            builder.addAction(0, LocaleController.getString(R.string.StopLiveLocation), PendingIntent.getBroadcast(context, 2, stopIntent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+            builder.addAction(0, LocaleController.getString(R.string.StopLiveLocation), PendingIntent.getBroadcast(context, 2, stopIntent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
             if (!forever) {
                 // nothing to resume once the last sharing expires
                 builder.setTimeoutAfter(timeLeft);

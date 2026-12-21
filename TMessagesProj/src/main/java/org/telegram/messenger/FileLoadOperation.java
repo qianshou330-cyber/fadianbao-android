@@ -3316,9 +3316,12 @@ public class FileLoadOperation {
                         long lastReportTime = SystemClock.uptimeMillis();
                         final long chunkBaseStart = writeStartOffset;
                         boolean sizeOverflow = false;
+                        final java.util.concurrent.atomic.AtomicBoolean attemptOverflowed = new java.util.concurrent.atomic.AtomicBoolean(false);
+                        final java.util.concurrent.atomic.AtomicLong maxAttemptCommittedEnd = new java.util.concurrent.atomic.AtomicLong(writeStartOffset);
 
                         if (writtenTotal + firstRead > expectedEnd) {
                             sizeOverflow = true;
+                            attemptOverflowed.set(true);
                         } else {
                             raf.write(buf, 0, firstRead);
                             writtenTotal += firstRead;
@@ -3334,6 +3337,7 @@ public class FileLoadOperation {
                             }
                             if (writtenTotal + read > expectedEnd) {
                                 sizeOverflow = true;
+                                attemptOverflowed.set(true);
                                 break;
                             }
                             raf.write(buf, 0, read);
@@ -3347,11 +3351,15 @@ public class FileLoadOperation {
                                 activeLastReported = lastReportedBytes;
                                 final long progressBytes = writtenTotal;
                                 Utilities.stageQueue.postRunnable(() -> {
-                                    if (fdbCdnActive && runGen == fdbCdnGeneration && state == stateDownloading && !paused) {
+                                    if (!attemptOverflowed.get() && fdbCdnActive && runGen == fdbCdnGeneration && state == stateDownloading && !paused) {
                                         if (notLoadedBytesRanges != null) {
                                             long alignedProgress = (progressBytes / chunkStep) * chunkStep;
                                             if (alignedProgress > chunkBaseStart) {
                                                 addPart(notLoadedBytesRanges, chunkBaseStart, alignedProgress, true);
+                                                long prevMax = maxAttemptCommittedEnd.get();
+                                                if (alignedProgress > prevMax) {
+                                                    maxAttemptCommittedEnd.set(alignedProgress);
+                                                }
                                                 downloadedBytes = computeDownloadedBytesFromRanges();
                                                 copyNotLoadedRanges();
                                                 notifyStreamListeners();
@@ -3426,6 +3434,46 @@ public class FileLoadOperation {
                                 resetTempOnFallback = false;
                                 activeLastReported = commitEnd;
                             }
+                        } else if (sizeOverflow) {
+                            attemptOverflowed.set(true);
+                            try {
+                                if (raf != null && ((writeStartOffset == 0L && !currentHadExisting) || raf.length() <= writtenTotal)) {
+                                    raf.setLength(writeStartOffset);
+                                }
+                            } catch (Throwable ignored) {
+                            }
+                            final long revertStart = writeStartOffset;
+                            final CountDownLatch revertLatch = new CountDownLatch(1);
+                            Utilities.stageQueue.postRunnable(() -> {
+                                try {
+                                    if (runGen == fdbCdnGeneration && state == stateDownloading) {
+                                        if (notLoadedBytesRanges != null) {
+                                            long committedEnd = maxAttemptCommittedEnd.get();
+                                            if (committedEnd > revertStart) {
+                                                removePart(notLoadedBytesRanges, revertStart, committedEnd);
+                                                persistNotLoadedRanges(notLoadedBytesRanges);
+                                            }
+                                            downloadedBytes = computeDownloadedBytesFromRanges();
+                                            copyNotLoadedRanges();
+                                            notifyStreamListeners();
+                                        } else {
+                                            downloadedBytes = revertStart;
+                                        }
+                                        if (delegate != null && expectedTotal > 0 && downloadedBytes < expectedTotal) {
+                                            delegate.didChangedLoadProgress(FileLoadOperation.this, downloadedBytes, expectedTotal);
+                                        }
+                                    }
+                                } finally {
+                                    revertLatch.countDown();
+                                }
+                            });
+                            try {
+                                revertLatch.await(1500, java.util.concurrent.TimeUnit.MILLISECONDS);
+                            } catch (InterruptedException ignored) {
+                            }
+                            if (writeStartOffset == 0L && !currentHadExisting) {
+                                resetTempOnFallback = true;
+                            }
                         } else if (!canPreservePartialCursor && writeStartOffset == 0L && !currentHadExisting) {
                             try {
                                 if (raf != null) {
@@ -3434,13 +3482,6 @@ public class FileLoadOperation {
                             } catch (Throwable ignored) {
                             }
                             resetTempOnFallback = true;
-                        } else if (sizeOverflow && !hasRanges && activeLastReported <= writeStartOffset) {
-                            try {
-                                if (raf != null && (writeStartOffset == 0L && !currentHadExisting || raf.length() <= writtenTotal)) {
-                                    raf.setLength(writeStartOffset);
-                                }
-                            } catch (Throwable ignored) {
-                            }
                         }
                         FdbConfig.reportMediaCdnFailure(cdnBase, httpCode, sizeOverflow ? "body_overflow" : "body_truncated");
                     }

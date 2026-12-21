@@ -1304,7 +1304,7 @@ public class ChannelCreateActivity extends BaseFragment implements NotificationC
                 }
             }
         }
-        if (name == null || name.length() < 4) {
+        if (name == null || name.length() < 5) {
             checkTextView.setText(LocaleController.getString(R.string.LinkInvalidShort));
             checkTextView.setTag(Theme.key_text_RedRegular);
             ThemeBind.textColor(checkTextView, Theme.key_text_RedRegular);
@@ -1334,16 +1334,12 @@ public class ChannelCreateActivity extends BaseFragment implements NotificationC
                         ThemeBind.textColor(checkTextView, Theme.key_windowBackgroundWhiteGreenText);
                         lastNameAvailable = true;
                     } else {
-                        if (error != null && "USERNAME_INVALID".equals(error.text) && req.username.length() == 4) {
-                            checkTextView.setText(LocaleController.getString(R.string.UsernameInvalidShort));
+                        if (error != null && "USERNAME_INVALID".equals(error.text)) {
+                            checkTextView.setText(LocaleController.getString(req.username.length() < 5 ? R.string.LinkInvalidShort : R.string.LinkInvalid));
                             ThemeBind.textColor(checkTextView, Theme.key_text_RedRegular);
                         } else if (error != null && "USERNAME_PURCHASE_AVAILABLE".equals(error.text)) {
-                            if (req.username.length() == 4) {
-                                checkTextView.setText(LocaleController.getString(R.string.UsernameInvalidShortPurchase));
-                            } else {
-                                checkTextView.setText(LocaleController.getString(R.string.UsernameInUsePurchase));
-                            }
-                            ThemeBind.textColor(checkTextView, Theme.key_windowBackgroundWhiteGrayText8);
+                            checkTextView.setText(LocaleController.getString(R.string.UsernameInUse));
+                            ThemeBind.textColor(checkTextView, Theme.key_text_RedRegular);
                         } else if (error != null && "CHANNELS_ADMIN_PUBLIC_TOO_MUCH".equals(error.text)) {
                             ThemeBind.textColor(checkTextView, Theme.key_text_RedRegular);
                             canCreatePublic = false;

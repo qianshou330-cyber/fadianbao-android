@@ -404,41 +404,37 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
         }
         setFullscreen(tab.fullscreen, false, tab.fullscreenBlur);
         currentAccount = tab.props != null ? tab.props.currentAccount : UserConfig.selectedAccount;
-        if (tab.webView != null) {
-            if (LaunchActivity.instance != null) {
-                LaunchActivity.instance.detachMiniAppKeepAlive(tab.webView);
+        boolean reusedLiveWebView = false;
+        if (tab.webView != null && !tab.webView.isDestroyed()) {
+            try {
+                if (LaunchActivity.instance != null) {
+                    LaunchActivity.instance.detachMiniAppKeepAlive(tab.webView);
+                }
+                tab.webView.setLayoutParams(LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+                tab.webView.setAlpha(1f);
+                tab.webView.setVisibility(View.VISIBLE);
+                tab.webView.onResume();
+                tab.webView.resumeTimers();
+                webViewContainer.replaceWebView(currentAccount, tab.webView, tab.proxy, tab.trustedOrigin, tab.sameOrigin);
+                webViewContainer.setState(tab.ready || tab.webView.isPageLoaded(), tab.lastUrl);
+                if (Theme.isCurrentThemeDark() != tab.themeIsDark) {
+                    webViewContainer.notifyThemeChanged();
+                }
+                reusedLiveWebView = true;
+            } catch (Throwable e) {
+                FileLog.e("BotWebViewSheet restoreState WebView reuse failed, falling back to cold reload", e);
+                reusedLiveWebView = false;
             }
-            tab.webView.setLayoutParams(LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
-            tab.webView.setAlpha(1f);
-            tab.webView.setVisibility(View.VISIBLE);
-            tab.webView.onResume();
-            tab.webView.resumeTimers();
-            webViewContainer.replaceWebView(currentAccount, tab.webView, tab.proxy, tab.trustedOrigin, tab.sameOrigin);
-            webViewContainer.setState(tab.ready || tab.webView.isPageLoaded(), tab.lastUrl);
-            if (Theme.isCurrentThemeDark() != tab.themeIsDark) {
-                webViewContainer.notifyThemeChanged();
-//                if (webViewContainer.getWebView() != null) {
-//                    webViewContainer.getWebView().animate().cancel();
-//                    webViewContainer.getWebView().animate().alpha(0).start();
-//                }
-//
-//                progressView.setLoadProgress(0);
-//                progressView.setAlpha(1f);
-//                progressView.setVisibility(View.VISIBLE);
-//
-//                webViewContainer.setBotUser(MessagesController.getInstance(currentAccount).getUser(botId));
-//                webViewContainer.loadFlickerAndSettingsItem(currentAccount, botId, null);
-//                webViewContainer.setState(false, null);
-//                if (webViewContainer.getWebView() != null) {
-//                    webViewContainer.getWebView().loadUrl("about:blank");
-//                }
-//
-//                tab.props.response = null;
-//                tab.props.responseTime = 0;
+        }
+        if (!reusedLiveWebView) {
+            tab.webView = null;
+            tab.proxy = null;
+            tab.ready = false;
+            fromTab = false;
+            if (tab.props != null) {
+                tab.props.response = null;
+                tab.props.responseTime = 0;
             }
-        } else {
-            tab.props.response = null;
-            tab.props.responseTime = 0;
         }
         requestWebView(fragment, tab.props);
         hasSettings = tab.settings;
@@ -2298,6 +2294,51 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
                     callback.run();
                 }
             });
+        }
+        activeSheets.remove(this);
+        LaunchActivity.syncFdbScreenCaptureCallbackApi34();
+    }
+
+    public boolean isHostedBy(Activity activity) {
+        if (activity == null) {
+            return false;
+        }
+        return parentActivity == activity
+                || getOwnerActivity() == activity
+                || AndroidUtilities.findActivity(getContext()) == activity;
+    }
+
+    public void dismissImmediately() {
+        dismissed = true;
+        setOpen(false);
+        AndroidUtilities.cancelRunOnUIThread(pollRunnable);
+        NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.webViewResultSent);
+        NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.botDownloadsUpdate);
+        NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.didSetNewTheme);
+        stopListeningBottomTabs();
+        if (sensors != null) {
+            try {
+                if (webViewContainer != null && webViewContainer.getWebView() != null) {
+                    sensors.detachWebView(webViewContainer.getWebView());
+                } else {
+                    sensors.pause();
+                }
+            } catch (Throwable ignored) {
+            }
+            sensors = null;
+        }
+        if (webViewContainer != null) {
+            try {
+                webViewContainer.destroyWebView();
+            } catch (Throwable ignored) {
+            }
+        }
+        if (!superDismissed) {
+            try {
+                super.dismiss();
+            } catch (Throwable ignored) {
+            }
+            superDismissed = true;
         }
         activeSheets.remove(this);
         LaunchActivity.syncFdbScreenCaptureCallbackApi34();

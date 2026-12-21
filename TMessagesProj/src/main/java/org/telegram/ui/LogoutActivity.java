@@ -89,8 +89,8 @@ public class LogoutActivity extends BaseFragment {
             passcodeRow = -1;
         }
         cacheRow = rowCount++;
-        phoneRow = rowCount++;
-        supportRow = rowCount++;
+        phoneRow = (UserConfig.getInstance(currentAccount).getCurrentUser() != null && !android.text.TextUtils.isEmpty(UserConfig.getInstance(currentAccount).getCurrentUser().phone)) ? rowCount++ : -1;
+        supportRow = -1;
         alternativeSectionRow = rowCount++;
         logoutRow = rowCount++;
         logoutSectionRow = rowCount++;
@@ -151,18 +151,17 @@ public class LogoutActivity extends BaseFragment {
                 }
                 if (freeAccounts > 0 && availableAccount != null) {
                     presentFragment(new FdbLoginActivity(availableAccount));
-                } else if (!UserConfig.hasPremiumOnAccounts()) {
-                    LimitReachedBottomSheet limitReachedBottomSheet = new LimitReachedBottomSheet(this, getContext(), TYPE_ACCOUNTS, currentAccount, null);
-                    showDialog(limitReachedBottomSheet);
+                } else {
+                    org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "已达到最大账号登录数量限制");
                 }
             } else if (position == passcodeRow) {
                 presentFragment(PasscodeActivity.determineOpenFragment());
             } else if (position == cacheRow) {
                 presentFragment(new CacheControlActivity());
-            } else if (position == phoneRow) {
-                presentFragment(new ActionIntroActivity(ActionIntroActivity.ACTION_TYPE_CHANGE_PHONE_NUMBER));
-            } else if (position == supportRow) {
-                showDialog(AlertsCreator.createSupportAlert(LogoutActivity.this, null));
+            } else if (phoneRow >= 0 && position == phoneRow) {
+                org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "如需更换绑定手机号，请联系管理员协助处理");
+            } else if (supportRow >= 0 && position == supportRow) {
+                // FaDianBao: official Telegram support entry disabled.
             } else if (position == logoutRow) {
                 if (getParentActivity() == null) {
                     return;
@@ -202,6 +201,10 @@ public class LogoutActivity extends BaseFragment {
     }
 
     public void showLogOutDialog() {
+        if (!MessagesController.getInstance(currentAccount).config.walletAvailable.get()) {
+            showLogOutDialog(0L);
+            return;
+        }
         final AlertDialog progressDialog = new AlertDialog(getContext(), AlertDialog.ALERT_TYPE_SPINNER);
         progressDialog.showDelayed(500);
         GramWallet.ensureLocalWalletBalances(currentAccount, () -> {

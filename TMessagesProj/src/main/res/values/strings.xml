@@ -10873,7 +10873,7 @@
     <string name="SettingsChat">Chat Settings</string>
     <string name="SettingsChatInfo">Wallpaper, Night Mode, Animations</string>
     <string name="SettingsPrivacySecurity">Privacy &amp; Security</string>
-    <string name="SettingsPrivacySecurityInfo">Last Seen, Devices, Passkeys</string>
+    <string name="SettingsPrivacySecurityInfo">Last Seen, Devices, Passcode</string>
     <string name="SettingsNotifications">Notifications</string>
     <string name="SettingsNotificationsInfo">Sounds, Calls, Badges</string>
     <string name="SettingsData">Data and Storage</string>
@@ -12135,4 +12135,5 @@
     <string name="AdsInfoCompactLaunchTitle">Easy to Launch</string>
     <string name="AdsInfoCompactLaunchText">Anyone can launch ads — even with minimal budgets.</string>
     <string name="AdsInfoCompactButton">Launch your Ad</string>
+    <string name="FdbLockedInRelease">Locked in release.</string>
 </resources>

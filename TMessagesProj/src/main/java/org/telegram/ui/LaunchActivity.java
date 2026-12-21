@@ -1040,6 +1040,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         if (!miniAppKeepAlivePaused) {
             return;
         }
+        if (!isResumed || SharedConfig.appLocked || SharedConfig.isWaitingForPasscodeEnter) {
+            return;
+        }
         miniAppKeepAlivePaused = false;
         if (miniAppKeepAliveContainer == null) {
             return;
@@ -1075,7 +1078,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             }
         }
         tab.webView.setVisibility(View.VISIBLE);
-        if (!isStarted || miniAppKeepAlivePaused) {
+        if (!isStarted || !isResumed || miniAppKeepAlivePaused || SharedConfig.appLocked || SharedConfig.isWaitingForPasscodeEnter) {
             try {
                 tab.webView.onPause();
             } catch (Throwable ignored) {
@@ -1800,6 +1803,10 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             selectAnimatedEmojiDialog = null;
         }
         SharedConfig.appLocked = true;
+        if (miniAppFloatingBubble != null) {
+            miniAppFloatingBubble.dismissSwitcherSheet();
+        }
+        pauseMiniAppKeepAliveWebViews();
         if (SecretMediaViewer.hasInstance() && SecretMediaViewer.getInstance().isVisible()) {
             SecretMediaViewer.getInstance().closePhoto(false, false);
         } else if (PhotoViewer.hasInstance() && PhotoViewer.getInstance().isVisible()) {
@@ -1834,6 +1841,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         SharedConfig.isWaitingForPasscodeEnter = true;
         PasscodeView.PasscodeViewDelegate delegate = view -> {
             SharedConfig.isWaitingForPasscodeEnter = false;
+            if (isResumed && !SharedConfig.appLocked) {
+                resumeMiniAppKeepAliveWebViews();
+            }
             if (passcodeSaveIntent != null) {
                 handleIntent(passcodeSaveIntent, passcodeSaveIntentIsNew, passcodeSaveIntentIsRestore, true, null, false, true);
                 passcodeSaveIntent = null;
@@ -2417,24 +2427,62 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                                 List<String> fdbSegs = data.getPathSegments();
                                 String rawQuery = data.getEncodedQuery();
                                 if ("u".equals(fdbHost) && fdbSegs != null && !fdbSegs.isEmpty() && !TextUtils.isEmpty(fdbSegs.get(0))) {
-                                    StringBuilder sb = new StringBuilder("tg://resolve?domain=").append(Uri.encode(fdbSegs.get(0)));
-                                    if (fdbSegs.size() >= 3 && "s".equalsIgnoreCase(fdbSegs.get(1)) && AndroidUtilities.isNumeric(fdbSegs.get(2))) {
-                                        sb.append("&story=").append(Uri.encode(fdbSegs.get(2)));
-                                    } else if (fdbSegs.size() >= 3 && "a".equalsIgnoreCase(fdbSegs.get(1)) && AndroidUtilities.isNumeric(fdbSegs.get(2))) {
-                                        sb.append("&album=").append(Uri.encode(fdbSegs.get(2)));
-                                    } else if (fdbSegs.size() >= 3 && "c".equalsIgnoreCase(fdbSegs.get(1)) && AndroidUtilities.isNumeric(fdbSegs.get(2))) {
-                                        sb.append("&collection=").append(Uri.encode(fdbSegs.get(2)));
-                                    } else if (fdbSegs.size() >= 2 && AndroidUtilities.isNumeric(fdbSegs.get(1))) {
-                                        sb.append("&post=").append(Uri.encode(fdbSegs.get(1)));
-                                    } else if (fdbSegs.size() >= 2 && !TextUtils.isEmpty(fdbSegs.get(1))
-                                            && !"s".equalsIgnoreCase(fdbSegs.get(1)) && !"a".equalsIgnoreCase(fdbSegs.get(1)) && !"c".equalsIgnoreCase(fdbSegs.get(1))
-                                            && TextUtils.isEmpty(data.getQueryParameter("appname"))) {
-                                        sb.append("&appname=").append(Uri.encode(fdbSegs.get(1)));
+                                    String seg0 = fdbSegs.get(0);
+                                    if ("addstickers".equalsIgnoreCase(seg0) && fdbSegs.size() >= 2 && !TextUtils.isEmpty(fdbSegs.get(1))) {
+                                        data = Uri.parse("tg://addstickers?set=" + Uri.encode(fdbSegs.get(1)));
+                                    } else if ("addemoji".equalsIgnoreCase(seg0) && fdbSegs.size() >= 2 && !TextUtils.isEmpty(fdbSegs.get(1))) {
+                                        data = Uri.parse("tg://addemoji?set=" + Uri.encode(fdbSegs.get(1)));
+                                    } else if ("addtheme".equalsIgnoreCase(seg0) && fdbSegs.size() >= 2 && !TextUtils.isEmpty(fdbSegs.get(1))) {
+                                        data = Uri.parse("tg://addtheme?slug=" + Uri.encode(fdbSegs.get(1)));
+                                    } else if ("bg".equalsIgnoreCase(seg0) && fdbSegs.size() >= 2 && !TextUtils.isEmpty(fdbSegs.get(1))) {
+                                        StringBuilder sb = new StringBuilder("tg://bg?slug=").append(Uri.encode(fdbSegs.get(1)));
+                                        if (!TextUtils.isEmpty(rawQuery)) {
+                                            sb.append('&').append(rawQuery);
+                                        }
+                                        data = Uri.parse(sb.toString());
+                                    } else if (("joinchat".equalsIgnoreCase(seg0) || "join".equalsIgnoreCase(seg0)) && fdbSegs.size() >= 2 && !TextUtils.isEmpty(fdbSegs.get(1))) {
+                                        data = Uri.parse("tg://join?invite=" + Uri.encode(fdbSegs.get(1)));
+                                    } else if (("addlist".equalsIgnoreCase(seg0) || "folder".equalsIgnoreCase(seg0)) && fdbSegs.size() >= 2 && !TextUtils.isEmpty(fdbSegs.get(1))) {
+                                        data = Uri.parse("tg://addlist?slug=" + Uri.encode(fdbSegs.get(1)));
+                                    } else if ("contact".equalsIgnoreCase(seg0) && fdbSegs.size() >= 2 && !TextUtils.isEmpty(fdbSegs.get(1))) {
+                                        StringBuilder sb = new StringBuilder("tg://contact?token=").append(Uri.encode(fdbSegs.get(1)));
+                                        if (!TextUtils.isEmpty(rawQuery)) {
+                                            sb.append('&').append(rawQuery);
+                                        }
+                                        data = Uri.parse(sb.toString());
+                                    } else if (seg0.startsWith("+") && seg0.length() > 1) {
+                                        String afterPlus = seg0.substring(1);
+                                        if (AndroidUtilities.isNumeric(afterPlus)) {
+                                            StringBuilder sb = new StringBuilder("tg://resolve?phone=").append(Uri.encode(afterPlus));
+                                            if (!TextUtils.isEmpty(rawQuery)) {
+                                                sb.append('&').append(rawQuery);
+                                            }
+                                            data = Uri.parse(sb.toString());
+                                        } else {
+                                            data = Uri.parse("tg://join?invite=" + Uri.encode(afterPlus));
+                                        }
+                                    } else {
+                                        StringBuilder sb = new StringBuilder("tg://resolve?domain=").append(Uri.encode(seg0));
+                                        if (fdbSegs.size() >= 3 && "s".equalsIgnoreCase(fdbSegs.get(1)) && (AndroidUtilities.isNumeric(fdbSegs.get(2)) || "live".equalsIgnoreCase(fdbSegs.get(2)))) {
+                                            sb.append("&story=").append(Uri.encode(fdbSegs.get(2).toLowerCase(java.util.Locale.US)));
+                                        } else if (fdbSegs.size() >= 3 && "a".equalsIgnoreCase(fdbSegs.get(1)) && AndroidUtilities.isNumeric(fdbSegs.get(2))) {
+                                            sb.append("&album=").append(Uri.encode(fdbSegs.get(2)));
+                                        } else if (fdbSegs.size() >= 3 && "c".equalsIgnoreCase(fdbSegs.get(1)) && AndroidUtilities.isNumeric(fdbSegs.get(2))) {
+                                            sb.append("&collection=").append(Uri.encode(fdbSegs.get(2)));
+                                        } else if (fdbSegs.size() >= 3 && AndroidUtilities.isNumeric(fdbSegs.get(1)) && AndroidUtilities.isNumeric(fdbSegs.get(2))) {
+                                            sb.append("&thread=").append(Uri.encode(fdbSegs.get(1))).append("&post=").append(Uri.encode(fdbSegs.get(2)));
+                                        } else if (fdbSegs.size() >= 2 && AndroidUtilities.isNumeric(fdbSegs.get(1))) {
+                                            sb.append("&post=").append(Uri.encode(fdbSegs.get(1)));
+                                        } else if (fdbSegs.size() >= 2 && !TextUtils.isEmpty(fdbSegs.get(1))
+                                                && !"s".equalsIgnoreCase(fdbSegs.get(1)) && !"a".equalsIgnoreCase(fdbSegs.get(1)) && !"c".equalsIgnoreCase(fdbSegs.get(1))
+                                                && TextUtils.isEmpty(data.getQueryParameter("appname"))) {
+                                            sb.append("&appname=").append(Uri.encode(fdbSegs.get(1)));
+                                        }
+                                        if (!TextUtils.isEmpty(rawQuery)) {
+                                            sb.append('&').append(rawQuery);
+                                        }
+                                        data = Uri.parse(sb.toString());
                                     }
-                                    if (!TextUtils.isEmpty(rawQuery)) {
-                                        sb.append('&').append(rawQuery);
-                                    }
-                                    data = Uri.parse(sb.toString());
                                 } else if (("join".equals(fdbHost) || "joinchat".equals(fdbHost)) && fdbSegs != null && !fdbSegs.isEmpty() && !TextUtils.isEmpty(fdbSegs.get(0))) {
                                     data = Uri.parse("tg://join?invite=" + Uri.encode(fdbSegs.get(0)));
                                 } else if ("contact".equals(fdbHost) && fdbSegs != null && !fdbSegs.isEmpty() && !TextUtils.isEmpty(fdbSegs.get(0))) {
@@ -2471,24 +2519,73 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                                     List<String> segs = data.getPathSegments();
                                     String rawQuery = data.getEncodedQuery();
                                     if (segs != null && segs.size() >= 2 && "u".equalsIgnoreCase(segs.get(0)) && !TextUtils.isEmpty(segs.get(1))) {
-                                        StringBuilder sb = new StringBuilder("tg://resolve?domain=").append(Uri.encode(segs.get(1)));
-                                        if (segs.size() >= 4 && "s".equalsIgnoreCase(segs.get(2)) && AndroidUtilities.isNumeric(segs.get(3))) {
-                                            sb.append("&story=").append(Uri.encode(segs.get(3)));
-                                        } else if (segs.size() >= 4 && "a".equalsIgnoreCase(segs.get(2)) && AndroidUtilities.isNumeric(segs.get(3))) {
-                                            sb.append("&album=").append(Uri.encode(segs.get(3)));
-                                        } else if (segs.size() >= 4 && "c".equalsIgnoreCase(segs.get(2)) && AndroidUtilities.isNumeric(segs.get(3))) {
-                                            sb.append("&collection=").append(Uri.encode(segs.get(3)));
-                                        } else if (segs.size() >= 3 && AndroidUtilities.isNumeric(segs.get(2))) {
-                                            sb.append("&post=").append(Uri.encode(segs.get(2)));
-                                        } else if (segs.size() >= 3 && !TextUtils.isEmpty(segs.get(2))
-                                                && !"s".equalsIgnoreCase(segs.get(2)) && !"a".equalsIgnoreCase(segs.get(2)) && !"c".equalsIgnoreCase(segs.get(2))
-                                                && TextUtils.isEmpty(data.getQueryParameter("appname"))) {
-                                            sb.append("&appname=").append(Uri.encode(segs.get(2)));
+                                        String seg1 = segs.get(1);
+                                        if ("addstickers".equalsIgnoreCase(seg1) && segs.size() >= 3 && !TextUtils.isEmpty(segs.get(2))) {
+                                            data = Uri.parse("tg://addstickers?set=" + Uri.encode(segs.get(2)));
+                                        } else if ("addemoji".equalsIgnoreCase(seg1) && segs.size() >= 3 && !TextUtils.isEmpty(segs.get(2))) {
+                                            data = Uri.parse("tg://addemoji?set=" + Uri.encode(segs.get(2)));
+                                        } else if ("addtheme".equalsIgnoreCase(seg1) && segs.size() >= 3 && !TextUtils.isEmpty(segs.get(2))) {
+                                            data = Uri.parse("tg://addtheme?slug=" + Uri.encode(segs.get(2)));
+                                        } else if ("bg".equalsIgnoreCase(seg1) && segs.size() >= 3 && !TextUtils.isEmpty(segs.get(2))) {
+                                            StringBuilder sb = new StringBuilder("tg://bg?slug=").append(Uri.encode(segs.get(2)));
+                                            if (!TextUtils.isEmpty(rawQuery)) {
+                                                sb.append('&').append(rawQuery);
+                                            }
+                                            data = Uri.parse(sb.toString());
+                                        } else if (("joinchat".equalsIgnoreCase(seg1) || "join".equalsIgnoreCase(seg1)) && segs.size() >= 3 && !TextUtils.isEmpty(segs.get(2))) {
+                                            data = Uri.parse("tg://join?invite=" + Uri.encode(segs.get(2)));
+                                        } else if (("addlist".equalsIgnoreCase(seg1) || "folder".equalsIgnoreCase(seg1)) && segs.size() >= 3 && !TextUtils.isEmpty(segs.get(2))) {
+                                            data = Uri.parse("tg://addlist?slug=" + Uri.encode(segs.get(2)));
+                                        } else if ("contact".equalsIgnoreCase(seg1) && segs.size() >= 3 && !TextUtils.isEmpty(segs.get(2))) {
+                                            StringBuilder sb = new StringBuilder("tg://contact?token=").append(Uri.encode(segs.get(2)));
+                                            if (!TextUtils.isEmpty(rawQuery)) {
+                                                sb.append('&').append(rawQuery);
+                                            }
+                                            data = Uri.parse(sb.toString());
+                                        } else if ("c".equalsIgnoreCase(seg1) && segs.size() >= 4 && AndroidUtilities.isNumeric(segs.get(2)) && AndroidUtilities.isNumeric(segs.get(3))) {
+                                            StringBuilder sb = new StringBuilder("tg://privatepost?channel=").append(Uri.encode(segs.get(2)));
+                                            if (segs.size() >= 5 && AndroidUtilities.isNumeric(segs.get(4))) {
+                                                sb.append("&thread=").append(Uri.encode(segs.get(3))).append("&post=").append(Uri.encode(segs.get(4)));
+                                            } else {
+                                                sb.append("&post=").append(Uri.encode(segs.get(3)));
+                                            }
+                                            if (!TextUtils.isEmpty(rawQuery)) {
+                                                sb.append('&').append(rawQuery);
+                                            }
+                                            data = Uri.parse(sb.toString());
+                                        } else if (seg1.startsWith("+") && seg1.length() > 1) {
+                                            String afterPlus = seg1.substring(1);
+                                            if (AndroidUtilities.isNumeric(afterPlus)) {
+                                                StringBuilder sb = new StringBuilder("tg://resolve?phone=").append(Uri.encode(afterPlus));
+                                                if (!TextUtils.isEmpty(rawQuery)) {
+                                                    sb.append('&').append(rawQuery);
+                                                }
+                                                data = Uri.parse(sb.toString());
+                                            } else {
+                                                data = Uri.parse("tg://join?invite=" + Uri.encode(afterPlus));
+                                            }
+                                        } else {
+                                            StringBuilder sb = new StringBuilder("tg://resolve?domain=").append(Uri.encode(seg1));
+                                            if (segs.size() >= 4 && "s".equalsIgnoreCase(segs.get(2)) && (AndroidUtilities.isNumeric(segs.get(3)) || "live".equalsIgnoreCase(segs.get(3)))) {
+                                                sb.append("&story=").append(Uri.encode(segs.get(3).toLowerCase(java.util.Locale.US)));
+                                            } else if (segs.size() >= 4 && "a".equalsIgnoreCase(segs.get(2)) && AndroidUtilities.isNumeric(segs.get(3))) {
+                                                sb.append("&album=").append(Uri.encode(segs.get(3)));
+                                            } else if (segs.size() >= 4 && "c".equalsIgnoreCase(segs.get(2)) && AndroidUtilities.isNumeric(segs.get(3))) {
+                                                sb.append("&collection=").append(Uri.encode(segs.get(3)));
+                                            } else if (segs.size() >= 4 && AndroidUtilities.isNumeric(segs.get(2)) && AndroidUtilities.isNumeric(segs.get(3))) {
+                                                sb.append("&thread=").append(Uri.encode(segs.get(2))).append("&post=").append(Uri.encode(segs.get(3)));
+                                            } else if (segs.size() >= 3 && AndroidUtilities.isNumeric(segs.get(2))) {
+                                                sb.append("&post=").append(Uri.encode(segs.get(2)));
+                                            } else if (segs.size() >= 3 && !TextUtils.isEmpty(segs.get(2))
+                                                    && !"s".equalsIgnoreCase(segs.get(2)) && !"a".equalsIgnoreCase(segs.get(2)) && !"c".equalsIgnoreCase(segs.get(2))
+                                                    && TextUtils.isEmpty(data.getQueryParameter("appname"))) {
+                                                sb.append("&appname=").append(Uri.encode(segs.get(2)));
+                                            }
+                                            if (!TextUtils.isEmpty(rawQuery)) {
+                                                sb.append('&').append(rawQuery);
+                                            }
+                                            data = Uri.parse(sb.toString());
                                         }
-                                        if (!TextUtils.isEmpty(rawQuery)) {
-                                            sb.append('&').append(rawQuery);
-                                        }
-                                        data = Uri.parse(sb.toString());
                                     } else if (segs != null && segs.size() >= 2 && ("join".equalsIgnoreCase(segs.get(0)) || "joinchat".equalsIgnoreCase(segs.get(0))) && !TextUtils.isEmpty(segs.get(1))) {
                                         data = Uri.parse("tg://join?invite=" + Uri.encode(segs.get(1)));
                                     } else if (segs != null && segs.size() >= 2 && "contact".equalsIgnoreCase(segs.get(0)) && !TextUtils.isEmpty(segs.get(1))) {
@@ -2499,7 +2596,15 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                                         data = Uri.parse(sb.toString());
                                     } else {
                                         String[] multi = Browser.parseFdbMultiSegmentUsernamePath(data.getPath());
-                                        if (multi != null && multi.length == 3) {
+                                        if (multi != null && multi.length == 4 && "thread_post".equals(multi[1])) {
+                                            StringBuilder sb = new StringBuilder("tg://resolve?domain=").append(Uri.encode(multi[0]))
+                                                    .append("&thread=").append(Uri.encode(multi[2]))
+                                                    .append("&post=").append(Uri.encode(multi[3]));
+                                            if (!TextUtils.isEmpty(rawQuery)) {
+                                                sb.append('&').append(rawQuery);
+                                            }
+                                            data = Uri.parse(sb.toString());
+                                        } else if (multi != null && multi.length == 3) {
                                             StringBuilder sb = new StringBuilder("tg://resolve?domain=").append(Uri.encode(multi[0]))
                                                     .append('&').append(multi[1]).append('=').append(Uri.encode(multi[2]));
                                             if (!TextUtils.isEmpty(rawQuery)) {
@@ -2924,7 +3029,12 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                                             attachMenuBotChoose = data.getQueryParameter("choose");
                                             attachMenuBotToOpen = data.getQueryParameter("attach");
                                             messageId = Utilities.parseInt(data.getQueryParameter("post"));
-                                            storyId = Utilities.parseInt(data.getQueryParameter("story"));
+                                            String storyParam = data.getQueryParameter("story");
+                                            if ("live".equalsIgnoreCase(storyParam)) {
+                                                liveStory = true;
+                                            } else {
+                                                storyId = Utilities.parseInt(storyParam);
+                                            }
                                             giftCollectionId = Utilities.parseInt(data.getQueryParameter("collection"));
                                             openDirect = data.getBooleanQueryParameter("direct", false);
                                             if (messageId == 0) {
@@ -3739,7 +3849,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                 CharSequence bulletinText = null;
                 boolean can = BuildVars.DEBUG_PRIVATE_VERSION; // TODO: check source
                 if (!can) {
-                    bulletinText = "Locked in release.";
+                    bulletinText = LocaleController.getString(R.string.FdbLockedInRelease);
                 } else if (open_settings == 7) {
                     bulletinText = "Logs enabled.";
                     ApplicationLoader.applicationContext.getSharedPreferences("systemConfig", Context.MODE_PRIVATE).edit().putBoolean("logsEnabled", BuildVars.LOGS_ENABLED = true).commit();
@@ -7943,10 +8053,38 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             org.telegram.messenger.FdbConfig.removeListener(fdbConfigListener);
             fdbConfigListener = null;
         }
+        if (miniAppFloatingBubble != null) {
+            miniAppFloatingBubble.dismissSwitcherSheet();
+            AndroidUtilities.removeFromParent(miniAppFloatingBubble);
+            miniAppFloatingBubble = null;
+        }
+        if (bottomSheetTabsOverlay != null) {
+            try {
+                bottomSheetTabsOverlay.stopAnimations();
+                bottomSheetTabsOverlay.setTabsView(null);
+                AndroidUtilities.removeFromParent(bottomSheetTabsOverlay);
+            } catch (Throwable ignored) {
+            }
+            bottomSheetTabsOverlay = null;
+        }
+        final boolean isLastLaunchActivity = activeInstanceCount <= 1;
+        if (!BotWebViewSheet.activeSheets.isEmpty()) {
+            ArrayList<BotWebViewSheet> sheetsSnapshot = new ArrayList<>(BotWebViewSheet.activeSheets);
+            for (int i = 0; i < sheetsSnapshot.size(); i++) {
+                BotWebViewSheet sheet = sheetsSnapshot.get(i);
+                if (sheet != null && (isLastLaunchActivity || sheet.isHostedBy(this))) {
+                    sheet.dismissImmediately();
+                }
+            }
+        }
+        HashSet<View> destroyedKeepAliveViews = new HashSet<>();
         if (miniAppKeepAliveContainer != null) {
             for (int i = miniAppKeepAliveContainer.getChildCount() - 1; i >= 0; i--) {
                 View child = miniAppKeepAliveContainer.getChildAt(i);
                 miniAppKeepAliveContainer.removeViewAt(i);
+                if (child != null) {
+                    destroyedKeepAliveViews.add(child);
+                }
                 if (child instanceof android.webkit.WebView) {
                     try {
                         android.webkit.WebView wv = (android.webkit.WebView) child;
@@ -7959,6 +8097,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             }
             miniAppKeepAliveContainer.removeAllViews();
         }
+        BottomSheetTabs.onActivityDestroyed(this, destroyedKeepAliveViews, isLastLaunchActivity);
         if (fdbFlagSecureReason != null) {
             fdbFlagSecureReason.detach();
             fdbFlagSecureReason = null;

@@ -542,7 +542,7 @@ public class EmbedBottomSheet extends BottomSheet {
                     }
                     new AlertDialog.Builder(getContext(), resourcesProvider)
                             .setTitle(getString(R.string.ChromeCrashTitle))
-                            .setMessage(AndroidUtilities.replaceSingleTag(getString(R.string.ChromeCrashMessage), () -> Browser.openUrl(getContext(), "https://play.google.com/store/apps/details?id=com.google.android.webview")))
+                            .setMessage(AndroidUtilities.replaceTags(getString(R.string.ChromeCrashMessage)))
                             .setPositiveButton(getString(R.string.OK), null)
                             .show();
                     return true;

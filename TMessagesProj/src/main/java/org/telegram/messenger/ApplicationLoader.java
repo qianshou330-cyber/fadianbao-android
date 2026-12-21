@@ -417,17 +417,19 @@ public class ApplicationLoader extends Application {
         NotificationCenter.sanitize();
     });
 
+    public static boolean isPushServiceEnabled() {
+        SharedPreferences preferences = MessagesController.getGlobalNotificationsSettings();
+        if (preferences.contains("pushService")) {
+            return preferences.getBoolean("pushService", true);
+        }
+        return MessagesController.getMainSettings(UserConfig.selectedAccount).getBoolean("keepAliveService", true);
+    }
+
     public static void startPushService() {
         if (!org.telegram.ui.FdbPrivacyConsentDialog.hasConsented()) {
             return;
         }
-        SharedPreferences preferences = MessagesController.getGlobalNotificationsSettings();
-        boolean enabled;
-        if (preferences.contains("pushService")) {
-            enabled = preferences.getBoolean("pushService", true);
-        } else {
-            enabled = MessagesController.getMainSettings(UserConfig.selectedAccount).getBoolean("keepAliveService", true);
-        }
+        boolean enabled = isPushServiceEnabled();
         Intent serviceIntent = new Intent(applicationContext, NotificationsService.class);
         if (enabled) {
             try {
@@ -441,8 +443,14 @@ public class ApplicationLoader extends Application {
                 if (BuildVars.LOGS_ENABLED) {
                     FileLog.e("startPushService foreground start skipped", e);
                 }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                    FdbKeepAliveRecoveryJob.scheduleExponentialBackoff(applicationContext);
+                }
             }
         } else {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                FdbKeepAliveRecoveryJob.resetBackoff(applicationContext);
+            }
             try {
                 applicationContext.stopService(serviceIntent);
             } catch (Throwable ignore) {
