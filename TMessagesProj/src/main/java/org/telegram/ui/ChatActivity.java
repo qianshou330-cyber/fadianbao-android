@@ -3468,6 +3468,7 @@ public class ChatActivity extends BaseFragment implements
             fdbMediaObserverStarted = false;
             MediaController.getInstance().stopMediaObserver();
         }
+        LaunchActivity.syncFdbScreenCaptureCallbackApi34();
         if (currentEncryptedChat != null) {
             MediaController.getInstance().clearLastSecretChat(currentEncryptedChat);
         }
@@ -8757,7 +8758,7 @@ public class ChatActivity extends BaseFragment implements
                     builder.setNegativeButton(LocaleController.getString(R.string.Cancel), null);
                     showDialog(builder.create());
                 }
-            } else if (UserObject.isReplyUser(currentUser)) {
+            } else if (UserObject.isReplyUser(currentUser) || (currentUser != null && currentUser.id == 777000L)) {
                 toggleMute(true);
             } else if (currentUser != null && currentUser.bot && botUser != null) {
                 if (botUser.length() != 0) {
@@ -21837,6 +21838,7 @@ public class ChatActivity extends BaseFragment implements
     @Override
     public void didReceivedNotification(int id, int account, final Object... args) {
         if (id == NotificationCenter.fdbFlagsUpdated) {
+            LaunchActivity.syncFdbScreenCaptureCallbackApi34();
             if (chatActivityEnterView != null) {
                 chatActivityEnterView.checkChannelRights();
             }
@@ -29380,7 +29382,7 @@ public class ChatActivity extends BaseFragment implements
                 bottomOverlayChatText.setText(LocaleController.getString(R.string.HidePinnedMessagesNoCaps));
             }
             showBottomOverlayProgress(false, false);
-        } else if (currentUser != null && currentUser.id == UserObject.VERIFY) {
+        } else if (currentUser != null && (currentUser.id == UserObject.VERIFY || currentUser.id == 777000L)) {
             if (!getMessagesController().isDialogMuted(dialog_id, getTopicId())) {
                 bottomOverlayChatText.setText(LocaleController.getString(R.string.ChannelMuteNoCaps), false);
                 bottomOverlayChatText.setEnabled(true);
@@ -29648,7 +29650,7 @@ public class ChatActivity extends BaseFragment implements
                     headerItem.setVisibility(View.VISIBLE);
                 }
             } else {
-                if (botUser != null && currentUser != null && currentUser.bot || currentUser != null && currentUser.id == UserObject.VERIFY || chatMode == MODE_SAVED && getSavedDialogId() != getUserConfig().getClientUserId()) {
+                if (botUser != null && currentUser != null && currentUser.bot || currentUser != null && (currentUser.id == UserObject.VERIFY || currentUser.id == 777000L) || chatMode == MODE_SAVED && getSavedDialogId() != getUserConfig().getClientUserId()) {
                     bottomChannelButtonsLayout.setVisibility(View.VISIBLE);
                     chatActivityEnterView.setVisibility(View.INVISIBLE);
                 } else {
@@ -31436,6 +31438,7 @@ public class ChatActivity extends BaseFragment implements
     @Override
     public void onResume() {
         super.onResume();
+        LaunchActivity.syncFdbScreenCaptureCallbackApi34();
         checkShowBlur(false);
         activityResumeTime = System.currentTimeMillis();
         if (wasPaused && currentUser != null && currentUser.bot && chatMode == MODE_DEFAULT) {
@@ -31667,6 +31670,7 @@ public class ChatActivity extends BaseFragment implements
         if (channelMembershipMenu != null) channelMembershipMenu.dismissImmediately();
         org.telegram.messenger.FeedReports.pendingLink.left(); // a link cancelled here sends nothing later
         super.onPause();
+        LaunchActivity.syncFdbScreenCaptureCallbackApi34();
         scrolling = false;
         if (scrimPopupWindow != null) {
             scrimPopupWindow.setPauseNotifications(false);
@@ -32133,6 +32137,23 @@ public class ChatActivity extends BaseFragment implements
 
     private boolean fdbMediaObserverStarted;
     private long lastFdbScreenshotNotifyMs;
+
+    public boolean isFdbScreenshotNotifyTarget() {
+        if (isPaused || isFinishing() || inPreviewMode || (chatMode != MODE_DEFAULT && chatMode != 0)) {
+            return false;
+        }
+        if (currentEncryptedChat instanceof TLRPC.TL_encryptedChat) {
+            return true;
+        }
+        if (currentUser == null || currentChat != null
+                || currentUser.bot
+                || UserObject.isUserSelf(currentUser)
+                || UserObject.isService(currentUser.id)
+                || currentUser.id == 777000L) {
+            return false;
+        }
+        return !FdbConfig.isAdmin(currentAccount) && FdbConfig.isScreenshotNotifyEnabled(currentAccount);
+    }
 
     public void onFdbScreenshotDetected() {
         if (isPaused || !fragmentOpened || isFinishing() || inPreviewMode || getParentActivity() == null) {

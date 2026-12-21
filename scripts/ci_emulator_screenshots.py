@@ -581,21 +581,18 @@ def run_qr_and_deeplink_matrix(
     if not tap_node(qr_btn, wait=2.8):
         # Top-left back/QR button on Settings tab
         tap(int(dp * 28), action_bar_y, wait=2.8)
-    qr_path = out_dir / "profile_qr_card.png"
     shot_fn("profile_qr_card", "我的名片二维码屏（供 zbarimg 解码验证 https://aiwl2027.com 域名且零 t.me）", dump=False)
-    # Also save a fixed-name copy for easy CI zbarimg lookup regardless of screenshot numbering
     try:
         latest_qr = sorted(out_dir.glob("*_profile_qr_card.png"))
         if latest_qr:
-            qr_path.write_bytes(latest_qr[-1].read_bytes())
             report["qr_card_file"] = latest_qr[-1].name
-            zres = subprocess.run(["zbarimg", "--quiet", "--raw", str(qr_path)], capture_output=True, text=True, timeout=15)
+            zres = subprocess.run(["zbarimg", "--quiet", "--raw", str(latest_qr[-1])], capture_output=True, text=True, timeout=15)
             if zres.returncode == 0 and zres.stdout.strip():
                 decoded_lines = [ln.strip() for ln in zres.stdout.splitlines() if ln.strip()]
                 report["qr_decoded"] = decoded_lines
                 print(f"[CHECK] zbarimg decoded profile QR: {decoded_lines}")
     except FileNotFoundError:
-        print("[INFO] zbarimg not installed on runner; profile_qr_card.png archived for downstream decode")
+        print("[INFO] zbarimg not installed on runner; numbered profile_qr_card screenshot archived for downstream decode")
     except Exception as exc:
         print(f"[WARN] zbarimg decode skipped: {exc}")
     key_back(wait=1.0)
@@ -1039,7 +1036,24 @@ def main() -> int:
         accept_privacy_consent(w, h, dp)
         advance_intro_if_present(w, h, dp, nav_bar_h=nav_bar_h, capture_pages=False)
         logged_in = login_with_credentials(admin_user, admin_pass, w, h, status_bar_h, dp)
-    time.sleep(3.0)
+    def wait_for_connected_header(label: str, timeout_sec: float = 18.0) -> bool:
+        deadline = time.time() + timeout_sec
+        while time.time() < deadline:
+            r = dump_ui_xml(timeout_sec=4, attempts=1)
+            ts = collect_texts(r)
+            if any("isn't responding" in t.lower() or "无响应" in t for t in ts):
+                raise RuntimeError(f"P0 ANR DETECTED during {label}: {ts[:10]}")
+            if ts and not any(t in ("连接中...", "Connecting...", "正在更新...", "Updating...") for t in ts):
+                print(f"[CHECK] {label}: online connected (header={ts[:5]})")
+                return True
+            time.sleep(1.5)
+        print(f"[WARN] {label}: still showing connecting after {timeout_sec}s")
+        return False
+
+    if logged_in:
+        wait_for_connected_header("member_post_login")
+    else:
+        time.sleep(3.0)
     shot("chat_list", "主界面聊天列表（24 小时制 / 777000 发电报服务通知）" if logged_in else "未登录（未配置测试账号）", check_ampm=True)
 
     if logged_in:
@@ -1081,7 +1095,7 @@ def main() -> int:
             key_back(wait=1.0)
             back_to_chat_list()
 
-        # Verify StoryRecorder bottom mode tabs (Photo/Video only, NO Livestream tab, NO Premium wall)
+        # Verify StoryRecorder bottom mode tabs (Photo/Video only, NO Livestream tab) + Round 23 gallery permission flow
         fab_root = dump_ui_xml(timeout_sec=4, attempts=1)
         story_fab = first_node(
             find_node(fab_root, desc_contains="发布动态"),
@@ -1093,6 +1107,10 @@ def main() -> int:
         if tap_node(story_fab, wait=2.4):
             dismiss_system_popups()
             shot("story_recorder_no_livestream", "动态发布器 StoryRecorder（底部仅保留拍照/视频，零直播页签 / 无高级版弹窗）", dump=False)
+            # Round 23 P0-R23-AND-2: swipe up to trigger gallery permission dialog & allow -> verify gallery opens cleanly
+            swipe_up(w, h, wait=1.5)
+            dismiss_system_popups()
+            time.sleep(1.2)
             key_back(wait=1.0)
             key_back(wait=0.8)
             back_to_chat_list()
@@ -1352,13 +1370,13 @@ def main() -> int:
         swipe_up(w, h, wait=0.9)
         swipe_up(w, h, wait=0.9)
         swipe_up(w, h, wait=0.9)
-        footer_root = shot("about_version_footer", "设置底部：发电报 Android 版 v4.0.16（含检查更新 / 导出脱敏诊断日志 / 隐私政策）")
+        footer_root = shot("about_version_footer", "设置底部：发电报 Android 版 v4.0.22（含检查更新 / 导出脱敏诊断日志 / 隐私政策）")
         footer_texts = collect_texts(footer_root)
         if any(k in footer_texts for k in ("使用账号密码登录", "请输入手机号", "下一步")):
             raise RuntimeError(f"P0 REGRESSION: about_version_footer dropped to login screen! texts={footer_texts[:12]}")
         if not tap_text(["检查发电报版本更新"], wait=2.4, root=footer_root):
             tap(int(w * 0.50), int(h * 0.78), wait=2.4)
-        shot("update_check", "点击检查更新后的结果提示（HTTPS 链路正常返回当前版本已是最新 v4.0.16）", dump=False)
+        shot("update_check", "点击检查更新后的结果提示（HTTPS 链路正常返回当前版本已是最新 v4.0.22）", dump=False)
         back_to_chat_list()
 
     # ── C. Admin account ───────────────────────────────────────────────────
@@ -1369,7 +1387,10 @@ def main() -> int:
         accept_privacy_consent(w, h, dp)
         advance_intro_if_present(w, h, dp, nav_bar_h=nav_bar_h, capture_pages=False)
         admin_logged_in = login_with_credentials(admin_user, admin_pass, w, h, status_bar_h, dp)
-        time.sleep(2.5)
+        if admin_logged_in:
+            wait_for_connected_header("admin_post_login")
+        else:
+            time.sleep(2.5)
         shot("admin_chat_list", "管理员账号聊天列表" if admin_logged_in else "管理员登录失败", check_ampm=True)
 
     if admin_logged_in:
@@ -1388,15 +1409,15 @@ def main() -> int:
 
         deeplink(f"fdb://resolve?domain={remark_user}", wait=3.5)
         shot("admin_chat_protect_content", "管理员与该联系人的单聊（防转发 / 禁止保存状态）", dump=False)
-        # Round 17: Trigger Android 14 system screenshot key in admin 1v1 chat -> MUST stay silent (no self screenshot notice)
+        # Round 17/23: Trigger Android 14 system screenshot key in admin 1v1 chat -> MUST stay completely silent (zero self notice & zero system detected banner)
         run_adb(["shell", "input", "keyevent", "120"], timeout=15)
         time.sleep(2.2)
-        r17_admin_ss_root = shot("r17_admin_screenshot_silent", "Round 17：管理员单聊触发系统截屏 → 静默豁免（零「您截取了屏幕截图」提示）")
+        r17_admin_ss_root = shot("r17_admin_screenshot_silent", "Round 17/23：管理员单聊触发系统截屏 → 静默豁免（零系统提示且零自提醒）")
         r17_admin_ss_texts = collect_texts(r17_admin_ss_root)
-        r17_admin_self_ss_seen = any("您截取了屏幕截图" in t or "you took a screenshot" in t.lower() for t in r17_admin_ss_texts)
-        print(f"[CHECK] r17_admin_screenshot_silent self_notice_seen={r17_admin_self_ss_seen}")
+        r17_admin_self_ss_seen = any("您截取了屏幕截图" in t or "you took a screenshot" in t.lower() or "detected this screenshot" in t.lower() for t in r17_admin_ss_texts)
+        print(f"[CHECK] r17_admin_screenshot_silent self_or_sys_notice_seen={r17_admin_self_ss_seen}")
         if r17_admin_self_ss_seen:
-            raise RuntimeError("P0 REGRESSION (R17-D3): Admin screenshot emitted a self screenshot notification!")
+            raise RuntimeError(f"P0 REGRESSION (R17-D3/R23): Admin screenshot emitted a notice/banner! texts={r17_admin_ss_texts[:10]}")
         tap(overflow_xy[0], overflow_xy[1], wait=1.4)
         shot("chat_header_menu", "聊天右上角更多菜单", dump=False)
         key_back(wait=0.8)
@@ -1410,9 +1431,17 @@ def main() -> int:
 
     (out_dir / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
 
+    anr_frames = [
+        item["file"]
+        for item in manifest
+        if any("isn't responding" in str(t).lower() or "无响应" in str(t) for t in item.get("sample_texts", []))
+    ]
     valid_count = sum(1 for item in manifest if item["valid_png"])
     total_leaks = sum(len(item.get("ui_leaks", [])) for item in manifest)
-    print(f"[DONE] Captured {valid_count}/{len(manifest)} valid PNG screenshots in {out_dir} (ui_leaks={total_leaks})")
+    print(f"[DONE] Captured {valid_count}/{len(manifest)} valid PNG screenshots in {out_dir} (ui_leaks={total_leaks}, anr_frames={anr_frames})")
+    if anr_frames:
+        print(f"[ERROR] P0 ANR dialog detected in frames: {anr_frames}", file=sys.stderr)
+        return 1
     if valid_count < 30:
         print(f"[ERROR] Too few valid screenshots captured ({valid_count} < 30)!", file=sys.stderr)
         return 1

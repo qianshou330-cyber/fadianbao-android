@@ -8233,10 +8233,20 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
     }
 
 
+    private static boolean hasPartialOrFullMediaPermission(Context context) {
+        if (Build.VERSION.SDK_INT >= 33) {
+            boolean hasImages = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED;
+            boolean hasVideo = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED;
+            boolean hasUserSelected = Build.VERSION.SDK_INT >= 34
+                && ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED;
+            return hasImages || hasVideo || hasUserSelected;
+        }
+        return true;
+    }
+
     private static boolean checkPhotoAndCameraPermission(Context context) {
         if (Build.VERSION.SDK_INT >= 33) {
-            return ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED
-                && ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED
+            return hasPartialOrFullMediaPermission(context)
                 && ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED;
         } else if (Build.VERSION.SDK_INT >= 23) {
             return ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
@@ -8247,8 +8257,7 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
 
     private static boolean checkPhotoAndDocumentsPermission(Context context) {
         if (Build.VERSION.SDK_INT >= 33) {
-            return ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED
-                && ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED;
+            return hasPartialOrFullMediaPermission(context);
         } else if (Build.VERSION.SDK_INT >= 23) {
             return ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
         }

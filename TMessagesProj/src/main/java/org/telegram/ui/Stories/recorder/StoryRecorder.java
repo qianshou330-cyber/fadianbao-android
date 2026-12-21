@@ -1371,6 +1371,10 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
                         }
                     } else {
                         containerView.setTranslationY(0);
+                        if (!hasGalleryPermission()) {
+                            requestGalleryPermission();
+                            return true;
+                        }
                         if (galleryListView == null) {
                             createGalleryListView();
                         }
@@ -4958,6 +4962,11 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
     private Runnable galleryLayouted;
 
     private void animateGalleryListView(boolean open) {
+        if (open && !hasGalleryPermission()) {
+            wasGalleryOpen = false;
+            requestGalleryPermission();
+            return;
+        }
         wasGalleryOpen = open;
         if (galleryListViewOpening != null && galleryListViewOpening == open) {
             return;
@@ -5662,6 +5671,11 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
 
             @Override
             protected void onGalleryClick() {
+                if (!hasGalleryPermission()) {
+                    pendingEditorGalleryOpen = true;
+                    requestGalleryPermission();
+                    return;
+                }
                 captionEdit.keyboardNotifier.ignore(true);
                 destroyGalleryListView();
                 createGalleryListView(true);
@@ -7232,24 +7246,53 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
         }
     }
 
+    private boolean pendingEditorGalleryOpen;
+    private boolean galleryPermissionRequestInFlight;
+    private boolean hadGalleryPermissionBeforePause;
+    private boolean openedGallerySettings;
+
+    private boolean hasGalleryPermission() {
+        if (activity == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            return true;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (activity.checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED
+                    || activity.checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED) {
+                return true;
+            }
+            if (Build.VERSION.SDK_INT >= 34
+                    && activity.checkSelfPermission(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED) {
+                return true;
+            }
+            return false;
+        }
+        return activity.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
+    }
+
     private boolean requestGalleryPermission() {
         if (activity != null) {
-            boolean noGalleryPermission = false;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                noGalleryPermission = (
-                    activity.checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) != PackageManager.PERMISSION_GRANTED ||
-                    activity.checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO) != PackageManager.PERMISSION_GRANTED
-                );
-                if (noGalleryPermission) {
-                    activity.requestPermissions(new String[]{Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO}, 114);
-                }
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                noGalleryPermission = activity.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED;
-                if (noGalleryPermission) {
-                    activity.requestPermissions(new String[]{Manifest.permission.READ_EXTERNAL_STORAGE}, 114);
-                }
+            if (hasGalleryPermission()) {
+                return true;
             }
-            return !noGalleryPermission;
+            if (galleryPermissionRequestInFlight) {
+                return false;
+            }
+            galleryPermissionRequestInFlight = true;
+            if (Build.VERSION.SDK_INT >= 34) {
+                activity.requestPermissions(new String[]{
+                    Manifest.permission.READ_MEDIA_IMAGES,
+                    Manifest.permission.READ_MEDIA_VIDEO,
+                    Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+                }, 114);
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                activity.requestPermissions(new String[]{
+                    Manifest.permission.READ_MEDIA_IMAGES,
+                    Manifest.permission.READ_MEDIA_VIDEO
+                }, 114);
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                activity.requestPermissions(new String[]{Manifest.permission.READ_EXTERNAL_STORAGE}, 114);
+            }
+            return false;
         }
         return true;
     }
@@ -7273,6 +7316,27 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
 
     private Runnable whenOpenDone;
     private void onResumeInternal() {
+        galleryPermissionRequestInFlight = false;
+        final boolean hasGalleryNow = hasGalleryPermission();
+        if (hasGalleryNow && (!hadGalleryPermissionBeforePause || openedGallerySettings)) {
+            GalleryStore.getInstance().reload(0);
+            MediaController.loadGalleryPhotosAlbums(0);
+            if (openedGallerySettings) {
+                openedGallerySettings = false;
+                if (pendingEditorGalleryOpen) {
+                    pendingEditorGalleryOpen = false;
+                    if (captionEdit != null && captionEdit.keyboardNotifier != null) {
+                        captionEdit.keyboardNotifier.ignore(true);
+                    }
+                    destroyGalleryListView();
+                    createGalleryListView(true);
+                    animateGalleryListView(true);
+                } else if (currentPage == PAGE_CAMERA) {
+                    animateGalleryListView(true);
+                }
+            }
+        }
+        hadGalleryPermissionBeforePause = hasGalleryNow;
         if (currentPage == PAGE_CAMERA) {
 //            requestedCameraPermission = false;
             if (openCloseAnimator != null && openCloseAnimator.isRunning()) {
@@ -7306,6 +7370,7 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
         }
     }
     private void onPauseInternal() {
+        hadGalleryPermissionBeforePause = hasGalleryPermission();
         destroyCameraView(false);
         if (captionEdit != null) {
             captionEdit.onPause();
@@ -7335,15 +7400,42 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
                 }
             }
         } else if (requestCode == 114) {
-            if (granted) {
+            galleryPermissionRequestInFlight = false;
+            boolean galleryGranted = hasGalleryPermission();
+            if (!galleryGranted && grantResults != null) {
+                for (int r : grantResults) {
+                    if (r == PackageManager.PERMISSION_GRANTED) {
+                        galleryGranted = true;
+                        break;
+                    }
+                }
+            }
+            if (galleryGranted) {
+                hadGalleryPermissionBeforePause = true;
+                GalleryStore.getInstance().reload(0);
                 MediaController.loadGalleryPhotosAlbums(0);
-                animateGalleryListView(true);
+                if (recordControl != null) {
+                    recordControl.updateGalleryImage();
+                }
+                if (pendingEditorGalleryOpen) {
+                    pendingEditorGalleryOpen = false;
+                    if (captionEdit != null && captionEdit.keyboardNotifier != null) {
+                        captionEdit.keyboardNotifier.ignore(true);
+                    }
+                    destroyGalleryListView();
+                    createGalleryListView(true);
+                    animateGalleryListView(true);
+                } else {
+                    animateGalleryListView(true);
+                }
             } else {
+                pendingEditorGalleryOpen = false;
                 new AlertDialog.Builder(getContext(), resourcesProvider)
                     .setTopAnimation(R.raw.permission_request_folder, AlertsCreator.PERMISSIONS_REQUEST_TOP_ICON_SIZE, false, Theme.getColor(Theme.key_dialogTopBackground)).setTopBackgroundColorKey(Theme.key_dialogTopBackground, null)
                     .setMessage(AndroidUtilities.replaceTags(getString(R.string.PermissionStorageWithHint)))
                     .setPositiveButton(getString(R.string.PermissionOpenSettings), (dialogInterface, i) -> {
                         try {
+                            openedGallerySettings = true;
                             Intent intent = new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
                             intent.setData(Uri.parse("package:" + ApplicationLoader.applicationContext.getPackageName()));
                             activity.startActivity(intent);

@@ -116,7 +116,7 @@ public class LinkManager {
     }
 
     private boolean handleTonsite(Uri uri) {
-        Browser.openUrl(activity, uri);
+        // FaDianBao: TON sites are disabled
         return true;
     }
 
@@ -145,7 +145,7 @@ public class LinkManager {
         if ("sendgrams".equalsIgnoreCase(first))
             return handleSendGrams(uri);
 
-        if ("getpremium".equalsIgnoreCase(first))
+        if ("getpremium".equalsIgnoreCase(first) || "boost".equalsIgnoreCase(first))
             return handleGetPremium(uri.getQueryParameter("ref"));
 
         if ("$".equalsIgnoreCase(first))
@@ -201,6 +201,9 @@ public class LinkManager {
 
         if ("sendgrams".equalsIgnoreCase(first))
             return handleSendGrams(uri);
+
+        if ("boost".equalsIgnoreCase(first) || "premium_offer".equalsIgnoreCase(first) || "premium_multigift".equalsIgnoreCase(first))
+            return handleGetPremium(null);
 
         if ("newbot".equalsIgnoreCase(first))
             return handleNewBot(uri.getQueryParameter("manager"), uri.getQueryParameter("username"), uri.getQueryParameter("name"));
@@ -264,8 +267,7 @@ public class LinkManager {
             int mode = StoryRecorder.MODE_PHOTO;
             if ("video".equalsIgnoreCase(second))
                 mode = StoryRecorder.MODE_VIDEO;
-            if ("live".equalsIgnoreCase(second))
-                mode = StoryRecorder.MODE_LIVE;
+            // FaDianBao: livestreaming (MODE_LIVE) is disabled.
             StoryRecorder.getInstance(activity, currentAccount)
                 .setMode(mode)
                 .open(null);
@@ -394,13 +396,8 @@ public class LinkManager {
             return true;
         }
         if ("premium_sms".equalsIgnoreCase(first)) { // open_settings = 13;
-            if (ApplicationLoader.applicationLoaderInstance != null) {
-                final BaseFragment fragment = ApplicationLoader.applicationLoaderInstance.openSettings(13);
-                if (fragment != null) {
-                    presentFragment(fragment);
-                    return true;
-                }
-            }
+            // FaDianBao: commercial Premium SMS route disabled.
+            return true;
         }
         if ("login_email".equalsIgnoreCase(first)) { // open_settings = 15;
             init();
@@ -572,6 +569,9 @@ public class LinkManager {
         }
 
         if ("edit".equalsIgnoreCase(first)) {
+            if ("birthday".equalsIgnoreCase(second)) {
+                return true;
+            }
             presentFragment(new UserInfoActivity());
             if ("first-name".equalsIgnoreCase(second))
                 scrollTo("firstNameRow");
@@ -579,8 +579,6 @@ public class LinkManager {
                 scrollTo("lastNameRow");
             if ("bio".equalsIgnoreCase(second))
                 scrollTo("bioRow");
-            if ("birthday".equalsIgnoreCase(second))
-                scrollTo("birthdayRow");
             if ("change-number".equalsIgnoreCase(second))
                 scrollTo("numberRow");
             if ("username".equalsIgnoreCase(second))
@@ -595,6 +593,9 @@ public class LinkManager {
         }
 
         if ("my-profile".equalsIgnoreCase(first)) {
+            if ("gifts".equalsIgnoreCase(second)) {
+                return true;
+            }
             if ("edit".equalsIgnoreCase(second)) {
                 presentFragment(new UserInfoActivity());
                 return true;
@@ -603,30 +604,7 @@ public class LinkManager {
             final Bundle args = new Bundle();
             args.putLong("user_id", getUserConfig().getClientUserId());
             args.putBoolean("my_profile", true);
-            if ("gifts".equalsIgnoreCase(second)) {
-                args.putBoolean("open_gifts", true);
-            }
             final ProfileActivity f = new ProfileActivity(args);
-            if ("gifts".equalsIgnoreCase(second)) {
-                f.whenFullyVisible(() -> {
-                    AndroidUtilities.runOnUIThread(() -> {
-                        if (f.sharedMediaLayout != null) {
-                            f.sharedMediaLayout.scrollToPage(SharedMediaLayout.TAB_GIFTS);
-                            f.scrollToSharedMedia();
-                        }
-                    }, 200);
-                });
-            }
-            if ("posts".equalsIgnoreCase(second)) {
-                f.whenFullyVisible(() -> {
-                    AndroidUtilities.runOnUIThread(() -> {
-                        if (f.sharedMediaLayout != null) {
-                            f.sharedMediaLayout.scrollToPage(SharedMediaLayout.TAB_GIFTS);
-                            f.scrollToSharedMedia();
-                        }
-                    }, 200);
-                });
-            }
             presentFragment(f);
 
             return true;
@@ -830,13 +808,15 @@ public class LinkManager {
 //                    scrollTo("");
                 return true;
             }
+            if ("gifts".equalsIgnoreCase(second) || "birthday".equalsIgnoreCase(second)) {
+                // FaDianBao: Gifts & Birthday commercial hooks are disabled.
+                return true;
+            }
             if (!TextUtils.isEmpty(third) && (
                 "phone-number".equalsIgnoreCase(second) ||
                 "last-seen".equalsIgnoreCase(second) ||
                 "profile-photos".equalsIgnoreCase(second) ||
                 "bio".equalsIgnoreCase(second) ||
-                "gifts".equalsIgnoreCase(second) ||
-                "birthday".equalsIgnoreCase(second) ||
                 "saved-music".equalsIgnoreCase(second) ||
                 "forwards".equalsIgnoreCase(second) ||
                 "calls".equalsIgnoreCase(second) ||
@@ -1228,60 +1208,7 @@ public class LinkManager {
     }
 
     private boolean handleInvoiceSlug(String slug) {
-        if (TextUtils.isEmpty(slug)) return false;
-
-        init();
-
-        final TLRPC.TL_payments_getPaymentForm req = new TLRPC.TL_payments_getPaymentForm();
-        final TLRPC.TL_inputInvoiceSlug invoiceSlug = new TLRPC.TL_inputInvoiceSlug();
-        invoiceSlug.slug = slug;
-        req.invoice = invoiceSlug;
-        final int reqId = getConnectionsManager().sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
-            if (error != null) {
-                if ("SUBSCRIPTION_ALREADY_ACTIVE".equalsIgnoreCase(error.text)) {
-                    getBulletinFactory().createErrorBulletin(LocaleController.getString(R.string.PaymentInvoiceSubscriptionLinkAlreadyPaid)).show();
-                } else {
-                    getBulletinFactory().createErrorBulletin(LocaleController.getString(R.string.PaymentInvoiceLinkInvalid)).show();
-                }
-            } else if (!activity.isFinishing()) {
-                PaymentFormActivity paymentFormActivity = null;
-                if (response instanceof TLRPC.TL_payments_paymentFormStars) {
-                    final Runnable callback = activity.navigateToPremiumGiftCallback;
-                    activity.navigateToPremiumGiftCallback = null;
-                    StarsController.getInstance(currentAccount).openPaymentForm(null, invoiceSlug, (TLRPC.TL_payments_paymentFormStars) response, () -> {
-                        done();
-                    }, status -> {
-                        if (callback != null && "paid".equals(status)) {
-                            callback.run();
-                        }
-                    });
-                    return;
-                } else if (response instanceof TLRPC.PaymentForm) {
-                    final TLRPC.PaymentForm form = (TLRPC.PaymentForm) response;
-                    MessagesController.getInstance(currentAccount).putUsers(form.users, false);
-                    paymentFormActivity = new PaymentFormActivity(form, slug, getLastFragment());
-                } else if (response instanceof TLRPC.PaymentReceipt) {
-                    paymentFormActivity = new PaymentFormActivity((TLRPC.PaymentReceipt) response);
-                }
-
-                if (paymentFormActivity != null) {
-                    if (activity.navigateToPremiumGiftCallback != null) {
-                        Runnable callback = activity.navigateToPremiumGiftCallback;
-                        activity.navigateToPremiumGiftCallback = null;
-                        paymentFormActivity.setPaymentFormCallback(status -> {
-                            if (status == PaymentFormActivity.InvoiceStatus.PAID) {
-                                callback.run();
-                            }
-                        });
-                    }
-                    presentFragment(paymentFormActivity);
-                }
-            }
-
-            done();
-        }));
-        setRequestId(reqId);
-
+        // FaDianBao: Telegram Payments / Stars invoices are disabled.
         return true;
     }
 
@@ -1510,49 +1437,8 @@ public class LinkManager {
     }
 
     private boolean handleTon(Uri uri) {
-        if (!getMessagesController().config.walletAvailable.get()) return false;
-        uri = normalizeTgUri(uri);
-
-        final List<String> _segments = uri.getPathSegments();
-        if (_segments == null) return false;
-        final ArrayList<String> segments = new ArrayList<>(_segments);
-        final String authority = uri.getAuthority();
-        if (!TextUtils.isEmpty(authority))
-            segments.add(0, authority);
-        if (segments.isEmpty()) return false;
-
-        final String first = segments.get(0);
-        final String second = segments.size() > 1 ? segments.get(1) : null;
-
-        if ("transfer".equalsIgnoreCase(first)) {
-            final String address = second;
-            if (segments.size() != 2 || !WalletEngine2.isValidRecipientAddress(address)) return true;
-            Long amount = null;
-            try {
-                amount = Long.parseLong(uri.getQueryParameter("amount"));
-            } catch (Throwable e) {}
-            String text = uri.getQueryParameter("text");
-            if (TextUtils.isEmpty(text))
-                text = uri.getQueryParameter("comment");
-            text = limitWalletComment(text);
-            final boolean text_encrypted = uri.getBooleanQueryParameter("encrypted", false);
-            try {
-                final WalletSendEnterAmount fragment = new WalletSendEnterAmount(address);
-                if (amount != null && amount > 0) {
-                    fragment.setAmount(amount);
-                }
-                if (!TextUtils.isEmpty(text)) {
-                    fragment.setComment(text, text_encrypted);
-                }
-                fragment.setAllowOpenChat();
-                presentFragment(fragment);
-                return true;
-            } catch (Throwable e) {
-                FileLog.e(e);
-            }
-        }
-
-        return false;
+        // FaDianBao: TON wallet deep links are disabled.
+        return true;
     }
 
     private static boolean isTonConnectReturnTarget(String target) {
@@ -1643,63 +1529,8 @@ public class LinkManager {
     }
 
     private boolean handleTc(Uri uri) {
-        uri = normalizeTgUri(uri);
-
-        final List<String> _segments = uri.getPathSegments();
-        if (_segments == null) return false;
-        final ArrayList<String> segments = new ArrayList<>(_segments);
-        final String authority = uri.getAuthority();
-        if (!TextUtils.isEmpty(authority))
-            segments.add(0, authority);
-        final boolean isConnect = segments.isEmpty() || "connect".equalsIgnoreCase(segments.get(0));
-
-        if (isConnect) {
-            final String dappClientId, manifestUrl, requestJson, traceId, embeddedRequest, returnTo;
-            try {
-                if (!"2".equals(uri.getQueryParameter("v"))) return false;
-                dappClientId = uri.getQueryParameter("id");
-                final String r = uri.getQueryParameter("r");
-                requestJson = r;
-                traceId = uri.getQueryParameter("trace_id");
-                embeddedRequest = uri.getQueryParameter("e");
-                String ret = uri.getQueryParameter("ret");
-                returnTo = ret == null || !isTonConnectReturnTarget(ret) ? "back" : ret;
-                if (r == null) {
-                    if (isEmpty(dappClientId) || isEmpty(traceId)) return false;
-                    init();
-                    requestTonConnectTransaction(dappClientId, traceId, returnTo, 0);
-                    return true;
-                }
-                final JSONObject rObject = new JSONObject(r);
-                manifestUrl = rObject.getString("manifestUrl");
-            } catch (Exception e) {
-                FileLog.e(e);
-                return false;
-            }
-
-            init();
-            final GramWallet wallet = GramWallet.getInstance(currentAccount);
-            wallet.whenReady(() -> {
-                wallet.tonConnect.createSession(dappClientId, manifestUrl, requestJson, traceId, embeddedRequest, (session, error) -> {
-                    done();
-                    if (session == null) {
-                        BulletinFactory.showError(error == null ? LocaleController.getString(R.string.WalletTonConnectSessionResponseEmpty) : error);
-                        return;
-                    }
-                    final BaseFragment fragment = LaunchActivity.getSafeLastFragment();
-                    if (fragment == null || fragment.getContext() == null) return;
-                    GramWalletTonConnect.showConnectSheet(
-                        fragment.getContext(),
-                        currentAccount,
-                        session,
-                        fragment.getResourceProvider(),
-                        () -> returnFromTonConnect(returnTo)
-                    );
-                });
-            });
-        }
-
-        return false;
+        // FaDianBao: TonConnect deep links are disabled.
+        return true;
     }
 
     private void setRequestId(int requestId) {

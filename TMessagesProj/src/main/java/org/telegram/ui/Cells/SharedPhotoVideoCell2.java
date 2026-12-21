@@ -397,7 +397,19 @@ public class SharedPhotoVideoCell2 extends FrameLayout {
                             imageReceiver.setImage(ImageLocation.getForDocument(qualityThumb, document), imageFilter, ImageLocation.getForDocument(thumb, document), imageFilter + "_b", null, 0, null, parentObject, 0);
                         }
                     } else {
-                        showImageStub = true;
+                        java.io.File localVideo = FileLoader.getInstance(currentAccount).getPathToMessage(messageObject.messageOwner);
+                        if (localVideo != null && localVideo.exists() && localVideo.length() > 0) {
+                            imageReceiver.setImage(ImageLocation.getForPath("vthumb://0:" + localVideo.getAbsolutePath()), imageFilter, null, null, parentObject, 0);
+                        } else {
+                            Drawable playIcon = ContextCompat.getDrawable(getContext(), R.drawable.ic_play);
+                            if (playIcon != null) {
+                                playIcon = playIcon.mutate();
+                                playIcon.setColorFilter(new PorterDuffColorFilter(0xCCFFFFFF, PorterDuff.Mode.SRC_IN));
+                                imageReceiver.setImageBitmap(new CombinedDrawable(new ColorDrawable(0xFF1F2633), playIcon));
+                            } else {
+                                showImageStub = true;
+                            }
+                        }
                     }
                 }
             } else if (photo != null && !messageObject.photoThumbs.isEmpty()) {

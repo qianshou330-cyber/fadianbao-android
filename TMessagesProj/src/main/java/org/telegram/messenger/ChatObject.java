@@ -2076,7 +2076,8 @@ public class ChatObject {
     }
 
     public static boolean isBoostSupported(TLRPC.Chat chat) {
-        return (isChannelAndNotMegaGroup(chat) || isMegagroup(chat)) && !isMonoForum(chat) && !false;
+        // FaDianBao: Channel/Group Boost commercial feature disabled.
+        return false;
     }
 
     public static boolean isBoosted(TLRPC.ChatFull chatFull) {

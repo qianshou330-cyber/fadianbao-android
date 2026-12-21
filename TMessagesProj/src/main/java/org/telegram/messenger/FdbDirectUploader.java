@@ -309,6 +309,29 @@ public final class FdbDirectUploader {
         }
     }
 
+    private static void disconnectAsync(List<HttpURLConnection> conns) {
+        if (conns == null || conns.isEmpty()) {
+            return;
+        }
+        try {
+            ABORT_EXECUTOR.submit(() -> {
+                for (HttpURLConnection conn : conns) {
+                    try {
+                        conn.disconnect();
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+        } catch (Throwable ignored) {
+            for (HttpURLConnection conn : conns) {
+                try {
+                    conn.disconnect();
+                } catch (Throwable ignored2) {
+                }
+            }
+        }
+    }
+
     public void cancel() {
         if (!cancelled.compareAndSet(false, true)) {
             return;
@@ -322,12 +345,7 @@ public final class FdbDirectUploader {
             workersSnapshot = new ArrayList<>(activeWorkerFutures);
             activeWorkerFutures.clear();
         }
-        for (HttpURLConnection conn : connsSnapshot) {
-            try {
-                conn.disconnect();
-            } catch (Throwable ignored) {
-            }
-        }
+        disconnectAsync(connsSnapshot);
         for (Future<?> f : workersSnapshot) {
             try {
                 f.cancel(true);
@@ -545,13 +563,8 @@ public final class FdbDirectUploader {
                                     siblingConns = new ArrayList<>(sessionConns);
                                     sessionConns.clear();
                                 }
-                                // Abort any sibling in-flight requests in this session quickly
-                                for (HttpURLConnection sc : siblingConns) {
-                                    try {
-                                        sc.disconnect();
-                                    } catch (Throwable ignored) {
-                                    }
-                                }
+                                // Abort any sibling in-flight requests in this session quickly without blocking caller
+                                disconnectAsync(siblingConns);
                             }
                             break;
                         }
@@ -706,10 +719,14 @@ public final class FdbDirectUploader {
             } catch (PartUploadException pue) {
                 lastErr = pue;
                 // If OSS was already working (>0 completed parts) and a 403 occurs (e.g. 15-min URL expiry), refresh once.
+                // Decrement attempt so even a 403 on the final attempt gets one clean retry with the refreshed URL.
                 if (pue.httpCode == 403 && completedPartsCount.get() > 0 && !refreshedAfter403) {
                     refreshedAfter403 = true;
                     String refreshed = getOrFetchPresignedUrl(uploadId, partNum, totalParts, presignedUrls, presignLock, true);
                     if (!TextUtils.isEmpty(refreshed)) {
+                        if (attempt >= maxRetries) {
+                            attempt = maxRetries - 1;
+                        }
                         continue;
                     }
                 }

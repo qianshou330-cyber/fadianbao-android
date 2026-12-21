@@ -116,8 +116,18 @@ public class VideoEditedInfo {
     private transient volatile String fdbDirectPassthroughPath;
     private static final int FDB_MAX_DIRECT_MP4_BITRATE = 25_000_000;
     private static final long FDB_MAX_DIRECT_MP4_BYTES = 500L * 1024L * 1024L;
+    private static final class FdbMp4FastCacheEntry {
+        final boolean ok;
+        final long len;
+        final long mtime;
+        FdbMp4FastCacheEntry(boolean ok, long len, long mtime) {
+            this.ok = ok;
+            this.len = len;
+            this.mtime = mtime;
+        }
+    }
     private static final ConcurrentHashMap<String, Boolean> FDB_MP4_CODEC_CACHE = new ConcurrentHashMap<>();
-    private static final ConcurrentHashMap<String, Boolean> FDB_MP4_PATH_FAST_CACHE = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, FdbMp4FastCacheEntry> FDB_MP4_PATH_FAST_CACHE = new ConcurrentHashMap<>();
 
     public static class EmojiEntity extends TLRPC.TL_messageEntityCustomEmoji {
 
@@ -834,18 +844,33 @@ public class VideoEditedInfo {
             return false;
         }
         String path = originalPath;
-        if (TextUtils.equals(path, fdbDirectPassthroughPath) && fdbDirectPassthroughState >= 0) {
-            return fdbDirectPassthroughState == 1;
-        }
         if (isMainThread()) {
             // Never perform MediaExtractor, MediaMetadataRetriever, or file stat IO synchronously on the main thread.
-            Boolean fastCached = path != null ? FDB_MP4_PATH_FAST_CACHE.get(path) : null;
-            return Boolean.TRUE.equals(fastCached);
+            if (TextUtils.equals(path, fdbDirectPassthroughPath) && fdbDirectPassthroughState >= 0) {
+                return fdbDirectPassthroughState == 1;
+            }
+            FdbMp4FastCacheEntry fastCached = path != null ? FDB_MP4_PATH_FAST_CACHE.get(path) : null;
+            return fastCached != null && fastCached.ok;
+        }
+        String instanceKey = buildMp4FileStampKey(path);
+        if (instanceKey != null && TextUtils.equals(instanceKey, fdbDirectPassthroughPath) && fdbDirectPassthroughState >= 0) {
+            return fdbDirectPassthroughState == 1;
         }
         boolean ok = isStandardH264AacMp4Internal(path);
-        fdbDirectPassthroughPath = path;
+        fdbDirectPassthroughPath = instanceKey != null ? instanceKey : path;
         fdbDirectPassthroughState = ok ? 1 : 0;
         return ok;
+    }
+
+    private static String buildMp4FileStampKey(String path) {
+        if (TextUtils.isEmpty(path)) {
+            return null;
+        }
+        File file = new File(path);
+        if (!file.exists() || !file.isFile()) {
+            return null;
+        }
+        return path + "|" + file.length() + "|" + file.lastModified();
     }
 
     public static boolean isStandardH264AacMp4(String path) {
@@ -853,8 +878,8 @@ public class VideoEditedInfo {
             return false;
         }
         if (isMainThread()) {
-            Boolean fastCached = FDB_MP4_PATH_FAST_CACHE.get(path);
-            return Boolean.TRUE.equals(fastCached);
+            FdbMp4FastCacheEntry fastCached = FDB_MP4_PATH_FAST_CACHE.get(path);
+            return fastCached != null && fastCached.ok;
         }
         return isStandardH264AacMp4Internal(path);
     }
@@ -1050,13 +1075,15 @@ public class VideoEditedInfo {
             return false;
         }
         long len = file.length();
+        long mtime = file.lastModified();
         if (len <= 0L || len > FDB_MAX_DIRECT_MP4_BYTES) {
+            FDB_MP4_PATH_FAST_CACHE.remove(path);
             return false;
         }
-        String cacheKey = path + "|" + len + "|" + file.lastModified();
+        String cacheKey = path + "|" + len + "|" + mtime;
         Boolean cached = FDB_MP4_CODEC_CACHE.get(cacheKey);
         if (cached != null) {
-            cacheFastPathResult(path, cached);
+            cacheFastPathResult(path, len, mtime, cached);
             return cached;
         }
         boolean ok = false;
@@ -1129,18 +1156,18 @@ public class VideoEditedInfo {
             FDB_MP4_CODEC_CACHE.clear();
         }
         FDB_MP4_CODEC_CACHE.put(cacheKey, ok);
-        cacheFastPathResult(path, ok);
+        cacheFastPathResult(path, len, mtime, ok);
         return ok;
     }
 
-    private static void cacheFastPathResult(String path, boolean ok) {
+    private static void cacheFastPathResult(String path, long len, long mtime, boolean ok) {
         if (TextUtils.isEmpty(path)) {
             return;
         }
         if (FDB_MP4_PATH_FAST_CACHE.size() >= 128) {
             FDB_MP4_PATH_FAST_CACHE.clear();
         }
-        FDB_MP4_PATH_FAST_CACHE.put(path, ok);
+        FDB_MP4_PATH_FAST_CACHE.put(path, new FdbMp4FastCacheEntry(ok, len, mtime));
     }
 
     public boolean canAutoPlaySourceVideo() {

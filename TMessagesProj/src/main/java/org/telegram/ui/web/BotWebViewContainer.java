@@ -4848,9 +4848,34 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                         }
                     } else {
                         WebView newWebView = new WebView(view.getContext());
+                        try {
+                            WebSettings tmpSettings = newWebView.getSettings();
+                            tmpSettings.setJavaScriptEnabled(false);
+                            tmpSettings.setAllowFileAccess(false);
+                            tmpSettings.setAllowContentAccess(false);
+                            tmpSettings.setGeolocationEnabled(false);
+                            tmpSettings.setDomStorageEnabled(false);
+                            tmpSettings.setDatabaseEnabled(false);
+                            tmpSettings.setSaveFormData(false);
+                        } catch (Throwable ignored) {
+                        }
+                        final java.util.concurrent.atomic.AtomicBoolean destroyedTemp = new java.util.concurrent.atomic.AtomicBoolean(false);
+                        final Runnable destroyTempWebView = () -> {
+                            if (destroyedTemp.compareAndSet(false, true)) {
+                                try {
+                                    newWebView.stopLoading();
+                                    newWebView.setWebViewClient(null);
+                                    newWebView.destroy();
+                                } catch (Throwable ignored) {
+                                }
+                            }
+                        };
+                        AndroidUtilities.runOnUIThread(destroyTempWebView, 3000L);
                         newWebView.setWebViewClient(new WebViewClient() {
                             @Override
                             public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                                AndroidUtilities.cancelRunOnUIThread(destroyTempWebView);
+                                destroyTempWebView.run();
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                                     d("newWebView.onRenderProcessGone priority=" + (detail == null ? null : detail.rendererPriorityAtExit()) + " didCrash=" + (detail == null ? null : detail.didCrash()));
                                 } else {
@@ -4879,13 +4904,17 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
 
                             @Override
                             public boolean shouldOverrideUrlLoading(WebView view, String url) {
-                                if (botWebViewContainer != null && !TextUtils.isEmpty(url)) {
-                                    Uri parsed = Uri.parse(url);
-                                    String scheme = parsed.getScheme() != null ? parsed.getScheme().toLowerCase(java.util.Locale.US) : "";
-                                    if ("http".equals(scheme) || "https".equals(scheme) || "fdb".equals(scheme) || "tg".equals(scheme)) {
-                                        botWebViewContainer.onOpenUri(parsed);
+                                try {
+                                    if (botWebViewContainer != null && !TextUtils.isEmpty(url)) {
+                                        Uri parsed = Uri.parse(url);
+                                        String scheme = parsed.getScheme() != null ? parsed.getScheme().toLowerCase(java.util.Locale.US) : "";
+                                        if ("http".equals(scheme) || "https".equals(scheme) || "fdb".equals(scheme) || "tg".equals(scheme)) {
+                                            botWebViewContainer.onOpenUri(parsed);
+                                        }
                                     }
-                                    newWebView.destroy();
+                                } finally {
+                                    AndroidUtilities.cancelRunOnUIThread(destroyTempWebView);
+                                    destroyTempWebView.run();
                                 }
                                 return true;
                             }
@@ -4893,6 +4922,8 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                             @Override
                             public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
                                 handler.cancel();
+                                AndroidUtilities.cancelRunOnUIThread(destroyTempWebView);
+                                destroyTempWebView.run();
                             }
                         });
                         WebView.WebViewTransport transport = (WebView.WebViewTransport) resultMsg.obj;

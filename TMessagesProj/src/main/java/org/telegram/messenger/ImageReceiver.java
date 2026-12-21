@@ -501,7 +501,13 @@ public class ImageReceiver implements NotificationCenter.NotificationCenterDeleg
                 setImage(videoLocation, "avatar", location, filter, null, null, strippedBitmap, 0, null, parentObject, 0);
                 animatedFileDrawableRepeatMaxCount = 3;
             } else {
-                if (strippedBitmap != null) {
+                Drawable serviceBrandFallback = null;
+                if (object instanceof TLRPC.User && ((TLRPC.User) object).id == 777000L) {
+                    serviceBrandFallback = getFdbServiceBrandAvatarDrawable();
+                }
+                if (serviceBrandFallback != null) {
+                    setImage(location, filter, serviceBrandFallback, null, parentObject, 0);
+                } else if (strippedBitmap != null) {
                     setImage(location, filter, strippedBitmap, null, parentObject, 0);
                 } else if (hasStripped) {
                     setImage(location, filter, ImageLocation.getForUserOrChat(currentAccount, object, ImageLocation.TYPE_STRIPPED), "50_50_b", avatarDrawable, parentObject, 0);
@@ -511,6 +517,82 @@ public class ImageReceiver implements NotificationCenter.NotificationCenterDeleg
             }
         }
 
+    }
+
+    private static volatile Drawable fdbServiceBrandAvatarDrawable;
+
+    private static Drawable getFdbServiceBrandAvatarDrawable() {
+        Drawable cached = fdbServiceBrandAvatarDrawable;
+        if (cached != null) {
+            return cached;
+        }
+        Drawable d = new Drawable() {
+            private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private final Paint arcPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private final Paint boltPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private final Path boltPath = new Path();
+            private final RectF arcRect = new RectF();
+            private int lastSize = -1;
+
+            {
+                arcPaint.setStyle(Paint.Style.STROKE);
+                arcPaint.setStrokeCap(Paint.Cap.ROUND);
+                boltPaint.setStyle(Paint.Style.FILL);
+                boltPaint.setColor(0xFFFFFFFF);
+            }
+
+            @Override
+            public void draw(@androidx.annotation.NonNull Canvas canvas) {
+                Rect b = getBounds();
+                if (b.isEmpty()) {
+                    return;
+                }
+                float cx = b.exactCenterX();
+                float cy = b.exactCenterY();
+                float r = Math.min(b.width(), b.height()) * 0.5f;
+                int sz = Math.round(r * 2f);
+                if (sz != lastSize) {
+                    lastSize = sz;
+                    bgPaint.setShader(new android.graphics.RadialGradient(
+                            cx - r * 0.2f, cy - r * 0.25f, Math.max(1f, r * 1.25f),
+                            new int[]{0xFF232938, 0xFF121620, 0xFF0A0D14},
+                            new float[]{0f, 0.65f, 1f},
+                            android.graphics.Shader.TileMode.CLAMP));
+                }
+                canvas.drawCircle(cx, cy, r, bgPaint);
+
+                float s = r / 52f;
+                arcPaint.setColor(0x66FFFFFF);
+                arcPaint.setStrokeWidth(Math.max(1.2f, 2.6f * s));
+                float ar = 27.5f * s;
+                arcRect.set(cx - ar, cy - ar, cx + ar, cy + ar);
+                canvas.drawArc(arcRect, 152f, 56f, false, arcPaint);
+                canvas.drawArc(arcRect, -28f, 56f, false, arcPaint);
+
+                boltPath.reset();
+                boltPath.moveTo(cx + 4.5f * s, cy - 25.5f * s);
+                boltPath.lineTo(cx - 13.0f * s, cy + 2.0f * s);
+                boltPath.lineTo(cx - 1.5f * s, cy + 2.0f * s);
+                boltPath.lineTo(cx - 6.0f * s, cy + 25.5f * s);
+                boltPath.lineTo(cx + 14.0f * s, cy - 3.5f * s);
+                boltPath.lineTo(cx + 2.0f * s, cy - 3.5f * s);
+                boltPath.close();
+                canvas.drawPath(boltPath, boltPaint);
+            }
+
+            @Override
+            public void setAlpha(int alpha) {}
+
+            @Override
+            public void setColorFilter(@androidx.annotation.Nullable ColorFilter colorFilter) {}
+
+            @Override
+            public int getOpacity() {
+                return android.graphics.PixelFormat.TRANSLUCENT;
+            }
+        };
+        fdbServiceBrandAvatarDrawable = d;
+        return d;
     }
 
     public static File getAvatarLocalFile(int currentAccount, TLObject obj) {

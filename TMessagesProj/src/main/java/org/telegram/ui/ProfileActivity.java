@@ -6589,15 +6589,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         if (ttlIconView == null) {
             return;
         }
-        boolean visible = false;
-        if (currentEncryptedChat == null) {
-            if (userInfo != null && userInfo.ttl_period > 0) {
-                visible = true;
-            } else if (chatInfo != null && ChatObject.canUserDoAdminAction(currentChat, ChatObject.ACTION_DELETE_MESSAGES) && chatInfo.ttl_period > 0) {
-                visible = true;
-            }
-        }
-        AndroidUtilities.updateViewVisibilityAnimated(ttlIconView, visible, 0.8f, fragmentOpened);
+        // FaDianBao: avoid overlapping ttlIconView on top of the compact circular 3-dot pill button (#42/#47/#48).
+        // Auto-delete status remains clearly visible in the chat header avatar badge and inside the overflow menu.
+        ttlIconView.setVisibility(View.GONE);
     }
 
     public long getDialogId() {
@@ -11126,9 +11120,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     usernameRow = rowCount++;
                 }
                 if (userInfo != null) {
-                    if (userInfo.birthday != null) {
-                        birthdayRow = rowCount++;
-                    }
+                    // FaDianBao: Birthday commercial gift hook hidden.
                     if (userInfo.business_work_hours != null) {
                         bizHoursRow = rowCount++;
                     }

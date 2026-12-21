@@ -366,11 +366,22 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
     public boolean restoreState(BaseFragment fragment, BottomSheetTabs.WebTabData tab) {
         if (tab == null || tab.props == null) return false;
         fromTab = true;
+        final boolean currentDark = Theme.isCurrentThemeDark();
+        final boolean tabNavDark = ColorUtils.calculateLuminance(tab.navigationBarColor) < 0.5f;
+        final int defaultBg = getColor(Theme.key_windowBackgroundWhite);
         if (overrideBackgroundColor = tab.overrideBackgroundColor) {
             setBackgroundColor(tab.backgroundColor, true, false);
+        } else {
+            setBackgroundColor(defaultBg, false, false);
         }
-        setActionBarColor(!tab.overrideActionBarColor ? Theme.getColor(tab.actionBarColorKey < 0 ? Theme.key_windowBackgroundWhite : tab.actionBarColorKey, resourcesProvider) : tab.actionBarColor, tab.overrideActionBarColor, false);
-        setNavigationBarColor(tab.navigationBarColor, false);
+        final int resolvedActionBarColor = !tab.overrideActionBarColor
+                ? Theme.getColor(tab.actionBarColorKey < 0 ? Theme.key_windowBackgroundWhite : tab.actionBarColorKey, resourcesProvider)
+                : tab.actionBarColor;
+        setActionBarColor(resolvedActionBarColor, tab.overrideActionBarColor, false);
+        final int resolvedNavBarColor = (!tab.overrideBackgroundColor && currentDark != tabNavDark)
+                ? defaultBg
+                : tab.navigationBarColor;
+        setNavigationBarColor(resolvedNavBarColor, false);
         showExpanded = tab.expanded;
         showOffsetY = tab.expandedOffset;
         webViewContainer.setIsBackButtonVisible(backButtonShown = tab.backButton);
@@ -809,6 +820,7 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
                                 NotificationCenter.getGlobalInstance().removeObserver(BotWebViewSheet.this, NotificationCenter.didSetNewTheme);
                                 NotificationCenter.getInstance(currentAccount).removeObserver(BotWebViewSheet.this, NotificationCenter.botDownloadsUpdate);
                                 activeSheets.remove(BotWebViewSheet.this);
+                                LaunchActivity.syncFdbScreenCaptureCallbackApi34();
                                 stopListeningBottomTabs();
                                 if (!superDismissed) {
                                     BotWebViewSheet.super.dismiss();
@@ -2175,6 +2187,7 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
         super.show();
         superDismissed = false;
         activeSheets.add(this);
+        LaunchActivity.syncFdbScreenCaptureCallbackApi34();
     }
 
     @Override
@@ -2287,6 +2300,7 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
             });
         }
         activeSheets.remove(this);
+        LaunchActivity.syncFdbScreenCaptureCallbackApi34();
     }
 
     public BulletinFactory getBulletinFactory() {
@@ -2311,6 +2325,7 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
             FileLog.e(e);
         }
         setOpen(false);
+        LaunchActivity.syncFdbScreenCaptureCallbackApi34();
     }
 
     private float openedProgress;
@@ -2346,8 +2361,21 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
                 dismiss();
             }
         } else if (id == NotificationCenter.didSetNewTheme) {
+            final int bgColor = getColor(Theme.key_windowBackgroundWhite);
+            if (!overrideBackgroundColor) {
+                setBackgroundColor(bgColor, false, false);
+                setNavigationBarColor(bgColor, false);
+            } else {
+                checkNavBarColor();
+            }
+            if (!overrideActionBarColor) {
+                setActionBarColor(getColor(actionBarColorKey < 0 ? Theme.key_windowBackgroundWhite : actionBarColorKey), false, false);
+            }
             windowView.invalidate();
-            webViewContainer.updateFlickerBackgroundColor(getColor(Theme.key_windowBackgroundWhite));
+            if (webViewContainer != null) {
+                webViewContainer.updateFlickerBackgroundColor(bgColor);
+                webViewContainer.notifyThemeChanged();
+            }
             updateActionBarColors();
             updateLightStatusBar();
         } else if (id == NotificationCenter.botDownloadsUpdate) {

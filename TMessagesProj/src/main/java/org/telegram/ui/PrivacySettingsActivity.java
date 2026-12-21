@@ -763,7 +763,7 @@ public class PrivacySettingsActivity extends BaseFragment implements Notificatio
         groupsDetailRow = -1;
         voicesRow = -1;
         noncontactsRow = -1;
-        birthdayRow = rowCount++;
+        birthdayRow = -1;
         giftsRow = -1;
         bioRow = rowCount++;
         musicRow = -1;

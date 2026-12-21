@@ -527,7 +527,9 @@ public class ExternalActionActivity extends Activity implements INavigationLayou
     @Override
     protected void onPause() {
         super.onPause();
-        actionBarLayout.onPause();
+        if (actionBarLayout != null) {
+            actionBarLayout.onPause();
+        }
         if (AndroidUtilities.isTablet() && layersActionBarLayout != null) {
             layersActionBarLayout.onPause();
         }
@@ -558,19 +560,25 @@ public class ExternalActionActivity extends Activity implements INavigationLayou
         if (fdbFlagSecureReason != null) {
             fdbFlagSecureReason.invalidate();
         }
-        actionBarLayout.onResume();
+        if (actionBarLayout != null) {
+            actionBarLayout.onResume();
+        }
         if (AndroidUtilities.isTablet() && layersActionBarLayout != null) {
             layersActionBarLayout.onResume();
         }
         ApplicationLoader.externalInterfacePaused = false;
         onPasscodeResume();
-        if (passcodeView.getVisibility() != View.VISIBLE) {
-            actionBarLayout.onResume();
+        if (passcodeView == null || passcodeView.getVisibility() != View.VISIBLE) {
+            if (actionBarLayout != null) {
+                actionBarLayout.onResume();
+            }
             if (AndroidUtilities.isTablet() && layersActionBarLayout != null) {
                 layersActionBarLayout.onResume();
             }
         } else {
-            actionBarLayout.dismissDialogs();
+            if (actionBarLayout != null) {
+                actionBarLayout.dismissDialogs();
+            }
             if (AndroidUtilities.isTablet() && layersActionBarLayout != null) {
                 layersActionBarLayout.dismissDialogs();
             }
@@ -638,7 +646,7 @@ public class ExternalActionActivity extends Activity implements INavigationLayou
 
     @Override
     public void onBackPressed() {
-        if (passcodeView.getVisibility() == View.VISIBLE) {
+        if (passcodeView != null && passcodeView.getVisibility() == View.VISIBLE) {
             finish();
             return;
         }
@@ -647,18 +655,24 @@ public class ExternalActionActivity extends Activity implements INavigationLayou
         } else if (AndroidUtilities.isTablet() && layersActionBarLayout != null) {
             if (layersActionBarLayout.getView().getVisibility() == View.VISIBLE) {
                 layersActionBarLayout.onBackPressed();
-            } else {
+            } else if (actionBarLayout != null) {
                 actionBarLayout.onBackPressed();
+            } else {
+                finish();
             }
-        } else {
+        } else if (actionBarLayout != null) {
             actionBarLayout.onBackPressed();
+        } else {
+            finish();
         }
     }
 
     @Override
     public void onLowMemory() {
         super.onLowMemory();
-        actionBarLayout.onLowMemory();
+        if (actionBarLayout != null) {
+            actionBarLayout.onLowMemory();
+        }
         if (AndroidUtilities.isTablet() && layersActionBarLayout != null) {
             layersActionBarLayout.onLowMemory();
         }

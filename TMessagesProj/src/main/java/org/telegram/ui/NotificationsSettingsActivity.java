@@ -187,10 +187,20 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
         reactionsRow = rowCount++;
         notificationsSection2Row = rowCount++;
 
-        callsSectionRow = rowCount++;
-        callsVibrateRow = rowCount++;
-        callsRingtoneRow = rowCount++;
-        eventsSection2Row = rowCount++;
+        org.telegram.messenger.FdbConfig fdbCfg = org.telegram.messenger.FdbConfig.getInstance(currentAccount);
+        boolean showCallsNotifications = (fdbCfg.isAllowed("allow_voice_call") || fdbCfg.isAllowed("allow_video_call"))
+                && (!fdbCfg.isVoiceCallAdminToMember() || fdbCfg.isAdmin());
+        if (showCallsNotifications) {
+            callsSectionRow = rowCount++;
+            callsVibrateRow = rowCount++;
+            callsRingtoneRow = rowCount++;
+            eventsSection2Row = rowCount++;
+        } else {
+            callsSectionRow = -1;
+            callsVibrateRow = -1;
+            callsRingtoneRow = -1;
+            eventsSection2Row = -1;
+        }
 
         badgeNumberSection = rowCount++;
         badgeNumberShowRow = rowCount++;
@@ -480,6 +490,63 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
     @Override
     protected boolean useSimpleActionBar() {
         return true;
+    }
+
+    @Override
+    protected boolean useFadeDrawableForActionBar() {
+        return false;
+    }
+
+    @Override
+    protected void onViewCreated(View view) {
+        super.onViewCreated(view);
+        if (simpleActionBar != null) {
+            simpleActionBar.setBackground(new android.graphics.drawable.Drawable() {
+                private final android.graphics.Paint solidPaint = new android.graphics.Paint();
+                private final android.graphics.Paint fadePaint = new android.graphics.Paint();
+                private int lastColor = 0;
+                private int lastFadeTop = -1;
+                private int lastHeight = -1;
+
+                @Override
+                public void draw(@androidx.annotation.NonNull android.graphics.Canvas canvas) {
+                    android.graphics.Rect b = getBounds();
+                    if (b.isEmpty()) {
+                        return;
+                    }
+                    int color = getThemedColor(Theme.key_windowBackgroundGray);
+                    int fadeH = Math.min(AndroidUtilities.dp(10), b.height());
+                    int fadeTop = b.bottom - fadeH;
+                    solidPaint.setColor(color);
+                    if (fadeTop > b.top) {
+                        canvas.drawRect(b.left, b.top, b.right, fadeTop, solidPaint);
+                    }
+                    if (fadeH > 0) {
+                        if (lastColor != color || lastFadeTop != fadeTop || lastHeight != b.bottom) {
+                            lastColor = color;
+                            lastFadeTop = fadeTop;
+                            lastHeight = b.bottom;
+                            fadePaint.setShader(new android.graphics.LinearGradient(
+                                    0, fadeTop, 0, b.bottom,
+                                    color, color & 0x00FFFFFF,
+                                    android.graphics.Shader.TileMode.CLAMP));
+                        }
+                        canvas.drawRect(b.left, fadeTop, b.right, b.bottom, fadePaint);
+                    }
+                }
+
+                @Override
+                public void setAlpha(int alpha) {}
+
+                @Override
+                public void setColorFilter(@androidx.annotation.Nullable android.graphics.ColorFilter colorFilter) {}
+
+                @Override
+                public int getOpacity() {
+                    return android.graphics.PixelFormat.TRANSLUCENT;
+                }
+            });
+        }
     }
 
     @Override

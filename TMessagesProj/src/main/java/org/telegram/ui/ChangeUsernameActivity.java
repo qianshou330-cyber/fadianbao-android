@@ -937,14 +937,14 @@ public class ChangeUsernameActivity extends BaseFragment {
             tme = new TextView(getContext());
             tme.setMaxLines(1);
             tme.setLines(1);
-            tme.setPadding(0, 0, 0, 0);
+            tme.setPadding(0, 0, dp(2), 0);
             tme.setSingleLine(true);
             tme.setText(getMessagesController().linkPrefix + "/");
-            tme.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 17);
-            ThemeBind.textColor(tme, Theme.key_windowBackgroundWhiteBlackText);
-            tme.setGravity((LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.TOP);
-            tme.setTranslationY(-dp(3));
-            content.addView(tme, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, Gravity.CENTER_VERTICAL, 21, 15, 0, 15));
+            tme.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
+            ThemeBind.textColor(tme, Theme.key_windowBackgroundWhiteGrayText3);
+            tme.setGravity((LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.CENTER_VERTICAL);
+            tme.setTranslationY(-dp(1));
+            content.addView(tme, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, Gravity.CENTER_VERTICAL, 21, 15, 2, 15));
             content.addView(field, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 1, Gravity.CENTER_VERTICAL, 0, 15, 21, 15));
             addView(content, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.TOP));
 

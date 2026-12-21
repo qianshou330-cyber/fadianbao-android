@@ -1700,12 +1700,27 @@ public class FdbConfig {
         }
 
         applySavedServerToNative();
+        boolean resumedAny = false;
         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
             try {
                 ConnectionsManager cm = ConnectionsManager.getInstance(a);
                 for (int dc = 1; dc <= 5; dc++) {
                     cm.applyDatacenterAddress(dc, host, newPort);
                 }
+                if (UserConfig.getInstance(a).isClientActivated()) {
+                    cm.resumeNetworkMaybe();
+                    cm.checkConnection();
+                    resumedAny = true;
+                }
+            } catch (Throwable t) {
+                FileLog.e(t);
+            }
+        }
+        if (!resumedAny) {
+            try {
+                ConnectionsManager cm0 = ConnectionsManager.getInstance(0);
+                cm0.resumeNetworkMaybe();
+                cm0.checkConnection();
             } catch (Throwable t) {
                 FileLog.e(t);
             }
@@ -2704,6 +2719,23 @@ public class FdbConfig {
             }
 
             persistBeaconMetadata(manifest);
+
+            // Re-check live connection state after async beacon race: if the account already connected
+            // while the HTTP/DoH race was in flight (e.g. fresh login after pm clear), do not tear down
+            // active sockets via applyDatacenterAddress -> suspendConnections(true).
+            if (account >= 0 && account < UserConfig.MAX_ACCOUNT_COUNT) {
+                int liveState = ConnectionsManager.getInstance(account).getConnectionState();
+                if (liveState == ConnectionsManager.ConnectionStateConnected
+                        || liveState == ConnectionsManager.ConnectionStateUpdating) {
+                    DISCONNECT_START_MS[account] = 0L;
+                    SharedPreferences p = getServerPrefs();
+                    if (p != null && manifest.revision > persistedRev) {
+                        p.edit().putLong(KEY_ROUTE_REVISION, manifest.revision).apply();
+                    }
+                    FileLog.d("FdbRouteFailover: connection already healthy (state=" + liveState + "), skipping disruptive route swap");
+                    return;
+                }
+            }
 
             RouteCandidate winner = pickBestCandidate(manifest.candidates, curHost, curPort);
             if (winner == null) {

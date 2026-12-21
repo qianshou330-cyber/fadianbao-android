@@ -758,7 +758,7 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
         session.platform = "Android";
         session.device_model = Build.MANUFACTURER + " " + Build.MODEL;
         session.system_version = "SDK " + Build.VERSION.SDK_INT;
-        session.app_name = "Telegram Android";
+        session.app_name = "发电报 Android";
         session.app_version = "";
         try {
             final PackageInfo pInfo = ApplicationLoader.applicationContext.getPackageManager().getPackageInfo(ApplicationLoader.applicationContext.getPackageName(), 0);
@@ -1247,6 +1247,14 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
                 imageView.setImage(imageLocation, imageFilter, "tgs", svgThumb, set);
                 imageView.getImageReceiver().setAutoRepeat(2);
             } else {
+                try {
+                    org.telegram.ui.Components.RLottieDrawable fallbackDrawable = new org.telegram.ui.Components.RLottieDrawable(R.raw.code_laptop, AndroidUtilities.dp(120), AndroidUtilities.dp(120), true, null);
+                    fallbackDrawable.setAutoRepeat(1);
+                    fallbackDrawable.start();
+                    imageView.setImageDrawable(fallbackDrawable);
+                } catch (Throwable ignored) {
+                    imageView.setImageResource(R.drawable.settings_devices);
+                }
                 MediaDataController.getInstance(currentAccount).loadStickersByEmojiOrName(AndroidUtilities.STICKERS_PLACEHOLDER_PACK_NAME, false, set == null);
             }
         }

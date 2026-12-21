@@ -453,6 +453,7 @@ public class IntroActivity extends BaseFragment implements NotificationCenter.No
         if (viewPager != null) {
             viewPager.requestFocus();
         }
+        applyIntroSystemBarColors();
         AndroidUtilities.lockOrientation(getParentActivity(), ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
     }
 
@@ -935,7 +936,16 @@ public class IntroActivity extends BaseFragment implements NotificationCenter.No
         }
 
         private void loadTexture(int resId, int index, int tintColor, boolean rebind) {
-            Drawable drawable = getParentActivity().getResources().getDrawable(resId);
+            if (destroyed) {
+                return;
+            }
+            android.content.res.Resources res = ApplicationLoader.applicationContext != null
+                    ? ApplicationLoader.applicationContext.getResources()
+                    : (getParentActivity() != null ? getParentActivity().getResources() : null);
+            if (res == null) {
+                return;
+            }
+            Drawable drawable = res.getDrawable(resId);
             if (drawable instanceof BitmapDrawable) {
                 if (rebind) {
                     GLES20.glDeleteTextures(1, textures, index);
@@ -984,6 +994,18 @@ public class IntroActivity extends BaseFragment implements NotificationCenter.No
         }
     }
 
+    private void applyIntroSystemBarColors() {
+        Activity act = getParentActivity();
+        if (act == null || act.getWindow() == null) {
+            return;
+        }
+        int bgColor = Theme.getColor(Theme.key_windowBackgroundWhite);
+        boolean light = ColorUtils.calculateLuminance(bgColor) > 0.7f;
+        AndroidUtilities.setLightStatusBar(act.getWindow(), light);
+        AndroidUtilities.setLightNavigationBar(act, light);
+        AndroidUtilities.setNavigationBarColor(act, bgColor, false);
+    }
+
     @Override
     public ArrayList<ThemeDescription> getThemeDescriptions() {
         return SimpleThemeDescription.createThemeDescriptions(() -> updateColors(true), Theme.key_windowBackgroundWhite,
@@ -992,27 +1014,41 @@ public class IntroActivity extends BaseFragment implements NotificationCenter.No
     }
 
     private void updateColors(boolean fromTheme) {
-        startMessagingButtonBackground.setColors(new int[]{getThemedColor(Theme.key_featuredStickers_addButton), getThemedColor(Theme.key_featuredStickers_addButton2)});
-        fragmentView.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
+        final int bgColor = Theme.getColor(Theme.key_windowBackgroundWhite);
+        final boolean isDark = ColorUtils.calculateLuminance(bgColor) <= 0.7f;
+        final int brandBtn1 = isDark ? 0xFFF2F4F8 : 0xFF141821;
+        final int brandBtn2 = isDark ? 0xFFE2E6EE : 0xFF232938;
+        final int brandBtnText = isDark ? 0xFF111318 : 0xFFFFFFFF;
+        final int brandBtnPressed = isDark ? 0x26000000 : 0x33FFFFFF;
+        final int brandAccent = isDark ? 0xFFE6EAF2 : 0xFF181C26;
+
+        startMessagingButtonBackground.setColors(new int[]{brandBtn1, brandBtn2});
+        fragmentView.setBackgroundColor(bgColor);
         if (switchLanguageTextView != null) {
-            switchLanguageTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText4));
+            switchLanguageTextView.setTextColor(brandAccent);
         }
-        startMessagingButton.setTextColor(Theme.getColor(Theme.key_featuredStickers_buttonText));
-        startMessagingButton.setBackground(Theme.createSimpleSelectorRoundRectDrawable(dp(24), Color.TRANSPARENT, Theme.getColor(Theme.key_featuredStickers_addButtonPressed)));
-        darkThemeDrawable.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_featuredStickers_addButton), PorterDuff.Mode.SRC_IN));
+        startMessagingButton.setTextColor(brandBtnText);
+        startMessagingButton.setBackground(Theme.createSimpleSelectorRoundRectDrawable(dp(24), Color.TRANSPARENT, brandBtnPressed));
+        darkThemeDrawable.setColorFilter(new PorterDuffColorFilter(brandAccent, PorterDuff.Mode.SRC_IN));
+        bottomPages.setColor(isDark ? Theme.key_windowBackgroundWhiteGrayText4 : Theme.key_windowBackgroundWhiteGrayText4, isDark ? Theme.key_windowBackgroundWhiteBlackText : Theme.key_windowBackgroundWhiteBlackText);
         bottomPages.invalidate();
-        glTexturesColor = Theme.getColor(Theme.key_windowBackgroundWhite);
+        applyIntroSystemBarColors();
+        glTexturesColor = bgColor;
         if (fromTheme) {
-            if (eglThread != null) {
-                eglThread.postRunnable(()->{
-                    eglThread.loadTexture(R.drawable.intro_powerful_mask, 17, Theme.getColor(Theme.key_windowBackgroundWhite), true);
-                    eglThread.updatePowerfulTextures();
+            final EGLThread thread = eglThread;
+            if (!destroyed && thread != null) {
+                thread.postRunnable(() -> {
+                    if (destroyed) {
+                        return;
+                    }
+                    thread.loadTexture(R.drawable.intro_powerful_mask, 17, bgColor, true);
+                    thread.updatePowerfulTextures();
 
-                    eglThread.loadTexture(eglThread.fdbDiscProvider, 22, true);
-                    eglThread.loadTexture(eglThread.telegramMaskProvider, 23, true);
-                    eglThread.updateTelegramTextures();
+                    thread.loadTexture(thread.fdbDiscProvider, 22, true);
+                    thread.loadTexture(thread.telegramMaskProvider, 23, true);
+                    thread.updateTelegramTextures();
 
-                    Intro.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
+                    Intro.setBackgroundColor(bgColor);
                 });
             }
             for (int i = 0; i < viewPager.getChildCount(); i++) {
@@ -1026,7 +1062,7 @@ public class IntroActivity extends BaseFragment implements NotificationCenter.No
                     messageTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
                 }
             }
-        } else Intro.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
+        } else Intro.setBackgroundColor(bgColor);
     }
 
     private int glTexturesColor;
@@ -1043,29 +1079,35 @@ public class IntroActivity extends BaseFragment implements NotificationCenter.No
     @Override
     public void onThemeColorsChanged() {
         try {
-            if (fragmentView == null) {
+            if (fragmentView == null || destroyed) {
                 return;
             }
-            final int buttonColor1 = getThemedColor(Theme.key_featuredStickers_addButton);
-            final int buttonColor2 = getThemedColor(Theme.key_featuredStickers_addButton2);
+            final int bgColor = Theme.getColor(Theme.key_windowBackgroundWhite);
+            final boolean isDark = ColorUtils.calculateLuminance(bgColor) <= 0.7f;
+            final int buttonColor1 = isDark ? 0xFFF2F4F8 : 0xFF141821;
+            final int buttonColor2 = isDark ? 0xFFE2E6EE : 0xFF232938;
+            final int brandBtnText = isDark ? 0xFF111318 : 0xFFFFFFFF;
+            final int brandBtnPressed = isDark ? 0x26000000 : 0x33FFFFFF;
+            final int darkThemeColor = isDark ? 0xFFE6EAF2 : 0xFF181C26;
+
             if (startMessagingButtonBackground != null && (buttonColor1 != lastButtonColor1 || buttonColor2 != lastButtonColor2)) {
                 lastButtonColor1 = buttonColor1;
                 lastButtonColor2 = buttonColor2;
                 startMessagingButtonBackground.setColors(new int[]{buttonColor1, buttonColor2});
             }
-            fragmentView.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
+            fragmentView.setBackgroundColor(bgColor);
             if (switchLanguageTextView != null) {
-                switchLanguageTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText4));
+                switchLanguageTextView.setTextColor(darkThemeColor);
             }
             if (startMessagingButton != null) {
-                startMessagingButton.setTextColor(Theme.getColor(Theme.key_featuredStickers_buttonText));
-                Theme.setSelectorDrawableColor(startMessagingButton.getBackground(), Theme.getColor(Theme.key_featuredStickers_addButtonPressed), true);
+                startMessagingButton.setTextColor(brandBtnText);
+                Theme.setSelectorDrawableColor(startMessagingButton.getBackground(), brandBtnPressed, true);
             }
-            final int darkThemeColor = Theme.getColor(Theme.key_featuredStickers_addButton);
             if (darkThemeDrawable != null && darkThemeColor != lastDarkThemeColor) {
                 lastDarkThemeColor = darkThemeColor;
                 darkThemeDrawable.setColorFilter(new PorterDuffColorFilter(darkThemeColor, PorterDuff.Mode.SRC_IN));
             }
+            applyIntroSystemBarColors();
             if (bottomPages != null) {
                 bottomPages.invalidate();
             }
@@ -1082,7 +1124,7 @@ public class IntroActivity extends BaseFragment implements NotificationCenter.No
                     }
                 }
             }
-            if (eglThread != null && glTexturesColor != Theme.getColor(Theme.key_windowBackgroundWhite)) {
+            if (eglThread != null && glTexturesColor != bgColor) {
                 // textures are heavy: reload once the theme animation settled
                 AndroidUtilities.cancelRunOnUIThread(reloadGlTexturesRunnable);
                 AndroidUtilities.runOnUIThread(reloadGlTexturesRunnable, 100);
@@ -1094,6 +1136,9 @@ public class IntroActivity extends BaseFragment implements NotificationCenter.No
 
     private void reloadGlTextures() {
         try {
+            if (destroyed) {
+                return;
+            }
             final int color = Theme.getColor(Theme.key_windowBackgroundWhite);
             final EGLThread eglThread = this.eglThread;
             if (eglThread == null || fragmentView == null || glTexturesColor == color) {
@@ -1101,6 +1146,9 @@ public class IntroActivity extends BaseFragment implements NotificationCenter.No
             }
             glTexturesColor = color;
             eglThread.postRunnable(() -> {
+                if (destroyed) {
+                    return;
+                }
                 eglThread.loadTexture(R.drawable.intro_powerful_mask, 17, color, true);
                 eglThread.updatePowerfulTextures();
 

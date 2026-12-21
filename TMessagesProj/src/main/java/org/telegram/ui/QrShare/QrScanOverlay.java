@@ -1013,27 +1013,33 @@ public final class QrScanOverlay extends FrameLayout {
             if (!scanning || camera == null) {
                 return;
             }
-            final TextureView tv = camera.getTextureView();
-            int w = tv.getWidth(), h = tv.getHeight();
-            if (w > 0 && h > 0) {
-                if (w > MAX_FRAME_SIDE || h > MAX_FRAME_SIDE) {
-                    final float s = Math.min((float) MAX_FRAME_SIDE / w, (float) MAX_FRAME_SIDE / h);
-                    w = Math.max(1, (int) (w * s));
-                    h = Math.max(1, (int) (h * s));
+            try {
+                final TextureView tv = camera.getTextureView();
+                if (tv == null) {
+                    if (scanning) {
+                        scanHandler.postDelayed(this, SCAN_INTERVAL);
+                    }
+                    return;
                 }
-                if (frameBitmap == null || frameBitmap.getWidth() != w || frameBitmap.getHeight() != h) {
-                    frameBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-                }
-                try {
+                int w = tv.getWidth(), h = tv.getHeight();
+                if (w > 0 && h > 0) {
+                    if (w > MAX_FRAME_SIDE || h > MAX_FRAME_SIDE) {
+                        final float s = Math.min((float) MAX_FRAME_SIDE / w, (float) MAX_FRAME_SIDE / h);
+                        w = Math.max(1, (int) (w * s));
+                        h = Math.max(1, (int) (h * s));
+                    }
+                    if (frameBitmap == null || frameBitmap.getWidth() != w || frameBitmap.getHeight() != h) {
+                        frameBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                    }
                     tv.getBitmap(frameBitmap);
                     final Scanned scanned = decode(frameBitmap, visionReader, zxingReader, accept);
                     if (scanned != null) {
                         AndroidUtilities.runOnUIThread(() -> onFound(scanned));
                         return;
                     }
-                } catch (Throwable e) {
-                    FileLog.e(e);
                 }
+            } catch (Throwable e) {
+                FileLog.e(e);
             }
             if (scanning) {
                 scanHandler.postDelayed(this, SCAN_INTERVAL);
@@ -1069,7 +1075,7 @@ public final class QrScanOverlay extends FrameLayout {
                 }
                 return new Scanned(text, points);
             }
-            return null;
+            // Fall through to ZXing (including inverted luminance source) when GMS did not match.
         }
         if (zxingReader == null) {
             return null;

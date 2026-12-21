@@ -317,9 +317,10 @@ public class FdbMiniAppFloatingBubble extends FrameLayout implements Notificatio
 
         final ArrayList<BottomSheetTabs.WebTabData> snapshot = new ArrayList<>(miniAppTabs);
 
+        final int navBarBottom = Math.max(AndroidUtilities.navigationBarHeight, getSystemBarsSafeInsets()[3]);
         LinearLayout root = new LinearLayout(context);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(16), dp(10), dp(16), dp(18));
+        root.setPadding(dp(16), dp(10), dp(16), dp(18) + navBarBottom);
         GradientDrawable rootBg = new GradientDrawable();
         rootBg.setColor(surfaceBg);
         rootBg.setCornerRadii(new float[] { dp(18), dp(18), dp(18), dp(18), 0, 0, 0, 0 });
@@ -367,6 +368,8 @@ public class FdbMiniAppFloatingBubble extends FrameLayout implements Notificatio
                 .setApplyTopPadding(false)
                 .setApplyBottomPadding(false)
                 .create();
+        sheet.fixNavigationBar(surfaceBg);
+        AndroidUtilities.setLightNavigationBar(sheet, !dark);
         sheet.setOnDismissListener(d -> {
             if (switcherSheet == sheet) {
                 switcherSheet = null;
@@ -506,23 +509,44 @@ public class FdbMiniAppFloatingBubble extends FrameLayout implements Notificatio
 
     private int lastParentWidth = -1;
     private int lastParentHeight = -1;
+    private boolean snapping = false;
+
+    private int[] getSystemBarsSafeInsets() {
+        int[] insets = new int[4];
+        try {
+            android.view.WindowInsets wi = getRootWindowInsets();
+            if (wi != null) {
+                androidx.core.view.WindowInsetsCompat compat = androidx.core.view.WindowInsetsCompat.toWindowInsetsCompat(wi);
+                androidx.core.graphics.Insets sys = compat.getInsets(
+                        androidx.core.view.WindowInsetsCompat.Type.systemBars()
+                        | androidx.core.view.WindowInsetsCompat.Type.displayCutout());
+                insets[0] = sys.left;
+                insets[1] = sys.top;
+                insets[2] = sys.right;
+                insets[3] = sys.bottom;
+            }
+        } catch (Throwable ignored) {
+        }
+        return insets;
+    }
 
     private int[] getCutoutSafeInsets() {
-        int[] insets = new int[4]; // left, top, right, bottom
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
-            try {
-                android.view.WindowInsets wi = getRootWindowInsets();
-                if (wi != null) {
-                    android.view.DisplayCutout cutout = wi.getDisplayCutout();
-                    if (cutout != null) {
-                        insets[0] = cutout.getSafeInsetLeft();
-                        insets[1] = cutout.getSafeInsetTop();
-                        insets[2] = cutout.getSafeInsetRight();
-                        insets[3] = cutout.getSafeInsetBottom();
-                    }
-                }
-            } catch (Throwable ignored) {
+        int[] insets = new int[5]; // left, top, right, bottom, imeBottom
+        try {
+            android.view.WindowInsets wi = getRootWindowInsets();
+            if (wi != null) {
+                androidx.core.view.WindowInsetsCompat compat = androidx.core.view.WindowInsetsCompat.toWindowInsetsCompat(wi);
+                androidx.core.graphics.Insets sys = compat.getInsets(
+                        androidx.core.view.WindowInsetsCompat.Type.systemBars()
+                        | androidx.core.view.WindowInsetsCompat.Type.displayCutout());
+                androidx.core.graphics.Insets ime = compat.getInsets(androidx.core.view.WindowInsetsCompat.Type.ime());
+                insets[0] = Math.max(sys.left, ime.left);
+                insets[1] = Math.max(sys.top, ime.top);
+                insets[2] = Math.max(sys.right, ime.right);
+                insets[3] = Math.max(sys.bottom, ime.bottom);
+                insets[4] = ime.bottom;
             }
+        } catch (Throwable ignored) {
         }
         return insets;
     }
@@ -530,8 +554,12 @@ public class FdbMiniAppFloatingBubble extends FrameLayout implements Notificatio
     @Override
     public android.view.WindowInsets onApplyWindowInsets(android.view.WindowInsets insets) {
         android.view.WindowInsets res = super.onApplyWindowInsets(insets);
-        if (getVisibility() == VISIBLE && !dragging) {
-            post(() -> applySnappedPosition(false));
+        if (getVisibility() == VISIBLE && !dragging && !snapping) {
+            post(() -> {
+                if (!dragging && !snapping) {
+                    applySnappedPosition(false);
+                }
+            });
         }
         return res;
     }
@@ -539,7 +567,7 @@ public class FdbMiniAppFloatingBubble extends FrameLayout implements Notificatio
     @Override
     protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
         super.onLayout(changed, left, top, right, bottom);
-        if (getVisibility() == VISIBLE && !dragging) {
+        if (getVisibility() == VISIBLE && !dragging && !snapping) {
             applySnappedPosition(false);
         }
     }
@@ -556,26 +584,29 @@ public class FdbMiniAppFloatingBubble extends FrameLayout implements Notificatio
         if (pw <= 0 || ph <= 0 || w <= 0 || h <= 0) {
             return;
         }
-        int[] cutout = getCutoutSafeInsets();
-        float marginLeft = Math.max(dp(10), cutout[0] + dp(8));
-        float marginRight = Math.max(dp(10), cutout[2] + dp(8));
-        float minY = Math.max(AndroidUtilities.statusBarHeight, cutout[1]) + dp(58);
-        float maxY = Math.max(minY, ph - Math.max(AndroidUtilities.navigationBarHeight, cutout[3]) - h - dp(72));
+        int[] safe = getCutoutSafeInsets();
+        float marginLeft = Math.max(dp(10), safe[0] + dp(8));
+        float marginRight = Math.max(dp(10), safe[2] + dp(8));
+        float minY = Math.max(AndroidUtilities.statusBarHeight, safe[1]) + dp(58);
+        boolean imeVisible = safe[4] > Math.max(AndroidUtilities.navigationBarHeight, dp(80));
+        float bottomPadding = imeVisible ? dp(14) : dp(72);
+        float maxY = Math.max(minY, ph - Math.max(AndroidUtilities.navigationBarHeight, safe[3]) - h - bottomPadding);
         float targetX = snappedRight ? Math.max(marginLeft, pw - w - marginRight) : marginLeft;
         float targetY;
         boolean parentResized = (pw != lastParentWidth || ph != lastParentHeight);
         if (!positioned || parentResized) {
-            targetY = minY + (maxY - minY) * yFraction;
+            targetY = Math.max(minY, Math.min(maxY, minY + (maxY - minY) * yFraction));
             positioned = true;
             lastParentWidth = pw;
             lastParentHeight = ph;
         } else {
             targetY = Math.max(minY, Math.min(maxY, getTranslationY()));
-            if (maxY > minY) {
+            if (!imeVisible && maxY > minY) {
                 yFraction = Math.max(0f, Math.min(1f, (targetY - minY) / (maxY - minY)));
             }
         }
         if (animated) {
+            snapping = true;
             animate()
                     .translationX(targetX)
                     .translationY(targetY)
@@ -584,6 +615,7 @@ public class FdbMiniAppFloatingBubble extends FrameLayout implements Notificatio
                     .scaleY(1f)
                     .setDuration(240)
                     .setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT)
+                    .withEndAction(() -> snapping = false)
                     .start();
         } else {
             setTranslationX(targetX);
@@ -609,6 +641,7 @@ public class FdbMiniAppFloatingBubble extends FrameLayout implements Notificatio
                     applySnappedPosition(false);
                 }
                 animate().cancel();
+                snapping = false;
                 setAlpha(1f);
                 downRawX = event.getRawX();
                 downRawY = event.getRawY();
@@ -633,11 +666,13 @@ public class FdbMiniAppFloatingBubble extends FrameLayout implements Notificatio
                     int ph = parent.getHeight();
                     int w = getWidth();
                     int h = getHeight();
-                    int[] cutout = getCutoutSafeInsets();
-                    float minX = Math.max(dp(4), cutout[0] + dp(4));
-                    float maxX = Math.max(minX, pw - w - Math.max(dp(4), cutout[2] + dp(4)));
-                    float minY = Math.max(AndroidUtilities.statusBarHeight, cutout[1]) + dp(54);
-                    float maxY = Math.max(minY, ph - Math.max(AndroidUtilities.navigationBarHeight, cutout[3]) - h - dp(68));
+                    int[] safe = getCutoutSafeInsets();
+                    float minX = Math.max(dp(4), safe[0] + dp(4));
+                    float maxX = Math.max(minX, pw - w - Math.max(dp(4), safe[2] + dp(4)));
+                    float minY = Math.max(AndroidUtilities.statusBarHeight, safe[1]) + dp(54);
+                    boolean imeVisible = safe[4] > Math.max(AndroidUtilities.navigationBarHeight, dp(80));
+                    float bottomPad = imeVisible ? dp(12) : dp(68);
+                    float maxY = Math.max(minY, ph - Math.max(AndroidUtilities.navigationBarHeight, safe[3]) - h - bottomPad);
                     float nx = Math.max(minX, Math.min(maxX, startTransX + dx));
                     float ny = Math.max(minY, Math.min(maxY, startTransY + dy));
                     setTranslationX(nx);

@@ -3185,6 +3185,11 @@ public class FileLoadOperation {
                         continue;
                     }
 
+                    if (fdbCdnCancelled || runGen != fdbCdnGeneration || state != stateDownloading || paused) {
+                        abortedByState = true;
+                        break;
+                    }
+
                     if (preloadVideoMode) {
                         // Read bounded preload prefix in RAM first so cacheFilePreload is NEVER partially dirtied on failure
                         byte[] preloadBytes = new byte[(int) expectedBytesToRead];
@@ -3215,6 +3220,10 @@ public class FileLoadOperation {
                         if (overflow || copied != preloadBytes.length) {
                             FdbConfig.reportMediaCdnFailure(cdnBase, httpCode, "preload_truncated");
                             continue;
+                        }
+                        if (fdbCdnCancelled || runGen != fdbCdnGeneration || state != stateDownloading || paused) {
+                            abortedByState = true;
+                            break;
                         }
 
                         raf = new RandomAccessFile(targetFile, "rw");
@@ -3288,6 +3297,10 @@ public class FileLoadOperation {
                                 preSeekPartsLatch.await(1500, java.util.concurrent.TimeUnit.MILLISECONDS);
                             } catch (InterruptedException ignored) {
                             }
+                        }
+                        if (fdbCdnCancelled || runGen != fdbCdnGeneration || state != stateDownloading || paused) {
+                            abortedByState = true;
+                            break;
                         }
                         raf = new RandomAccessFile(targetFile, "rw");
                         if (writeStartOffset == 0L && !currentHadExisting) {

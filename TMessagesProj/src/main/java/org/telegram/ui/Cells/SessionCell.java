@@ -324,53 +324,60 @@ public class SessionCell extends FrameLayout {
     }
 
     public static CombinedDrawable createDrawable(int sz, TLRPC.TL_authorization session) {
-        String platform = session.platform.toLowerCase();
+        String platform = session.platform != null ? session.platform.toLowerCase(java.util.Locale.US) : "";
+        String sysVer = session.system_version != null ? session.system_version.toLowerCase(java.util.Locale.US) : "";
+        String appName = session.app_name != null ? session.app_name.toLowerCase(java.util.Locale.US) : "";
+        String deviceModel = session.device_model != null ? session.device_model.toLowerCase(java.util.Locale.US) : "";
         if (platform.isEmpty()) {
-            platform = session.system_version.toLowerCase();
+            platform = sysVer;
         }
-        String deviceModel = session.device_model.toLowerCase();
+        String combined = (platform + " " + appName + " " + deviceModel + " " + sysVer).trim();
         int iconId;
         int colorKey, colorKey2;
-        if (deviceModel.contains("safari")) {
+        if (deviceModel.contains("safari") || appName.contains("safari")) {
             iconId = R.drawable.device_web_safari;
             colorKey = Theme.key_avatar_backgroundPink;
             colorKey2 = Theme.key_avatar_background2Pink;
-        } else if (deviceModel.contains("edge")) {
+        } else if (deviceModel.contains("edge") || appName.contains("edge")) {
             iconId = R.drawable.device_web_edge;
             colorKey = Theme.key_avatar_backgroundPink;
             colorKey2 = Theme.key_avatar_background2Pink;
-        } else if (deviceModel.contains("chrome")) {
+        } else if (deviceModel.contains("chrome") || appName.contains("chrome")) {
             iconId = R.drawable.device_web_chrome;
             colorKey = Theme.key_avatar_backgroundPink;
             colorKey2 = Theme.key_avatar_background2Pink;
-        } else if (deviceModel.contains("opera")) {
+        } else if (deviceModel.contains("opera") || appName.contains("opera")) {
             iconId = R.drawable.device_web_opera;
             colorKey = Theme.key_avatar_backgroundPink;
             colorKey2 = Theme.key_avatar_background2Pink;
-        } else if (deviceModel.contains("firefox")) {
+        } else if (deviceModel.contains("firefox") || appName.contains("firefox")) {
             iconId = R.drawable.device_web_firefox;
             colorKey = Theme.key_avatar_backgroundPink;
             colorKey2 = Theme.key_avatar_background2Pink;
-        } else if (deviceModel.contains("vivaldi")) {
+        } else if (deviceModel.contains("vivaldi") || appName.contains("vivaldi")) {
             iconId = R.drawable.device_web_other;
             colorKey = Theme.key_avatar_backgroundPink;
             colorKey2 = Theme.key_avatar_background2Pink;
-        } else if (platform.contains("ios")) {
-            iconId = deviceModel.contains("ipad") ? R.drawable.device_tablet_ios : R.drawable.device_phone_ios;
+        } else if (combined.contains("ios") || combined.contains("iphone") || combined.contains("ipad")) {
+            iconId = combined.contains("ipad") ? R.drawable.device_tablet_ios : R.drawable.device_phone_ios;
             colorKey = Theme.key_avatar_backgroundBlue;
             colorKey2 = Theme.key_avatar_background2Blue;
-        } else if (platform.contains("windows")) {
-            iconId = R.drawable.device_desktop_win;
-            colorKey = Theme.key_avatar_backgroundCyan;
-            colorKey2 = Theme.key_avatar_background2Cyan;
-        } else if (platform.contains("macos")) {
-            iconId = R.drawable.device_desktop_osx;
-            colorKey = Theme.key_avatar_backgroundCyan;
-            colorKey2 = Theme.key_avatar_background2Cyan;
-        } else if (platform.contains("android")) {
+        } else if (combined.contains("android")) {
             iconId = deviceModel.contains("tab") ? R.drawable.device_tablet_android : R.drawable.device_phone_android;
             colorKey = Theme.key_avatar_backgroundGreen;
             colorKey2 = Theme.key_avatar_background2Green;
+        } else if (combined.contains("windows") || combined.contains("win32") || combined.contains("win64") || combined.contains("x64") || combined.contains("桌面版") || combined.contains("桌面设备")) {
+            iconId = R.drawable.device_desktop_win;
+            colorKey = Theme.key_avatar_backgroundCyan;
+            colorKey2 = Theme.key_avatar_background2Cyan;
+        } else if (combined.contains("macos") || combined.contains("mac os") || combined.contains("macbook") || combined.contains("darwin")) {
+            iconId = R.drawable.device_desktop_osx;
+            colorKey = Theme.key_avatar_backgroundCyan;
+            colorKey2 = Theme.key_avatar_background2Cyan;
+        } else if (combined.contains("linux") || combined.contains("ubuntu") || combined.contains("desktop")) {
+            iconId = R.drawable.device_desktop_other;
+            colorKey = Theme.key_avatar_backgroundCyan;
+            colorKey2 = Theme.key_avatar_background2Cyan;
         } else if (platform.contains("fragment")) {
             iconId = R.drawable.fragment;
             colorKey = -1;

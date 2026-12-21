@@ -133,11 +133,21 @@ public final class FdbPrivacyConsentDialog {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        ScrollView scrollView = new ScrollView(activity);
+        final int maxScrollHeight = Math.max(AndroidUtilities.dp(120), (int) (activity.getResources().getDisplayMetrics().heightPixels * 0.48f));
+        ScrollView scrollView = new ScrollView(activity) {
+            @Override
+            protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+                int hSize = MeasureSpec.getSize(heightMeasureSpec);
+                int hMode = MeasureSpec.getMode(heightMeasureSpec);
+                int capped = hMode == MeasureSpec.UNSPECIFIED ? maxScrollHeight : Math.min(hSize, maxScrollHeight);
+                super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(capped, MeasureSpec.AT_MOST));
+            }
+        };
         scrollView.setVerticalScrollBarEnabled(true);
         LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                1.0f);
         scrollLp.topMargin = AndroidUtilities.dp(14);
         scrollLp.bottomMargin = AndroidUtilities.dp(18);
 

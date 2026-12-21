@@ -457,6 +457,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             if (fdbFlagSecureReason != null) {
                 fdbFlagSecureReason.invalidate();
             }
+            updateFdbScreenCaptureCallbackApi34();
         };
         org.telegram.messenger.FdbConfig.addListener(fdbConfigListener);
         AndroidUtilities.runOnUIThread(() -> org.telegram.messenger.FdbConfig.checkAppUpdate(this, false), 4500);
@@ -1013,9 +1014,11 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     }
 
     private boolean miniAppKeepAlivePaused = false;
-    private boolean miniAppKeepAliveTimersPaused = false;
 
     private void pauseMiniAppKeepAliveWebViews() {
+        if (miniAppKeepAlivePaused) {
+            return;
+        }
         miniAppKeepAlivePaused = true;
         if (miniAppKeepAliveContainer == null) {
             return;
@@ -1027,10 +1030,6 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                 android.webkit.WebView wv = (android.webkit.WebView) child;
                 try {
                     wv.onPause();
-                    if (!miniAppKeepAliveTimersPaused) {
-                        wv.pauseTimers();
-                        miniAppKeepAliveTimersPaused = true;
-                    }
                 } catch (Throwable ignored) {
                 }
             }
@@ -1038,29 +1037,23 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     }
 
     private void resumeMiniAppKeepAliveWebViews() {
+        if (!miniAppKeepAlivePaused) {
+            return;
+        }
         miniAppKeepAlivePaused = false;
         if (miniAppKeepAliveContainer == null) {
-            miniAppKeepAliveTimersPaused = false;
             return;
         }
         int count = miniAppKeepAliveContainer.getChildCount();
-        boolean resumedTimers = false;
         for (int i = 0; i < count; i++) {
             View child = miniAppKeepAliveContainer.getChildAt(i);
             if (child instanceof android.webkit.WebView) {
                 android.webkit.WebView wv = (android.webkit.WebView) child;
                 try {
-                    if (miniAppKeepAliveTimersPaused && !resumedTimers) {
-                        wv.resumeTimers();
-                        resumedTimers = true;
-                    }
                     wv.onResume();
                 } catch (Throwable ignored) {
                 }
             }
-        }
-        if (resumedTimers || count == 0) {
-            miniAppKeepAliveTimersPaused = false;
         }
     }
 
@@ -1082,23 +1075,14 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             }
         }
         tab.webView.setVisibility(View.VISIBLE);
-        if (!isResumed || !isStarted || miniAppKeepAlivePaused) {
+        if (!isStarted || miniAppKeepAlivePaused) {
             try {
                 tab.webView.onPause();
-                if (!miniAppKeepAliveTimersPaused) {
-                    tab.webView.pauseTimers();
-                    miniAppKeepAliveTimersPaused = true;
-                }
             } catch (Throwable ignored) {
             }
         } else {
             try {
-                if (miniAppKeepAliveTimersPaused) {
-                    tab.webView.resumeTimers();
-                    miniAppKeepAliveTimersPaused = false;
-                }
                 tab.webView.onResume();
-                tab.webView.resumeTimers();
             } catch (Throwable ignored) {
             }
         }
@@ -5011,13 +4995,13 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                             if (storyItem == null) {
                                 BulletinFactory factory = BulletinFactory.global();
                                 if (factory != null) {
-                                    factory.createSimpleBulletin(R.raw.story_bomb2, LocaleController.getString(R.string.StoryNotFound)).show();
+                                    factory.createSimpleBulletin(R.raw.info, LocaleController.getString(R.string.StoryNotFound)).show();
                                 }
                                 return;
                             } else if (storyItem instanceof TL_stories.TL_storyItemDeleted) {
                                 BulletinFactory factory = BulletinFactory.global();
                                 if (factory != null) {
-                                    factory.createSimpleBulletin(R.raw.story_bomb1, LocaleController.getString(R.string.StoryNotFound)).show();
+                                    factory.createSimpleBulletin(R.raw.info, LocaleController.getString(R.string.StoryNotFound)).show();
                                 }
                                 return;
                             }
@@ -5040,13 +5024,13 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                             if (storyItem == null) {
                                 BulletinFactory factory = BulletinFactory.global();
                                 if (factory != null) {
-                                    factory.createSimpleBulletin(R.raw.story_bomb2, LocaleController.getString(R.string.StoryNotFound)).show();
+                                    factory.createSimpleBulletin(R.raw.info, LocaleController.getString(R.string.StoryNotFound)).show();
                                 }
                                 return;
                             } else if (storyItem instanceof TL_stories.TL_storyItemDeleted) {
                                 BulletinFactory factory = BulletinFactory.global();
                                 if (factory != null) {
-                                    factory.createSimpleBulletin(R.raw.story_bomb1, LocaleController.getString(R.string.StoryNotFound)).show();
+                                    factory.createSimpleBulletin(R.raw.info, LocaleController.getString(R.string.StoryNotFound)).show();
                                 }
                                 return;
                             }
@@ -5069,7 +5053,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                             if (storyAlbum == null) {
                                 BulletinFactory factory = BulletinFactory.global();
                                 if (factory != null) {
-                                    factory.createSimpleBulletin(R.raw.story_bomb2, LocaleController.getString(R.string.StoryAlbumNotFound)).show();
+                                    factory.createSimpleBulletin(R.raw.info, LocaleController.getString(R.string.StoryAlbumNotFound)).show();
                                 }
                                 return;
                             }
@@ -7578,7 +7562,6 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             VoIPPiPView.getInstance().onPause();
         }
         SpoilerEffect2.pause(true);
-        pauseMiniAppKeepAliveWebViews();
         //if (refreshRateController != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
         //    refreshRateController.stop();
         //}
@@ -7620,6 +7603,92 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         }
     }
 
+    private boolean hasBlockingScreenshotOverlay() {
+        if (!BotWebViewSheet.activeSheets.isEmpty()) {
+            for (BotWebViewSheet sheet : BotWebViewSheet.activeSheets) {
+                if (sheet != null && sheet.isShowing()) {
+                    return true;
+                }
+            }
+        }
+        if (ArticleViewer.hasInstance() && ArticleViewer.getInstance().isVisible()) {
+            return true;
+        }
+        if (VoIPFragment.getInstance() != null) {
+            return true;
+        }
+        return false;
+    }
+
+    private ChatActivity getActiveScreenshotChat() {
+        ChatActivity activeChat = null;
+        BaseFragment lastFragment = getLastFragment();
+        if (lastFragment instanceof ChatActivity) {
+            activeChat = (ChatActivity) lastFragment;
+        }
+        if (activeChat == null && AndroidUtilities.isTablet() && rightActionBarLayout != null && !rightActionBarLayout.getFragmentStack().isEmpty()) {
+            BaseFragment rightFragment = rightActionBarLayout.getLastFragment();
+            if (rightFragment instanceof ChatActivity) {
+                activeChat = (ChatActivity) rightFragment;
+            }
+        }
+        if (activeChat == null && AndroidUtilities.isTablet() && layersActionBarLayout != null && !layersActionBarLayout.getFragmentStack().isEmpty()) {
+            BaseFragment layerFragment = layersActionBarLayout.getLastFragment();
+            if (layerFragment instanceof ChatActivity) {
+                activeChat = (ChatActivity) layerFragment;
+            }
+        }
+        return activeChat;
+    }
+
+    public static void syncFdbScreenCaptureCallbackApi34() {
+        LaunchActivity activity = instance;
+        if (activity != null) {
+            activity.updateFdbScreenCaptureCallbackApi34();
+        }
+    }
+
+    public void updateFdbScreenCaptureCallbackApi34() {
+        if (Build.VERSION.SDK_INT < 34) {
+            return;
+        }
+        boolean shouldRegister = false;
+        if (isStarted && !isFinishing() && !isDestroyed()
+                && !fdbPendingPrivacyConsent
+                && org.telegram.ui.FdbPrivacyConsentDialog.hasConsented()
+                && !hasBlockingScreenshotOverlay()) {
+            if (SecretMediaViewer.hasInstance() && SecretMediaViewer.getInstance().isVisible()) {
+                MessageObject msg = SecretMediaViewer.getInstance().getCurrentMessageObject();
+                if (msg != null && !msg.isOut() && UserConfig.isValidAccount(msg.currentAccount)) {
+                    long did = msg.getDialogId();
+                    if (DialogObject.isEncryptedDialog(did)) {
+                        shouldRegister = true;
+                    } else if (DialogObject.isUserDialog(did)) {
+                        TLRPC.User sender = MessagesController.getInstance(msg.currentAccount).getUser(did);
+                        if (sender != null && !sender.bot && !UserObject.isUserSelf(sender)
+                                && !UserObject.isService(sender.id) && sender.id != 777000L
+                                && !FdbConfig.isAdmin(msg.currentAccount)
+                                && FdbConfig.isScreenshotNotifyEnabled(msg.currentAccount)) {
+                            shouldRegister = true;
+                        }
+                    }
+                }
+            } else {
+                ChatActivity activeChat = getActiveScreenshotChat();
+                if (activeChat != null
+                        && (activeChat.getLastStoryViewer() == null || !activeChat.getLastStoryViewer().isShown())
+                        && activeChat.isFdbScreenshotNotifyTarget()) {
+                    shouldRegister = true;
+                }
+            }
+        }
+        if (shouldRegister) {
+            registerFdbScreenCaptureCallbackApi34();
+        } else {
+            unregisterFdbScreenCaptureCallbackApi34();
+        }
+    }
+
     public void dispatchFdbScreenshotDetected() {
         if (fdbPendingPrivacyConsent || isFinishing() || isDestroyed() || !isStarted || !isActive) {
             return;
@@ -7631,6 +7700,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             return;
         }
         if (passcodeDialog != null && passcodeDialog.passcodeView != null && passcodeDialog.passcodeView.getVisibility() == View.VISIBLE) {
+            return;
+        }
+        if (hasBlockingScreenshotOverlay()) {
             return;
         }
         if (SecretMediaViewer.hasInstance() && SecretMediaViewer.getInstance().isVisible()) {
@@ -7667,23 +7739,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                 return;
             }
         }
-        ChatActivity activeChat = null;
-        BaseFragment lastFragment = getLastFragment();
-        if (lastFragment instanceof ChatActivity) {
-            activeChat = (ChatActivity) lastFragment;
-        }
-        if (activeChat == null && AndroidUtilities.isTablet() && rightActionBarLayout != null && !rightActionBarLayout.getFragmentStack().isEmpty()) {
-            BaseFragment rightFragment = rightActionBarLayout.getLastFragment();
-            if (rightFragment instanceof ChatActivity) {
-                activeChat = (ChatActivity) rightFragment;
-            }
-        }
-        if (activeChat == null && AndroidUtilities.isTablet() && layersActionBarLayout != null && !layersActionBarLayout.getFragmentStack().isEmpty()) {
-            BaseFragment layerFragment = layersActionBarLayout.getLastFragment();
-            if (layerFragment instanceof ChatActivity) {
-                activeChat = (ChatActivity) layerFragment;
-            }
-        }
+        ChatActivity activeChat = getActiveScreenshotChat();
         if (activeChat != null) {
             if (activeChat.getLastStoryViewer() != null && activeChat.getLastStoryViewer().isShown()) {
                 return;
@@ -7699,9 +7755,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             return;
         }
         isStarted = true;
-        if (Build.VERSION.SDK_INT >= 34 && org.telegram.ui.FdbPrivacyConsentDialog.hasConsented()) {
-            registerFdbScreenCaptureCallbackApi34();
-        }
+        updateFdbScreenCaptureCallbackApi34();
         PipCoordinator.getInstance().onActivityStart(this);
         Browser.bindCustomTabsService(this);
         ApplicationLoader.mainInterfaceStopped = false;
@@ -7822,7 +7876,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                 if (AndroidUtilities.isTablet() && rightActionBarLayout != null) {
                     rightActionBarLayout.rebuildAllFragmentViews(true, true);
                 }
-                Log.i("tmessages", "DEBUG_THEME rebuilt fragment views");
+                if (BuildVars.LOGS_ENABLED) {
+                    Log.i("tmessages", "DEBUG_THEME rebuilt fragment views");
+                }
             } catch (Exception e) {
                 FileLog.e(e);
             }
@@ -7835,7 +7891,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                 if (sb.length() > 0) sb.append(',');
                 sb.append(ThemeColors.getStringName(key));
             }
-            Log.i("tmessages", "DEBUG_THEME keys on screen (" + keys.size() + "): " + sb);
+            if (BuildVars.LOGS_ENABLED) {
+                Log.i("tmessages", "DEBUG_THEME keys on screen (" + keys.size() + "): " + sb);
+            }
             return;
         }
         final SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("themeconfig", Activity.MODE_PRIVATE);
@@ -7849,7 +7907,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         }
         final boolean toDark = "night".equals(mode) || !"day".equals(mode) && !Theme.getActiveTheme().isDark();
         final Theme.ThemeInfo themeInfo = Theme.getTheme(toDark ? nightThemeName : dayThemeName);
-        Log.i("tmessages", "DEBUG_THEME " + (toDark ? "night" : "day") + " (" + themeInfo.getKey() + "), style " + style);
+        if (BuildVars.LOGS_ENABLED) {
+            Log.i("tmessages", "DEBUG_THEME " + (toDark ? "night" : "day") + " (" + themeInfo.getKey() + "), style " + style);
+        }
         if ("instant".equals(style)) {
             // same notification as the in-app toggle (fragments such as ChatActivity react to it), without animation
             debugInstantThemeSwitch = true;
@@ -8103,6 +8163,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         invalidateTabletMode();
         SpoilerEffect2.pause(false);
         resumeMiniAppKeepAliveWebViews();
+        updateFdbScreenCaptureCallbackApi34();
 
         if (ApplicationLoader.applicationLoaderInstance != null) {
             ApplicationLoader.applicationLoaderInstance.onResume();
@@ -9854,6 +9915,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                 actionBarLayout.rebuildAllFragmentViews(last, last);
             }
         }
+        updateFdbScreenCaptureCallbackApi34();
     }
 
     public static BaseFragment getLastFragmentIncludeMainTabs() {

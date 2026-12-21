@@ -462,19 +462,28 @@ public class LanguageSelectActivity extends BaseFragment implements Notification
         };
 
         sortedLanguages = new ArrayList<>();
-        unofficialLanguages = new ArrayList<>(LocaleController.getInstance().unofficialLanguages);
+        unofficialLanguages = new ArrayList<>();
 
         ArrayList<LocaleController.LocaleInfo> arrayList = LocaleController.getInstance().languages;
+        boolean hasZh = false;
+        boolean hasEn = false;
         for (int a = 0, size = arrayList.size(); a < size; a++) {
             LocaleController.LocaleInfo info = arrayList.get(a);
-            if (info.serverIndex != Integer.MAX_VALUE) {
+            if (info == null || info.shortName == null) {
+                continue;
+            }
+            String code = info.shortName.toLowerCase(java.util.Locale.US).replace('_', '-');
+            boolean isZhHans = code.equals("zh-hans") || code.equals("zh-cn") || code.equals("zh-hans-raw") || code.equals("zh");
+            boolean isEn = code.equals("en") || code.equals("en-us");
+            if (isZhHans && !hasZh) {
+                hasZh = true;
                 sortedLanguages.add(info);
-            } else {
-                unofficialLanguages.add(info);
+            } else if (isEn && !hasEn) {
+                hasEn = true;
+                sortedLanguages.add(info);
             }
         }
         Collections.sort(sortedLanguages, comparator);
-        Collections.sort(unofficialLanguages, comparator);
     }
 
     @Override
