@@ -2585,6 +2585,50 @@ public class FdbConfig {
         private FdbRouteFailoverManager() {}
 
         /**
+         * Only the selected account or an actually logged-in account should trigger route failover.
+         * Background unactivated slots (accounts 1..3 on fresh install) stay ConnectionStateConnecting
+         * indefinitely and must never schedule beacon races or disturb the active account.
+         */
+        private static boolean isFailoverEligibleAccount(int account) {
+            if (account < 0 || account >= UserConfig.MAX_ACCOUNT_COUNT) {
+                return false;
+            }
+            if (account == UserConfig.selectedAccount) {
+                return true;
+            }
+            try {
+                return UserConfig.getInstance(account).isClientActivated();
+            } catch (Throwable ignored) {
+                return false;
+            }
+        }
+
+        private static boolean isAccountStateHealthy(int account) {
+            if (account < 0 || account >= UserConfig.MAX_ACCOUNT_COUNT) {
+                return false;
+            }
+            int state = ConnectionsManager.getInstance(account).getConnectionState();
+            return state == ConnectionsManager.ConnectionStateConnected
+                    || state == ConnectionsManager.ConnectionStateUpdating;
+        }
+
+        private static boolean isAnyActiveAccountHealthy() {
+            int selected = UserConfig.selectedAccount;
+            if (isAccountStateHealthy(selected)) {
+                return true;
+            }
+            for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+                try {
+                    if (UserConfig.getInstance(a).isClientActivated() && isAccountStateHealthy(a)) {
+                        return true;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            return false;
+        }
+
+        /**
          * Hook called from ConnectionsManager.onConnectionStateChanged on the UI thread.
          * Triggers Ed25519 signed beacon failover with exponential backoff polling (5s -> 15s -> 30s -> 60s)
          * until connection recovers.
@@ -2594,6 +2638,12 @@ public class FdbConfig {
                 return;
             }
             if (account < 0 || account >= UserConfig.MAX_ACCOUNT_COUNT) {
+                return;
+            }
+            if (!isFailoverEligibleAccount(account)) {
+                DISCONNECT_START_MS[account] = 0L;
+                BACKOFF_STEPS[account] = 0;
+                cancelScheduledCheck(account);
                 return;
             }
             if (state == ConnectionsManager.ConnectionStateConnected
@@ -2619,14 +2669,16 @@ public class FdbConfig {
         }
 
         private static void scheduleNextFailoverPoll(final int account) {
-            if (account < 0 || account >= UserConfig.MAX_ACCOUNT_COUNT || PENDING_CHECKS[account] != null) {
+            if (!isFailoverEligibleAccount(account) || PENDING_CHECKS[account] != null) {
                 return;
             }
             int step = Math.max(0, Math.min(BACKOFF_STEPS[account], FAILOVER_BACKOFF_DELAYS_MS.length - 1));
             long delayMs = FAILOVER_BACKOFF_DELAYS_MS[step];
             Runnable check = () -> {
                 PENDING_CHECKS[account] = null;
-                if (!org.telegram.ui.FdbPrivacyConsentDialog.hasConsented()) {
+                if (!org.telegram.ui.FdbPrivacyConsentDialog.hasConsented() || !isFailoverEligibleAccount(account)) {
+                    DISCONNECT_START_MS[account] = 0L;
+                    BACKOFF_STEPS[account] = 0;
                     return;
                 }
                 int curState = ConnectionsManager.getInstance(account).getConnectionState();
@@ -2655,7 +2707,7 @@ public class FdbConfig {
          * reports repeated socket/handshake failures.
          */
         public static void onRequestNewServerIpAndPort(int account) {
-            if (!org.telegram.ui.FdbPrivacyConsentDialog.hasConsented()) {
+            if (!org.telegram.ui.FdbPrivacyConsentDialog.hasConsented() || !isFailoverEligibleAccount(account)) {
                 return;
             }
             triggerFailoverAsync(account);
@@ -2670,7 +2722,7 @@ public class FdbConfig {
         }
 
         public static void triggerFailoverAsync(int account) {
-            if (!org.telegram.ui.FdbPrivacyConsentDialog.hasConsented()) {
+            if (!org.telegram.ui.FdbPrivacyConsentDialog.hasConsented() || !isFailoverEligibleAccount(account)) {
                 return;
             }
             long now = SystemClock.elapsedRealtime();
@@ -2695,6 +2747,12 @@ public class FdbConfig {
         }
 
         private static void runFailoverRace(int account) {
+            if (!isFailoverEligibleAccount(account) || isAnyActiveAccountHealthy()) {
+                if (account >= 0 && account < UserConfig.MAX_ACCOUNT_COUNT) {
+                    DISCONNECT_START_MS[account] = 0L;
+                }
+                return;
+            }
             final long persistedRev = getPersistedRevision();
             final String curHost = getServerHost();
             final int curPort = getServerPort();
@@ -2720,21 +2778,18 @@ public class FdbConfig {
 
             persistBeaconMetadata(manifest);
 
-            // Re-check live connection state after async beacon race: if the account already connected
-            // while the HTTP/DoH race was in flight (e.g. fresh login after pm clear), do not tear down
-            // active sockets via applyDatacenterAddress -> suspendConnections(true).
-            if (account >= 0 && account < UserConfig.MAX_ACCOUNT_COUNT) {
-                int liveState = ConnectionsManager.getInstance(account).getConnectionState();
-                if (liveState == ConnectionsManager.ConnectionStateConnected
-                        || liveState == ConnectionsManager.ConnectionStateUpdating) {
+            // Re-check live connection state after async beacon race: if the account or selected account
+            // already connected while the HTTP/DoH race was in flight, do not disturb active sockets.
+            if (isAccountStateHealthy(account) || isAnyActiveAccountHealthy()) {
+                if (account >= 0 && account < UserConfig.MAX_ACCOUNT_COUNT) {
                     DISCONNECT_START_MS[account] = 0L;
-                    SharedPreferences p = getServerPrefs();
-                    if (p != null && manifest.revision > persistedRev) {
-                        p.edit().putLong(KEY_ROUTE_REVISION, manifest.revision).apply();
-                    }
-                    FileLog.d("FdbRouteFailover: connection already healthy (state=" + liveState + "), skipping disruptive route swap");
-                    return;
                 }
+                SharedPreferences p = getServerPrefs();
+                if (p != null && manifest.revision > persistedRev) {
+                    p.edit().putLong(KEY_ROUTE_REVISION, manifest.revision).apply();
+                }
+                FileLog.d("FdbRouteFailover: connection already healthy, skipping disruptive route swap");
+                return;
             }
 
             RouteCandidate winner = pickBestCandidate(manifest.candidates, curHost, curPort);
@@ -2744,7 +2799,7 @@ public class FdbConfig {
 
             boolean sameEndpoint = TextUtils.equals(winner.mtprotoHost, curHost) && winner.mtprotoPort == curPort;
             if (sameEndpoint) {
-                // Endpoint unchanged, still record revision, clear DNS cache & refresh DC address to nudge reconnect
+                // Endpoint unchanged: record revision and only nudge accounts that are still disconnected.
                 SharedPreferences p = getServerPrefs();
                 if (p != null && manifest.revision > persistedRev) {
                     p.edit().putLong(KEY_ROUTE_REVISION, manifest.revision).apply();
@@ -2752,7 +2807,7 @@ public class FdbConfig {
                 ConnectionsManager.clearDnsCache();
                 applySavedServerToNative();
                 for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-                    if (UserConfig.getInstance(a).isClientActivated()) {
+                    if (isFailoverEligibleAccount(a) && !isAccountStateHealthy(a)) {
                         ConnectionsManager.getInstance(a).resumeNetworkMaybe();
                         ConnectionsManager.getInstance(a).checkConnection();
                     }

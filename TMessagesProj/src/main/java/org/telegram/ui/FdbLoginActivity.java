@@ -2454,22 +2454,37 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         MessagesStorage.getInstance(currentAccount).putUsersAndChats(users, null, true, true);
         MessagesController.getInstance(currentAccount).putUser(res.user, false);
         ContactsController.getInstance(currentAccount).checkAppAccount();
-        MessagesController.getInstance(currentAccount).checkPromoInfo(true);
         ConnectionsManager.getInstance(currentAccount).updateDcSettings();
         MessagesController.getInstance(currentAccount).loadAppConfig();
-        MessagesController.getInstance(currentAccount).loadWebBrowserConfig();
-        MessagesController.getInstance(currentAccount).checkPeerColors(false);
-        DownloadController.getInstance(currentAccount).loadAutoDownloadConfig(true);
         if (res.future_auth_token != null) {
             AuthTokensHelper.saveLogInToken(res);
         }
         if (afterSignup) {
             MessagesController.getInstance(currentAccount).putDialogsEndReachedAfterRegistration();
         }
-        MediaDataController.getInstance(currentAccount).checkStickers(MediaDataController.TYPE_IMAGE);
-        MediaDataController.getInstance(currentAccount).loadStickersByEmojiOrName(
-                AndroidUtilities.STICKERS_PLACEHOLDER_PACK_NAME, false, true);
-        MediaDataController.getInstance(currentAccount).loadAttachMenuBots(false, true);
+        final int syncedAccount = currentAccount;
+        final boolean isNewAccountFlow = newAccount;
+        AndroidUtilities.runOnUIThread(() -> {
+            if (!UserConfig.getInstance(syncedAccount).isClientActivated()) {
+                return;
+            }
+            MessagesController.getInstance(syncedAccount).checkPromoInfo(true);
+            MessagesController.getInstance(syncedAccount).loadWebBrowserConfig();
+            MessagesController.getInstance(syncedAccount).checkPeerColors(false);
+            DownloadController.getInstance(syncedAccount).loadAutoDownloadConfig(true);
+        }, 450L);
+        AndroidUtilities.runOnUIThread(() -> {
+            if (!UserConfig.getInstance(syncedAccount).isClientActivated()) {
+                return;
+            }
+            MediaDataController.getInstance(syncedAccount).checkStickers(MediaDataController.TYPE_IMAGE);
+            MediaDataController.getInstance(syncedAccount).loadStickersByEmojiOrName(
+                    AndroidUtilities.STICKERS_PLACEHOLDER_PACK_NAME, false, true);
+            MediaDataController.getInstance(syncedAccount).loadAttachMenuBots(false, true);
+            if (!isNewAccountFlow) {
+                LocaleController.getInstance().loadRemoteLanguages(syncedAccount);
+            }
+        }, 1100L);
 
         if (getParentActivity() instanceof LaunchActivity) {
             LaunchActivity la = (LaunchActivity) getParentActivity();
@@ -2491,7 +2506,6 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
                 mainTabsActivity.prepareDialogsActivity(args);
                 presentFragment(mainTabsActivity, true);
                 NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.mainUserInfoChanged);
-                LocaleController.getInstance().loadRemoteLanguages(currentAccount);
             }
         }
     }

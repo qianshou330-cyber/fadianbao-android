@@ -12,10 +12,12 @@ import android.content.Context;
 import android.content.DialogInterface;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.ColorFilter;
 import android.graphics.LinearGradient;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.PixelFormat;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
 import android.graphics.Rect;
@@ -25,6 +27,7 @@ import android.graphics.drawable.Drawable;
 import android.provider.Settings;
 import android.text.Layout;
 import android.text.StaticLayout;
+import android.text.TextPaint;
 import android.text.TextUtils;
 import android.util.LongSparseArray;
 import android.util.Property;
@@ -991,15 +994,19 @@ public class ReactionsContainerLayout extends FrameLayout implements Notificatio
     }
 
     private void invalidateEmojis() {
-        if (type != TYPE_STICKER_SET_EMOJI) return;
         invalidate();
         recyclerListView.invalidate();
         recyclerListView.invalidateViews();
         for (int i = 0; i < recyclerListView.getChildCount(); i++) {
             View child = recyclerListView.getChildAt(i);
             if (child instanceof ReactionHolderView) {
-                ((ReactionHolderView) child).enterImageView.invalidate();
-                ((ReactionHolderView) child).loopImageView.invalidate();
+                ReactionHolderView holder = (ReactionHolderView) child;
+                holder.enterImageView.invalidate();
+                holder.loopImageView.invalidate();
+                if (holder.pressedBackupImageView != null) {
+                    holder.pressedBackupImageView.invalidate();
+                }
+                holder.invalidate();
             } else {
                 child.invalidate();
             }
@@ -2130,8 +2137,9 @@ public class ReactionsContainerLayout extends FrameLayout implements Notificatio
                     particles = new StarsReactionsSheet.Particles(StarsReactionsSheet.Particles.TYPE_RADIAL, SharedConfig.getDevicePerformanceClass() == SharedConfig.PERFORMANCE_CLASS_HIGH ? 45 : 18);
                 }
             } else if (type == TYPE_STICKER_SET_EMOJI && react != null && react.emojicon != null) {
-                enterImageView.getImageReceiver().setImageBitmap(Emoji.getEmojiDrawable(react.emojicon));
-                loopImageView.getImageReceiver().setImageBitmap(Emoji.getEmojiDrawable(react.emojicon));
+                Emoji.preloadEmoji(react.emojicon);
+                enterImageView.getImageReceiver().setImageBitmap(new ReactionEmojiFallbackDrawable(react.emojicon));
+                loopImageView.getImageReceiver().setImageBitmap(new ReactionEmojiFallbackDrawable(react.emojicon));
             } else if (currentReaction.isEffect) {
                 TLRPC.Document document = MessagesController.getInstance(currentAccount).getEffectDocument(currentReaction.documentId);
                 SvgHelper.SvgDrawable svgThumb = DocumentObject.getSvgThumb(document, Theme.key_windowBackgroundWhiteGrayIcon, 0.2f);
@@ -2142,32 +2150,33 @@ public class ReactionsContainerLayout extends FrameLayout implements Notificatio
 //                }
             } else if (currentReaction.emojicon != null) {
                 TLRPC.TL_availableReaction defaultReaction = MediaDataController.getInstance(currentAccount).getReactionsMap().get(currentReaction.emojicon);
-                Drawable emojiFallback = Emoji.getEmojiDrawable(currentReaction.emojicon);
+                Emoji.preloadEmoji(currentReaction.emojicon);
+                Drawable enterFallback = new ReactionEmojiFallbackDrawable(currentReaction.emojicon);
+                Drawable loopFallback = new ReactionEmojiFallbackDrawable(currentReaction.emojicon);
+                Drawable pressedFallback = new ReactionEmojiFallbackDrawable(currentReaction.emojicon);
                 if (defaultReaction != null && defaultReaction.select_animation != null && defaultReaction.select_animation.id != 0) {
-                    SvgHelper.SvgDrawable svgThumb = DocumentObject.getSvgThumb(defaultReaction.activate_animation, Theme.key_windowBackgroundWhiteGrayIcon, 0.2f);
-                    Drawable thumbDrawable = emojiFallback != null ? emojiFallback : svgThumb;
                     if (!LiteMode.isEnabled(LiteMode.FLAG_ANIMATED_EMOJI_REACTIONS) || type == TYPE_STICKER_SET_EMOJI) {
                         if (SharedConfig.getDevicePerformanceClass() <= SharedConfig.PERFORMANCE_CLASS_LOW || type == TYPE_STICKER_SET_EMOJI) {
-                            loopImageView.getImageReceiver().setImage(ImageLocation.getForDocument(defaultReaction.select_animation), "60_60_firstframe", null, null, thumbDrawable, 0, "tgs", currentReaction, 0);
+                            loopImageView.getImageReceiver().setImage(ImageLocation.getForDocument(defaultReaction.select_animation), "60_60_firstframe", null, null, loopFallback, 0, "tgs", currentReaction, 0);
                         } else {
-                            enterImageView.getImageReceiver().setImage(ImageLocation.getForDocument(defaultReaction.appear_animation), ReactionsUtils.APPEAR_ANIMATION_FILTER, null, null, thumbDrawable, 0, "tgs", react, 0);
-                            loopImageView.getImageReceiver().setImage(ImageLocation.getForDocument(defaultReaction.select_animation), "60_60_firstframe", null, null, thumbDrawable, 0, "tgs", currentReaction, 0);
+                            enterImageView.getImageReceiver().setImage(ImageLocation.getForDocument(defaultReaction.appear_animation), ReactionsUtils.APPEAR_ANIMATION_FILTER, null, null, enterFallback, 0, "tgs", react, 0);
+                            loopImageView.getImageReceiver().setImage(ImageLocation.getForDocument(defaultReaction.select_animation), "60_60_firstframe", null, null, loopFallback, 0, "tgs", currentReaction, 0);
                         }
                     } else {
-                        enterImageView.getImageReceiver().setImage(ImageLocation.getForDocument(defaultReaction.appear_animation), ReactionsUtils.APPEAR_ANIMATION_FILTER, null, null, thumbDrawable, 0, "tgs", react, 0);
-                        loopImageView.getImageReceiver().setImage(ImageLocation.getForDocument(defaultReaction.select_animation), ReactionsUtils.SELECT_ANIMATION_FILTER, null, null, thumbDrawable, 0, "tgs", currentReaction, 0);
+                        enterImageView.getImageReceiver().setImage(ImageLocation.getForDocument(defaultReaction.appear_animation), ReactionsUtils.APPEAR_ANIMATION_FILTER, null, null, enterFallback, 0, "tgs", react, 0);
+                        loopImageView.getImageReceiver().setImage(ImageLocation.getForDocument(defaultReaction.select_animation), ReactionsUtils.SELECT_ANIMATION_FILTER, null, null, loopFallback, 0, "tgs", currentReaction, 0);
                     }
                     if (enterImageView.getImageReceiver().getLottieAnimation() != null) {
                         enterImageView.getImageReceiver().getLottieAnimation().setCurrentFrame(0, false, true);
                     }
-                    pressedBackupImageView.getImageReceiver().setImage(ImageLocation.getForDocument(defaultReaction.select_animation), ReactionsUtils.SELECT_ANIMATION_FILTER, null, null, thumbDrawable, 0, "tgs", react, 0);
+                    pressedBackupImageView.getImageReceiver().setImage(ImageLocation.getForDocument(defaultReaction.select_animation), ReactionsUtils.SELECT_ANIMATION_FILTER, null, null, pressedFallback, 0, "tgs", react, 0);
 
                     preloadImageReceiver.setAllowStartLottieAnimation(false);
                     MediaDataController.getInstance(currentAccount).preloadImage(preloadImageReceiver, ImageLocation.getForDocument(defaultReaction.around_animation), ReactionsEffectOverlay.getFilterForAroundAnimation());
-                } else if (emojiFallback != null) {
-                    enterImageView.getImageReceiver().setImageBitmap(emojiFallback);
-                    loopImageView.getImageReceiver().setImageBitmap(emojiFallback);
-                    pressedBackupImageView.getImageReceiver().setImageBitmap(emojiFallback);
+                } else {
+                    enterImageView.getImageReceiver().setImageBitmap(enterFallback);
+                    loopImageView.getImageReceiver().setImageBitmap(loopFallback);
+                    pressedBackupImageView.getImageReceiver().setImageBitmap(pressedFallback);
                 }
                 if (lockIconView != null) {
                     lockIconView.setImageReceiver(loopImageView.getImageReceiver());
@@ -2719,6 +2728,91 @@ public class ReactionsContainerLayout extends FrameLayout implements Notificatio
         starSelectedGradient.setLocalMatrix(starSelectedGradientMatrix);
         starSelectedGradientPaint.setAlpha((int) (0xFF * alpha));
         return starSelectedGradientPaint;
+    }
+
+    /**
+     * Renders a crisp centered Unicode emoji while {@link Emoji.EmojiDrawable} is still
+     * loading asynchronously so quick-reaction bars never flash blank grey placeholder circles
+     * from {@link Emoji.SimpleEmojiDrawable#draw(Canvas)}.
+     */
+    private static final class ReactionEmojiFallbackDrawable extends Drawable {
+        private final String emojicon;
+        private final Emoji.EmojiDrawable inner;
+        private final TextPaint textPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
+        private int currentAlpha = 255;
+        private boolean preloadTriggered;
+
+        ReactionEmojiFallbackDrawable(String emojicon) {
+            this.emojicon = emojicon != null ? emojicon : "";
+            this.inner = !this.emojicon.isEmpty() ? Emoji.getEmojiDrawable(this.emojicon) : null;
+            this.textPaint.setTextAlign(Paint.Align.CENTER);
+            this.textPaint.setColor(Color.BLACK);
+            if (!this.emojicon.isEmpty()) {
+                Emoji.preloadEmoji(this.emojicon);
+                preloadTriggered = true;
+            }
+        }
+
+        @Override
+        public void draw(@NonNull Canvas canvas) {
+            Rect bounds = getBounds();
+            if (bounds.isEmpty()) {
+                return;
+            }
+            if (inner != null && inner.isLoaded()) {
+                inner.setBounds(bounds);
+                inner.setAlpha(currentAlpha);
+                inner.draw(canvas);
+                return;
+            }
+            if (!preloadTriggered && !emojicon.isEmpty()) {
+                preloadTriggered = true;
+                Emoji.preloadEmoji(emojicon);
+            }
+            if (emojicon.isEmpty()) {
+                return;
+            }
+            float size = Math.max(1f, Math.min(bounds.width(), bounds.height()) * 0.72f);
+            textPaint.setTextSize(size);
+            textPaint.setAlpha(currentAlpha);
+            Paint.FontMetrics fm = textPaint.getFontMetrics();
+            float baseline = bounds.centerY() - (fm.ascent + fm.descent) * 0.5f;
+            canvas.drawText(emojicon, bounds.centerX(), baseline, textPaint);
+        }
+
+        @Override
+        public void setAlpha(int alpha) {
+            currentAlpha = alpha;
+            if (inner != null) {
+                inner.setAlpha(alpha);
+            }
+            textPaint.setAlpha(alpha);
+        }
+
+        @Override
+        public void setColorFilter(ColorFilter colorFilter) {
+            if (inner != null) {
+                inner.setColorFilter(colorFilter);
+            }
+            textPaint.setColorFilter(colorFilter);
+        }
+
+        @Override
+        public int getOpacity() {
+            return PixelFormat.TRANSLUCENT;
+        }
+
+        @Override
+        public int getIntrinsicWidth() {
+            int w = inner != null ? inner.getIntrinsicWidth() : 0;
+            return w > 0 ? w : dp(34);
+        }
+
+        @Override
+        public int getIntrinsicHeight() {
+            int h = inner != null ? inner.getIntrinsicHeight() : 0;
+            return h > 0 ? h : dp(34);
+        }
     }
 
 }

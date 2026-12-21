@@ -10994,6 +10994,12 @@ public class MessagesController extends BaseController implements NotificationCe
                         d.pinned = true;
                     }
                     resetDialogs(false, seq, newPts, date, qts);
+                } else {
+                    resetingDialogs = false;
+                    resetDialogsPinned = null;
+                    resetDialogsAll = null;
+                    gettingDifference = false;
+                    getConnectionsManager().setIsUpdating(false);
                 }
             });
             TLRPC.TL_messages_getDialogs req2 = new TLRPC.TL_messages_getDialogs();
@@ -11001,9 +11007,15 @@ public class MessagesController extends BaseController implements NotificationCe
             req2.exclude_pinned = true;
             req2.offset_peer = new TLRPC.TL_inputPeerEmpty();
             getConnectionsManager().sendRequest(req2, (response, error) -> {
-                if (error == null) {
+                if (error == null && response != null) {
                     resetDialogsAll = (TLRPC.messages_Dialogs) response;
                     resetDialogs(false, seq, newPts, date, qts);
+                } else {
+                    resetingDialogs = false;
+                    resetDialogsPinned = null;
+                    resetDialogsAll = null;
+                    gettingDifference = false;
+                    getConnectionsManager().setIsUpdating(false);
                 }
             });
         } else if (resetDialogsPinned != null && resetDialogsAll != null) {

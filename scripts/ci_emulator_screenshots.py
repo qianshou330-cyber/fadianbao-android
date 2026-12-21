@@ -1036,19 +1036,61 @@ def main() -> int:
         accept_privacy_consent(w, h, dp)
         advance_intro_if_present(w, h, dp, nav_bar_h=nav_bar_h, capture_pages=False)
         logged_in = login_with_credentials(admin_user, admin_pass, w, h, status_bar_h, dp)
-    def wait_for_connected_header(label: str, timeout_sec: float = 18.0) -> bool:
+    def is_connecting_or_updating_text(text: str) -> bool:
+        if not text:
+            return False
+        t = text.strip()
+        tl = t.lower()
+        connecting_substrings = (
+            "连接中…", "连接中...", "连接中",
+            "正在刷新…", "正在刷新...", "正在更新…", "正在更新...",
+            "等待连接网络…", "等待连接网络...", "等待网络…", "等待网络...",
+            "connecting", "updating", "waiting for network",
+        )
+        return any(tok in t or tok in tl for tok in connecting_substrings)
+
+    def dump_network_logcat(label: str) -> None:
+        try:
+            proc = run_adb(["logcat", "-d", "-t", "400"], check=False, timeout=15)
+            lines = (proc.stdout or "").splitlines()
+            filt = [
+                ln for ln in lines
+                if any(k in ln for k in (
+                    "tgnet", "tmessages", "FdbRouteFailover", "FdbLogin",
+                    "ConnectionsManager", "ConnectionState", "TL_DESERIALIZE",
+                    "FileLog", "fadianbao", "FATAL", "AndroidRuntime",
+                ))
+            ]
+            print(f"[DIAG] logcat tail for {label} (matched {len(filt)}/{len(lines)} lines):")
+            for ln in filt[-80:]:
+                print(f"  {ln[:240]}")
+        except Exception as e:
+            print(f"[DIAG] logcat dump failed for {label}: {e}")
+
+    def wait_for_connected_header(label: str, timeout_sec: float = 25.0) -> bool:
         deadline = time.time() + timeout_sec
+        last_ts = []
+        stable_hits = 0
         while time.time() < deadline:
             r = dump_ui_xml(timeout_sec=4, attempts=1)
             ts = collect_texts(r)
+            if ts:
+                last_ts = ts
             if any("isn't responding" in t.lower() or "无响应" in t for t in ts):
                 raise RuntimeError(f"P0 ANR DETECTED during {label}: {ts[:10]}")
-            if ts and not any(t in ("连接中...", "Connecting...", "正在更新...", "Updating...") for t in ts):
-                print(f"[CHECK] {label}: online connected (header={ts[:5]})")
-                return True
+            header_slice = ts[:8]
+            has_connecting = any(is_connecting_or_updating_text(t) for t in header_slice)
+            if ts and not has_connecting:
+                stable_hits += 1
+                if stable_hits >= 2:
+                    print(f"[CHECK] {label}: online connected (header={ts[:5]})")
+                    return True
+                time.sleep(1.2)
+                continue
+            stable_hits = 0
             time.sleep(1.5)
-        print(f"[WARN] {label}: still showing connecting after {timeout_sec}s")
-        return False
+        dump_network_logcat(label)
+        raise RuntimeError(f"P0 CONNECTION GATE FAILED ({label}): header stuck in connecting/updating after {timeout_sec}s: {last_ts[:10]}")
 
     if logged_in:
         wait_for_connected_header("member_post_login")
@@ -1166,7 +1208,25 @@ def main() -> int:
         back_to_chat_list()
 
         # 1v1 chat via deeplink (leave compose box empty so the right button stays the Mic button!)
-        deeplink(f"fdb://resolve?domain={peer_user}", wait=3.5)
+        def is_on_chat_list(ui_root) -> bool:
+            if ui_root is None:
+                return False
+            tset = set(collect_texts(ui_root))
+            return "搜索聊天" in tset or ("聊天" in tset and "联系人" in tset and "设置" in tset)
+
+        deeplink(f"fdb://resolve?domain={peer_user}", wait=4.0)
+        pv_root = dump_ui_xml(timeout_sec=4, attempts=1)
+        if is_on_chat_list(pv_root):
+            print(f"[WARN] private_chat deeplink fdb://resolve?domain={peer_user} still on chat list; retrying https://aiwl2027.com/u/{peer_user}")
+            deeplink(f"https://aiwl2027.com/u/{peer_user}", wait=4.0)
+            pv_root = dump_ui_xml(timeout_sec=4, attempts=1)
+        if is_on_chat_list(pv_root):
+            print("[WARN] private_chat HTTPS deeplink still on chat list; falling back to tapping '测试二号'")
+            tap_text(["测试二号", peer_user], wait=3.0, root=pv_root)
+            pv_root = dump_ui_xml(timeout_sec=4, attempts=1)
+        if is_on_chat_list(pv_root):
+            dump_network_logcat("private_chat_entry_failed")
+            raise RuntimeError(f"P0 NAVIGATION GATE FAILED: unable to enter 1v1 chat with @{peer_user}; still on chat list: {collect_texts(pv_root)[:10]}")
         shot("private_chat", f"与 @{peer_user} 的单聊（无顶部通话图标 / 贴纸 / 防撤回 / 语音消息气泡）", dump=False, check_ampm=False)
         # Round 17: Trigger Android 14 system screenshot key (KEYCODE_SYSRQ=120) in member 1v1 chat
         run_adb(["shell", "input", "keyevent", "120"], timeout=15)
@@ -1394,7 +1454,11 @@ def main() -> int:
         shot("admin_chat_list", "管理员账号聊天列表" if admin_logged_in else "管理员登录失败", check_ampm=True)
 
     if admin_logged_in:
-        deeplink(f"fdb://resolve?domain={remark_user}&profile=1", wait=3.5)
+        deeplink(f"fdb://resolve?domain={remark_user}&profile=1", wait=4.0)
+        adm_prof_root = dump_ui_xml(timeout_sec=4, attempts=1)
+        if adm_prof_root is not None and "搜索聊天" in set(collect_texts(adm_prof_root)):
+            print(f"[WARN] admin profile deeplink fdb://resolve?domain={remark_user}&profile=1 still on chat list; retrying https://aiwl2027.com/u/{remark_user}?profile=1")
+            deeplink(f"https://aiwl2027.com/u/{remark_user}?profile=1", wait=4.0)
         root = shot("admin_view_profile_remark_note", "管理员查看联系人：显示备注名 + 备注栏 + 手机号（无视对方隐私）")
         # Edit contact (remark / note) from the profile menu
         opened_edit = tap_text(["编辑联系人", "编辑"], wait=1.8, root=root)
@@ -1407,7 +1471,10 @@ def main() -> int:
         key_back(wait=1.0)
         key_back(wait=1.0)
 
-        deeplink(f"fdb://resolve?domain={remark_user}", wait=3.5)
+        deeplink(f"fdb://resolve?domain={remark_user}", wait=4.0)
+        adm_chat_root = dump_ui_xml(timeout_sec=4, attempts=1)
+        if adm_chat_root is not None and "搜索聊天" in set(collect_texts(adm_chat_root)):
+            deeplink(f"https://aiwl2027.com/u/{remark_user}", wait=4.0)
         shot("admin_chat_protect_content", "管理员与该联系人的单聊（防转发 / 禁止保存状态）", dump=False)
         # Round 17/23: Trigger Android 14 system screenshot key in admin 1v1 chat -> MUST stay completely silent (zero self notice & zero system detected banner)
         run_adb(["shell", "input", "keyevent", "120"], timeout=15)
@@ -1434,7 +1501,7 @@ def main() -> int:
     anr_frames = [
         item["file"]
         for item in manifest
-        if any("isn't responding" in str(t).lower() or "无响应" in str(t) for t in item.get("sample_texts", []))
+        if any("isn't responding" in str(t).lower() or "无响应" in str(t) for t in item.get("ui_texts_sample", []))
     ]
     valid_count = sum(1 for item in manifest if item["valid_png"])
     total_leaks = sum(len(item.get("ui_leaks", [])) for item in manifest)

@@ -64,10 +64,13 @@ import java.net.NetworkInterface;
 import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.net.URLConnection;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Objects;
 import java.util.TimeZone;
@@ -418,6 +421,137 @@ public class ConnectionsManager extends BaseController {
         return sendRequest(object, onComplete, null, onQuickAck, onWriteToSocket, flags, datacenterId, connectionType, immediate);
     }
 
+    // FDB Round 23: Pure-Java concurrency window for ConnectionTypeGeneric so native tgnet
+    // (which batches by 3 KiB byte size without an item-count cap) can never emit a TL_msg_container
+    // exceeding the server's maxContainerMessages=64 anti-DDoS limit during cold-start login bursts.
+    private static final int MAX_IN_FLIGHT_GENERIC_NORMAL = 30;
+    private static final int MAX_IN_FLIGHT_GENERIC_PRIORITY = 44;
+
+    private final Object genericPacerLock = new Object();
+    private final HashSet<Integer> inFlightGenericTokens = new HashSet<>();
+    private final ArrayDeque<PendingGenericRequest> pendingGenericHighQueue = new ArrayDeque<>();
+    private final ArrayDeque<PendingGenericRequest> pendingGenericNormalQueue = new ArrayDeque<>();
+    private final HashMap<Integer, Integer> pendingRequestGuids = new HashMap<>();
+    private boolean genericDrainScheduled;
+
+    private static final class PendingGenericRequest {
+        final TLObject object;
+        final RequestDelegate onComplete;
+        final RequestDelegateTimestamp onCompleteTimestamp;
+        final QuickAckDelegate onQuickAck;
+        final WriteToSocketDelegate onWriteToSocket;
+        final int flags;
+        final int datacenterId;
+        final int connectionType;
+        final boolean immediate;
+        final int requestToken;
+        final boolean highPriority;
+        Runnable onCancelled;
+
+        PendingGenericRequest(TLObject object, RequestDelegate onComplete, RequestDelegateTimestamp onCompleteTimestamp, QuickAckDelegate onQuickAck, WriteToSocketDelegate onWriteToSocket, int flags, int datacenterId, int connectionType, boolean immediate, int requestToken, boolean highPriority) {
+            this.object = object;
+            this.onComplete = onComplete;
+            this.onCompleteTimestamp = onCompleteTimestamp;
+            this.onQuickAck = onQuickAck;
+            this.onWriteToSocket = onWriteToSocket;
+            this.flags = flags;
+            this.datacenterId = datacenterId;
+            this.connectionType = connectionType;
+            this.immediate = immediate;
+            this.requestToken = requestToken;
+            this.highPriority = highPriority;
+        }
+    }
+
+    private static boolean isGenericConnectionType(int connectionType) {
+        return (connectionType & 0x0000ffff) == ConnectionTypeGeneric;
+    }
+
+    private static boolean isHighPriorityGenericRequest(TLObject object, int flags) {
+        if ((flags & RequestFlagWithoutLogin) != 0) {
+            return true;
+        }
+        return object instanceof TLRPC.TL_updates_getState
+                || object instanceof TLRPC.TL_updates_getDifference
+                || object instanceof TLRPC.TL_contacts_resolveUsername
+                || object instanceof TLRPC.TL_messages_getDialogs
+                || object instanceof TLRPC.TL_messages_getPinnedDialogs
+                || object instanceof TLRPC.TL_messages_getHistory
+                || object instanceof TLRPC.TL_messages_sendMessage
+                || object instanceof TLRPC.TL_messages_sendMedia
+                || object instanceof TLRPC.TL_messages_sendMultiMedia
+                || object instanceof TLRPC.TL_messages_readHistory
+                || object instanceof TLRPC.TL_channels_readHistory
+                || object instanceof TLRPC.TL_help_getConfig
+                || object instanceof TLRPC.TL_help_getAppConfig
+                || object instanceof TLRPC.TL_users_getUsers
+                || object instanceof TLRPC.TL_users_getFullUser
+                || object instanceof TLRPC.TL_messages_getFullChat
+                || object instanceof TLRPC.TL_channels_getFullChannel
+                || object instanceof TLRPC.TL_contacts_search;
+    }
+
+    private void onGenericRequestFinished(int requestToken) {
+        boolean shouldScheduleDrain = false;
+        synchronized (genericPacerLock) {
+            pendingRequestGuids.remove(requestToken);
+            if (inFlightGenericTokens.remove(requestToken)) {
+                if (!genericDrainScheduled && (!pendingGenericHighQueue.isEmpty() || !pendingGenericNormalQueue.isEmpty())) {
+                    genericDrainScheduled = true;
+                    shouldScheduleDrain = true;
+                }
+            }
+        }
+        if (shouldScheduleDrain) {
+            Utilities.stageQueue.postRunnable(this::drainPendingGenericRequests);
+        }
+    }
+
+    private void drainPendingGenericRequests() {
+        while (true) {
+            PendingGenericRequest next = null;
+            synchronized (genericPacerLock) {
+                genericDrainScheduled = false;
+                int inFlight = inFlightGenericTokens.size();
+                if (!pendingGenericHighQueue.isEmpty() && inFlight < MAX_IN_FLIGHT_GENERIC_PRIORITY) {
+                    next = pendingGenericHighQueue.pollFirst();
+                } else if (!pendingGenericNormalQueue.isEmpty() && inFlight < MAX_IN_FLIGHT_GENERIC_NORMAL) {
+                    next = pendingGenericNormalQueue.pollFirst();
+                }
+                if (next != null) {
+                    inFlightGenericTokens.add(next.requestToken);
+                    pendingRequestGuids.remove(next.requestToken);
+                }
+            }
+            if (next == null) {
+                return;
+            }
+            dispatchRequestToNative(next.object, next.onComplete, next.onCompleteTimestamp, next.onQuickAck, next.onWriteToSocket, next.flags, next.datacenterId, next.connectionType, next.immediate, next.requestToken, true);
+        }
+    }
+
+    private PendingGenericRequest removePendingGenericRequestLocked(int token) {
+        Iterator<PendingGenericRequest> it = pendingGenericHighQueue.iterator();
+        while (it.hasNext()) {
+            PendingGenericRequest req = it.next();
+            if (req.requestToken == token) {
+                it.remove();
+                pendingRequestGuids.remove(token);
+                return req;
+            }
+        }
+        it = pendingGenericNormalQueue.iterator();
+        while (it.hasNext()) {
+            PendingGenericRequest req = it.next();
+            if (req.requestToken == token) {
+                it.remove();
+                pendingRequestGuids.remove(token);
+                return req;
+            }
+        }
+        return null;
+    }
+
     public int sendRequestSync(final TLObject object, final RequestDelegate onComplete, final QuickAckDelegate onQuickAck, final WriteToSocketDelegate onWriteToSocket, final int flags, final int datacenterId, final int connectionType, final boolean immediate) {
         final int requestToken = lastRequestToken.getAndIncrement();
         sendRequestInternal(object, onComplete, null, onQuickAck, onWriteToSocket, flags, datacenterId, connectionType, immediate, requestToken);
@@ -433,9 +567,39 @@ public class ConnectionsManager extends BaseController {
     }
 
     private void sendRequestInternal(TLObject object, RequestDelegate onComplete, RequestDelegateTimestamp onCompleteTimestamp, QuickAckDelegate onQuickAck, WriteToSocketDelegate onWriteToSocket, int flags, int datacenterId, int connectionType, boolean immediate, int requestToken) {
+        final boolean generic = isGenericConnectionType(connectionType);
+        if (generic) {
+            final boolean highPriority = isHighPriorityGenericRequest(object, flags);
+            synchronized (genericPacerLock) {
+                int inFlight = inFlightGenericTokens.size();
+                boolean canDispatchNow = highPriority
+                        ? (pendingGenericHighQueue.isEmpty() && inFlight < MAX_IN_FLIGHT_GENERIC_PRIORITY)
+                        : (pendingGenericHighQueue.isEmpty() && pendingGenericNormalQueue.isEmpty() && inFlight < MAX_IN_FLIGHT_GENERIC_NORMAL);
+                if (!canDispatchNow) {
+                    PendingGenericRequest pending = new PendingGenericRequest(object, onComplete, onCompleteTimestamp, onQuickAck, onWriteToSocket, flags, datacenterId, connectionType, immediate, requestToken, highPriority);
+                    if (highPriority) {
+                        pendingGenericHighQueue.addLast(pending);
+                    } else {
+                        pendingGenericNormalQueue.addLast(pending);
+                    }
+                    return;
+                }
+                inFlightGenericTokens.add(requestToken);
+                pendingRequestGuids.remove(requestToken);
+            }
+        } else {
+            synchronized (genericPacerLock) {
+                pendingRequestGuids.remove(requestToken);
+            }
+        }
+        dispatchRequestToNative(object, onComplete, onCompleteTimestamp, onQuickAck, onWriteToSocket, flags, datacenterId, connectionType, immediate, requestToken, generic);
+    }
+
+    private void dispatchRequestToNative(TLObject object, RequestDelegate onComplete, RequestDelegateTimestamp onCompleteTimestamp, QuickAckDelegate onQuickAck, WriteToSocketDelegate onWriteToSocket, int flags, int datacenterId, int connectionType, boolean immediate, int requestToken, boolean trackedGeneric) {
         if (BuildVars.LOGS_ENABLED) {
             FileLog.d("send request " + object + " with token = " + requestToken);
         }
+        boolean nativeSubmitted = false;
         try {
             NativeByteBuffer buffer = new NativeByteBuffer(object.getObjectSize());
             object.serializeToStream(buffer);
@@ -464,7 +628,10 @@ public class ConnectionsManager extends BaseController {
                                 throw e2;
                             }
                             FileLog.fatal(e2);
-                            return;
+                            error = new TLRPC.TL_error();
+                            error.code = -1000;
+                            error.text = "TL_DESERIALIZE_ERROR";
+                            resp = null;
                         }
                     } else if (errorText != null) {
                         error = new TLRPC.TL_error();
@@ -526,8 +693,14 @@ public class ConnectionsManager extends BaseController {
                 }
             }
             native_sendRequest(currentAccount, buffer.address, flags, datacenterId, connectionType, immediate, requestToken, downloadSize);
+            nativeSubmitted = true;
         } catch (Exception e) {
             FileLog.e(e);
+        } finally {
+            if (trackedGeneric && !nativeSubmitted) {
+                requestCallbacks.remove(requestToken);
+                onGenericRequestFinished(requestToken);
+            }
         }
     }
 
@@ -577,6 +750,7 @@ public class ConnectionsManager extends BaseController {
             connectionsManager.requestCallbacks.remove(requestToken);
 //            FileLog.d("{rc} onRequestClear(" + currentAccount + ", " + requestToken + ", " + cancelled + "): " + connectionsManager.requestCallbacks.size() + " requests' callbacks");
         }
+        connectionsManager.onGenericRequestFinished(requestToken);
     }
 
     public static void onRequestComplete(int currentAccount, int requestToken, long response, int errorCode, String errorText, int networkType, long timestamp, long requestMsgId, int dcId) {
@@ -584,6 +758,7 @@ public class ConnectionsManager extends BaseController {
         if (connectionsManager == null) return;
         RequestCallbacks callbacks = connectionsManager.requestCallbacks.get(requestToken);
         connectionsManager.requestCallbacks.remove(requestToken);
+        connectionsManager.onGenericRequestFinished(requestToken);
         if (callbacks != null) {
             if (callbacks.onComplete != null) {
                 callbacks.onComplete.run(response, errorCode, errorText, networkType, timestamp, requestMsgId, dcId);
@@ -628,6 +803,19 @@ public class ConnectionsManager extends BaseController {
 
     public void cancelRequest(int token, boolean notifyServer, Runnable onCancelled) {
         Utilities.stageQueue.postRunnable(() -> {
+            PendingGenericRequest removed;
+            synchronized (genericPacerLock) {
+                removed = removePendingGenericRequestLocked(token);
+            }
+            if (removed != null) {
+                if (removed.object != null) {
+                    removed.object.freeResources();
+                }
+                if (onCancelled != null) {
+                    onCancelled.run();
+                }
+                return;
+            }
             if (onCancelled != null) {
                 listenCancel(token, () -> {
                     Utilities.stageQueue.postRunnable(onCancelled);
@@ -638,11 +826,88 @@ public class ConnectionsManager extends BaseController {
     }
 
     public void cleanup(boolean resetKeys) {
+        ArrayList<PendingGenericRequest> dropped = new ArrayList<>();
+        synchronized (genericPacerLock) {
+            Iterator<PendingGenericRequest> it = pendingGenericHighQueue.iterator();
+            while (it.hasNext()) {
+                PendingGenericRequest req = it.next();
+                if ((req.flags & RequestFlagWithoutLogin) == 0) {
+                    it.remove();
+                    pendingRequestGuids.remove(req.requestToken);
+                    dropped.add(req);
+                }
+            }
+            it = pendingGenericNormalQueue.iterator();
+            while (it.hasNext()) {
+                PendingGenericRequest req = it.next();
+                if ((req.flags & RequestFlagWithoutLogin) == 0) {
+                    it.remove();
+                    pendingRequestGuids.remove(req.requestToken);
+                    dropped.add(req);
+                }
+            }
+        }
+        if (!dropped.isEmpty()) {
+            Utilities.stageQueue.postRunnable(() -> {
+                for (int i = 0; i < dropped.size(); i++) {
+                    PendingGenericRequest req = dropped.get(i);
+                    if (req.object != null) {
+                        req.object.freeResources();
+                    }
+                    TLRPC.TL_error err = new TLRPC.TL_error();
+                    err.code = -1000;
+                    err.text = "";
+                    if (req.onComplete != null) {
+                        req.onComplete.run(null, err);
+                    } else if (req.onCompleteTimestamp != null) {
+                        req.onCompleteTimestamp.run(null, err, 0L);
+                    }
+                }
+            });
+        }
         native_cleanUp(currentAccount, resetKeys);
     }
 
     public void cancelRequestsForGuid(int guid) {
         Utilities.stageQueue.postRunnable(() -> {
+            ArrayList<PendingGenericRequest> removed = new ArrayList<>();
+            synchronized (genericPacerLock) {
+                Iterator<PendingGenericRequest> it = pendingGenericHighQueue.iterator();
+                while (it.hasNext()) {
+                    PendingGenericRequest req = it.next();
+                    Integer bound = pendingRequestGuids.get(req.requestToken);
+                    if (bound != null && bound == guid) {
+                        it.remove();
+                        pendingRequestGuids.remove(req.requestToken);
+                        removed.add(req);
+                    }
+                }
+                it = pendingGenericNormalQueue.iterator();
+                while (it.hasNext()) {
+                    PendingGenericRequest req = it.next();
+                    Integer bound = pendingRequestGuids.get(req.requestToken);
+                    if (bound != null && bound == guid) {
+                        it.remove();
+                        pendingRequestGuids.remove(req.requestToken);
+                        removed.add(req);
+                    }
+                }
+                Iterator<HashMap.Entry<Integer, Integer>> git = pendingRequestGuids.entrySet().iterator();
+                while (git.hasNext()) {
+                    if (git.next().getValue() == guid) {
+                        git.remove();
+                    }
+                }
+            }
+            for (int i = 0; i < removed.size(); i++) {
+                PendingGenericRequest req = removed.get(i);
+                if (req.object != null) {
+                    req.object.freeResources();
+                }
+                if (req.onCancelled != null) {
+                    req.onCancelled.run();
+                }
+            }
             native_cancelRequestsForGuid(currentAccount, guid);
         });
     }
@@ -650,6 +915,9 @@ public class ConnectionsManager extends BaseController {
     public void bindRequestToGuid(int requestToken, int guid) {
         if (guid == 0) {
             return;
+        }
+        synchronized (genericPacerLock) {
+            pendingRequestGuids.put(requestToken, guid);
         }
         native_bindRequestToGuid(currentAccount, requestToken, guid);
     }
