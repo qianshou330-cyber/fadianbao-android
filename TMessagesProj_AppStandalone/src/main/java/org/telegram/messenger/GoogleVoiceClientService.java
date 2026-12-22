@@ -8,14 +8,27 @@
 
 package org.telegram.messenger;
 
+import android.app.Service;
 import android.content.Intent;
 import android.os.Bundle;
+import android.os.IBinder;
 
-import com.google.android.search.verification.client.SearchActionVerificationClientService;
+import androidx.annotation.Nullable;
 
-public class GoogleVoiceClientService extends SearchActionVerificationClientService {
+public class GoogleVoiceClientService extends Service {
+
+    @Nullable
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
 
     @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        stopSelf(startId);
+        return START_NOT_STICKY;
+    }
+
     public void performAction(Intent intent, boolean isVerified, Bundle options) {
         AndroidUtilities.googleVoiceClientService_performAction(intent, isVerified, options);
     }

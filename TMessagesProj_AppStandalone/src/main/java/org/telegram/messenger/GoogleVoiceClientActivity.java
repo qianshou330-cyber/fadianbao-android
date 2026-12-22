@@ -8,12 +8,14 @@
 
 package org.telegram.messenger;
 
-import com.google.android.search.verification.client.SearchActionVerificationClientActivity;
-import com.google.android.search.verification.client.SearchActionVerificationClientService;
+import android.app.Activity;
+import android.os.Bundle;
 
-public class GoogleVoiceClientActivity extends SearchActionVerificationClientActivity {
+public class GoogleVoiceClientActivity extends Activity {
 
-    public Class<? extends SearchActionVerificationClientService> getServiceClass() {
-        return GoogleVoiceClientService.class;
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        finish();
     }
 }

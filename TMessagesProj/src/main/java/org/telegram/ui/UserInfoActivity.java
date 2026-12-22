@@ -92,6 +92,7 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
         getNotificationCenter().addWeakObserver(this, NotificationCenter.privacyRulesUpdated);
         getNotificationCenter().addWeakObserver(this, NotificationCenter.updateInterfaces);
         getNotificationCenter().addWeakObserver(this, NotificationCenter.updatedChatbot);
+        getNotificationCenter().addWeakObserver(this, NotificationCenter.fdbFlagsUpdated);
         getContactsController().loadPrivacySettings();
         BusinessChatbotController.getInstance(currentAccount).load(null);
         return super.onFragmentCreate();
@@ -103,6 +104,7 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
         getNotificationCenter().removeObserver(this, NotificationCenter.privacyRulesUpdated);
         getNotificationCenter().removeObserver(this, NotificationCenter.updateInterfaces);
         getNotificationCenter().removeObserver(this, NotificationCenter.updatedChatbot);
+        getNotificationCenter().removeObserver(this, NotificationCenter.fdbFlagsUpdated);
         super.onFragmentDestroy();
         if (!wasSaved) {
             processDone(false);
@@ -534,6 +536,10 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
             final TL_account.connectedBots bots = BusinessChatbotController.getInstance(currentAccount).getValue();
             this.bots = bots != null && bots.connected_bots != null ? bots.connected_bots : new ArrayList<>();
             if (listView != null) {
+                listView.adapter.update(true);
+            }
+        } else if (id == NotificationCenter.fdbFlagsUpdated) {
+            if (listView != null && listView.adapter != null) {
                 listView.adapter.update(true);
             }
         }

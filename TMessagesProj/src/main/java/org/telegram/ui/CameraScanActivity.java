@@ -53,9 +53,6 @@ import androidx.dynamicanimation.animation.FloatValueHolder;
 import androidx.dynamicanimation.animation.SpringAnimation;
 import androidx.dynamicanimation.animation.SpringForce;
 
-import com.google.android.gms.vision.Frame;
-import com.google.android.gms.vision.barcode.Barcode;
-import com.google.android.gms.vision.barcode.BarcodeDetector;
 import com.google.zxing.BinaryBitmap;
 import com.google.zxing.LuminanceSource;
 import com.google.zxing.PlanarYUVLuminanceSource;
@@ -151,7 +148,6 @@ public class CameraScanActivity extends BaseFragment implements NotificationCent
     private boolean qrLoaded = false;
 
     private QRCodeReader qrReader = null;
-    private BarcodeDetector visionQrReader = null;
 
     private boolean needGalleryButton;
 
@@ -261,12 +257,6 @@ public class CameraScanActivity extends BaseFragment implements NotificationCent
         if (isQr()) {
             Utilities.globalQueue.postRunnable(() -> {
                 qrReader = new QRCodeReader();
-                try {
-                    visionQrReader = new BarcodeDetector.Builder(ApplicationLoader.applicationContext).setBarcodeFormats(Barcode.QR_CODE).build();
-                } catch (Throwable t) {
-                    FileLog.e(t);
-                    visionQrReader = null;
-                }
             });
         }
 
@@ -297,13 +287,6 @@ public class CameraScanActivity extends BaseFragment implements NotificationCent
         if (portraitRequest != null) {
             portraitRequest.release();
             portraitRequest = null;
-        }
-        if (visionQrReader != null) {
-            try {
-                visionQrReader.release();
-            } catch (Throwable ignored) {
-            }
-            visionQrReader = null;
         }
     }
 
@@ -1338,109 +1321,6 @@ public class CameraScanActivity extends BaseFragment implements NotificationCent
             RectF bounds = new RectF();
             PointF[] cornerPoints = null;
             int width = 1, height = 1;
-            if (visionQrReader != null) {
-                try {
-                    if (visionQrReader.isOperational()) {
-                        Frame frame;
-                        if (bitmap != null) {
-                            frame = new Frame.Builder().setBitmap(bitmap).build();
-                            width = bitmap.getWidth();
-                            height = bitmap.getHeight();
-                        } else {
-                            frame = new Frame.Builder().setImageData(ByteBuffer.wrap(data), size.getWidth(), size.getHeight(), ImageFormat.NV21).build();
-                            width = size.getWidth();
-                            height = size.getHeight();
-                        }
-                        SparseArray<Barcode> codes = visionQrReader.detect(frame);
-                        if (codes != null && codes.size() > 0) {
-                            Barcode code = codes.valueAt(0);
-                            text = code.rawValue;
-                            cornerPoints = toPointF(code.cornerPoints, width, height);
-                            if (code.cornerPoints == null || code.cornerPoints.length == 0) {
-                                bounds = null;
-                            } else {
-                                float minX = Float.MAX_VALUE,
-                                      maxX = Float.MIN_VALUE,
-                                      minY = Float.MAX_VALUE,
-                                      maxY = Float.MIN_VALUE;
-                                for (Point point : code.cornerPoints) {
-                                    minX = Math.min(minX, point.x);
-                                    maxX = Math.max(maxX, point.x);
-                                    minY = Math.min(minY, point.y);
-                                    maxY = Math.max(maxY, point.y);
-                                }
-                                bounds.set(minX, minY, maxX, maxY);
-                            }
-                        } else if (bitmap != null) {
-                            Bitmap inverted = null;
-                            Bitmap monochrome = null;
-                            try {
-                                inverted = invert(bitmap);
-                                frame = new Frame.Builder().setBitmap(inverted).build();
-                                width = inverted.getWidth();
-                                height = inverted.getHeight();
-                                codes = visionQrReader.detect(frame);
-                                if (codes != null && codes.size() > 0) {
-                                    Barcode code = codes.valueAt(0);
-                                    text = code.rawValue;
-                                    cornerPoints = toPointF(code.cornerPoints, width, height);
-                                    if (code.cornerPoints == null || code.cornerPoints.length == 0) {
-                                        bounds = null;
-                                    } else {
-                                        float minX = Float.MAX_VALUE,
-                                                maxX = Float.MIN_VALUE,
-                                                minY = Float.MAX_VALUE,
-                                                maxY = Float.MIN_VALUE;
-                                        for (Point point : code.cornerPoints) {
-                                            minX = Math.min(minX, point.x);
-                                            maxX = Math.max(maxX, point.x);
-                                            minY = Math.min(minY, point.y);
-                                            maxY = Math.max(maxY, point.y);
-                                        }
-                                        bounds.set(minX, minY, maxX, maxY);
-                                    }
-                                } else {
-                                    width = inverted.getWidth();
-                                    height = inverted.getHeight();
-                                    monochrome = monochrome(inverted, 90);
-                                    frame = new Frame.Builder().setBitmap(monochrome).build();
-                                    codes = visionQrReader.detect(frame);
-                                    if (codes != null && codes.size() > 0) {
-                                        Barcode code = codes.valueAt(0);
-                                        text = code.rawValue;
-                                        cornerPoints = toPointF(code.cornerPoints, width, height);
-                                        if (code.cornerPoints == null || code.cornerPoints.length == 0) {
-                                            bounds = null;
-                                        } else {
-                                            float minX = Float.MAX_VALUE,
-                                                    maxX = Float.MIN_VALUE,
-                                                    minY = Float.MAX_VALUE,
-                                                    maxY = Float.MIN_VALUE;
-                                            for (Point point : code.cornerPoints) {
-                                                minX = Math.min(minX, point.x);
-                                                maxX = Math.max(maxX, point.x);
-                                                minY = Math.min(minY, point.y);
-                                                maxY = Math.max(maxY, point.y);
-                                            }
-                                            bounds.set(minX, minY, maxX, maxY);
-                                        }
-                                    }
-                                }
-                            } finally {
-                                if (monochrome != null && !monochrome.isRecycled()) {
-                                    monochrome.recycle();
-                                }
-                                if (inverted != null && !inverted.isRecycled()) {
-                                    inverted.recycle();
-                                }
-                            }
-                        }
-                    }
-                } catch (Throwable t) {
-                    FileLog.e(t);
-                    text = null;
-                }
-            }
             if (TextUtils.isEmpty(text)) {
                 if (qrReader == null) {
                     qrReader = new QRCodeReader();

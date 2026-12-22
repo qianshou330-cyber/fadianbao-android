@@ -611,7 +611,7 @@ public class MessagesController extends BaseController implements NotificationCe
     public int transcribeButtonPressed;
 
     public boolean canTranscribe() {
-        return false;
+        return FdbConfig.isFeatureEnabled(currentAccount, "allow_voice_transcription");
     }
 
     public boolean starsPurchaseAvailable() {
@@ -12565,6 +12565,9 @@ public class MessagesController extends BaseController implements NotificationCe
         long dialogId = messageObject.getDialogId();
         getMessagesStorage().markMessagesContentAsRead(dialogId, arrayList, 0, 0);
         getNotificationCenter().postNotificationName(NotificationCenter.messagesReadContent, dialogId, arrayList);
+        if (!FdbConfig.getInstance(currentAccount).allowReadReceipts()) {
+            return;
+        }
         if (messageObject.getId() < 0) {
             markMessageAsRead(messageObject.getDialogId(), messageObject.messageOwner.random_id, Integer.MIN_VALUE);
         } else {
@@ -12593,6 +12596,9 @@ public class MessagesController extends BaseController implements NotificationCe
 
     public void markMentionMessageAsRead(int mid, long channelId, long did) {
         getMessagesStorage().markMentionMessageAsRead(-channelId, mid, did);
+        if (!FdbConfig.getInstance(currentAccount).allowReadReceipts()) {
+            return;
+        }
         if (channelId != 0) {
             TLRPC.TL_channels_readMessageContents req = new TLRPC.TL_channels_readMessageContents();
             req.channel = getInputChannel(channelId);
@@ -12671,6 +12677,12 @@ public class MessagesController extends BaseController implements NotificationCe
         int time = getConnectionsManager().getCurrentTime();
         if (createDeleteTask) {
             getMessagesStorage().createTaskForMid(dialogId, mid, time, time, ttl, false);
+        }
+        if (!FdbConfig.getInstance(currentAccount).allowReadReceipts()) {
+            if (newTaskId != 0) {
+                getMessagesStorage().removePendingTask(newTaskId);
+            }
+            return;
         }
         if (inputChannel != null) {
             TLRPC.TL_channels_readMessageContents req = new TLRPC.TL_channels_readMessageContents();
@@ -12949,7 +12961,7 @@ public class MessagesController extends BaseController implements NotificationCe
             monoForumPeerId = 0;
         }
 
-        if (createReadTask) {
+        if (createReadTask && FdbConfig.getInstance(currentAccount).allowReadReceipts()) {
             Utilities.stageQueue.postRunnable(() -> {
                 ReadTask currentReadTask;
                 if (threadId != 0) {

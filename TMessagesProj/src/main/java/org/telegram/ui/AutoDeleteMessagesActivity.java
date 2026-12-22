@@ -339,6 +339,10 @@ public class AutoDeleteMessagesActivity extends BaseFragment implements Notifica
         for (int i = 0; i < arrayList.size(); i++) {
             if (arrayList.get(i).isChecked()) {
                 if (arrayList.get(i).time != startFromTtl) {
+                    if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowAutoDelete()) {
+                        org.telegram.messenger.FdbConfig.showRestrictedToast(getParentActivity(), "管理员已关闭自动删除消息功能");
+                        break;
+                    }
                     startFromTtl = arrayList.get(i).time;
                     TLRPC.TL_messages_setDefaultHistoryTTL setDefaultHistoryTTL = new TLRPC.TL_messages_setDefaultHistoryTTL();
                     setDefaultHistoryTTL.period = arrayList.get(i).time * 60;

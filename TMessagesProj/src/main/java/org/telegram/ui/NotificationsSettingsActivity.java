@@ -168,7 +168,18 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
     public boolean onFragmentCreate() {
         MessagesController.getInstance(currentAccount).loadSignUpNotificationsSettings();
         loadExceptions(null);
+        updateRows();
 
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.notificationsSettingsUpdated);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.fdbFlagsUpdated);
+
+        getMessagesController().reloadReactionsNotifySettings();
+
+        return super.onFragmentCreate();
+    }
+
+    private void updateRows() {
+        rowCount = 0;
         if (UserConfig.getActivatedAccountsCount() > 1) {
             accountsSectionRow = rowCount++;
             accountsAllRow = rowCount++;
@@ -179,15 +190,15 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
             accountsInfoRow = -1;
         }
 
+        org.telegram.messenger.FdbConfig fdbCfg = org.telegram.messenger.FdbConfig.getInstance(currentAccount);
         notificationsSectionRow = rowCount++;
         privateRow = rowCount++;
         groupRow = rowCount++;
         channelsRow = rowCount++;
-        storiesRow = rowCount++;
-        reactionsRow = rowCount++;
+        storiesRow = fdbCfg.allowStories() ? rowCount++ : -1;
+        reactionsRow = fdbCfg.allowReactions() ? rowCount++ : -1;
         notificationsSection2Row = rowCount++;
 
-        org.telegram.messenger.FdbConfig fdbCfg = org.telegram.messenger.FdbConfig.getInstance(currentAccount);
         boolean showCallsNotifications = (fdbCfg.isAllowed("allow_voice_call") || fdbCfg.isAllowed("allow_video_call"))
                 && (!fdbCfg.isVoiceCallAdminToMember() || fdbCfg.isAdmin());
         if (showCallsNotifications) {
@@ -239,12 +250,6 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
         resetSectionRow = rowCount++;
         resetNotificationsRow = rowCount++;
         resetNotificationsSectionRow = rowCount++;
-
-        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.notificationsSettingsUpdated);
-
-        getMessagesController().reloadReactionsNotifySettings();
-
-        return super.onFragmentCreate();
     }
 
     public void loadExceptions(Runnable onDone) {
@@ -485,6 +490,7 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
     public void onFragmentDestroy() {
         super.onFragmentDestroy();
         NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.notificationsSettingsUpdated);
+        NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.fdbFlagsUpdated);
     }
 
     @Override
@@ -1039,7 +1045,14 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
         if (id == NotificationCenter.notificationsSettingsUpdated) {
-            adapter.notifyDataSetChanged();
+            if (adapter != null) {
+                adapter.notifyDataSetChanged();
+            }
+        } else if (id == NotificationCenter.fdbFlagsUpdated) {
+            updateRows();
+            if (adapter != null) {
+                adapter.notifyDataSetChanged();
+            }
         }
     }
 

@@ -800,7 +800,7 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
         ttlRow = -1;
         ttlDivideRow = -1;
 
-        if (currentType == 0 && getMessagesController().config.qrLoginCamera.get()) {
+        if (currentType == 0 && getMessagesController().config.qrLoginCamera.get() && org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowQrLogin()) {
             qrCodeRow = rowCount++;
             qrCodeDividerRow = rowCount++;
         }
@@ -1314,6 +1314,13 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
 
             @Override
             public boolean processQr(String link, Runnable onLoadEnd) {
+                if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowQrLogin()) {
+                    org.telegram.messenger.FdbConfig.showRestrictedToast(getParentActivity(), "管理员已关闭扫码登录功能");
+                    if (onLoadEnd != null) {
+                        onLoadEnd.run();
+                    }
+                    return false;
+                }
                 this.response = null;
                 this.error = null;
                 AndroidUtilities.runOnUIThread(() -> {

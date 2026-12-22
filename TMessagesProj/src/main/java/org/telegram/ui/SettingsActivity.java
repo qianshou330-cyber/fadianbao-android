@@ -849,7 +849,9 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
                 && (!fdbCfg.isVoiceCallAdminToMember() || fdbCfg.isAdmin());
         items.add(SettingCell.Factory.of(5, IconBackgroundColors.RED.top, IconBackgroundColors.RED.bottom, R.drawable.settings_sounds, getString(R.string.SettingsNotifications), showCallsInNotifInfo ? getString(R.string.SettingsNotificationsInfo) : "声音、振动与标记"));
         items.add(SettingCell.Factory.of(6, IconBackgroundColors.BLUE_DEEP.top, IconBackgroundColors.BLUE_DEEP.bottom, R.drawable.settings_data, getString(R.string.SettingsData), getString(R.string.SettingsDataInfo)));
-        items.add(SettingCell.Factory.of(7, IconBackgroundColors.BLUE_ALT.top, IconBackgroundColors.BLUE_ALT.bottom, R.drawable.settings_folders, getString(R.string.SettingsFolders), getString(R.string.SettingsFoldersInfo)));
+        if (fdbCfg.allowChatFolders()) {
+            items.add(SettingCell.Factory.of(7, IconBackgroundColors.BLUE_ALT.top, IconBackgroundColors.BLUE_ALT.bottom, R.drawable.settings_folders, getString(R.string.SettingsFolders), getString(R.string.SettingsFoldersInfo)));
+        }
         items.add(SettingCell.Factory.of(8, IconBackgroundColors.CYAN.top, IconBackgroundColors.CYAN.bottom, R.drawable.settings_devices, getString(R.string.SettingsDevices), getString(R.string.SettingsDevicesInfo)));
         items.add(SettingCell.Factory.of(9, IconBackgroundColors.ORANGE_DEEP.top, IconBackgroundColors.ORANGE_DEEP.bottom, R.drawable.settings_power, getString(R.string.SettingsPowerSaving), getString(R.string.SettingsPowerSavingInfo)));
         items.add(SettingCell.Factory.of(10, IconBackgroundColors.PURPLE.top, IconBackgroundColors.PURPLE.bottom, R.drawable.settings_language, getString(R.string.SettingsLanguage), LocaleController.getCurrentLanguageName()));
@@ -952,6 +954,10 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
                 presentSettingFragment(new DataSettingsActivity());
                 break;
             case 7:
+                if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowChatFolders()) {
+                    org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "管理员已关闭聊天分组功能");
+                    break;
+                }
                 presentSettingFragment(new FiltersSetupActivity());
                 break;
             case 8:
@@ -1580,6 +1586,15 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
         AndroidUtilities.runOnUIThread(() -> {
             if (photo != null || video != null || emojiMarkup != null) {
                 if (avatar == null) {
+                    return;
+                }
+                org.telegram.messenger.FdbConfig fdb = org.telegram.messenger.FdbConfig.getInstance(currentAccount);
+                if (!fdb.allowChangeAvatar()) {
+                    org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "管理员已禁止修改头像");
+                    return;
+                }
+                if (video != null && !fdb.allowVideoAvatar()) {
+                    org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "管理员已禁止设置动态视频头像");
                     return;
                 }
                 final TLRPC.TL_photos_uploadProfilePhoto req = new TLRPC.TL_photos_uploadProfilePhoto();

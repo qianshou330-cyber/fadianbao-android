@@ -11072,7 +11072,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 dataRow = rowCount++;
                 liteModeRow = rowCount++;
 //                stickersRow = rowCount++;
-                if (getMessagesController().config.filtersEnabled.get() || !getMessagesController().dialogFilters.isEmpty()) {
+                if (org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowChatFolders() && (getMessagesController().config.filtersEnabled.get() || !getMessagesController().dialogFilters.isEmpty())) {
                     filtersRow = rowCount++;
                 }
                 devicesRow = rowCount++;
@@ -13023,6 +13023,15 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 if (avatar == null) {
                     return;
                 }
+                org.telegram.messenger.FdbConfig fdb = org.telegram.messenger.FdbConfig.getInstance(currentAccount);
+                if (!fdb.allowChangeAvatar()) {
+                    org.telegram.messenger.FdbConfig.showRestrictedToast(getParentActivity(), "管理员已禁止修改头像");
+                    return;
+                }
+                if (video != null && !fdb.allowVideoAvatar()) {
+                    org.telegram.messenger.FdbConfig.showRestrictedToast(getParentActivity(), "管理员已禁止设置动态视频头像");
+                    return;
+                }
                 TLRPC.TL_photos_uploadProfilePhoto req = new TLRPC.TL_photos_uploadProfilePhoto();
                 if (photo != null) {
                     req.file = photo;
@@ -14961,8 +14970,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     new SearchResult(610, getString(R.string.FeaturedEmojiPacks), "featuredStickersHeaderRow", getString(R.string.StickersName), getString(R.string.Emoji), R.drawable.input_smile, () -> f.presentFragment(new StickersActivity(MediaDataController.TYPE_EMOJIPACKS, null))),
                     new SearchResult(611, getString(R.string.DoubleTapSetting), null, getString(R.string.StickersName), R.drawable.msg2_sticker, () -> f.presentFragment(new ReactionsDoubleTapManageActivity())).withLink("fdb://settings/appearance/stickers-and-emoji/emoji/quick-reaction"),
 
-                    new SearchResult(700, getString(R.string.Filters), null, R.drawable.msg2_folder, () -> f.presentFragment(new FiltersSetupActivity())).withLink("fdb://settings/folders"),
-                    new SearchResult(701, getString(R.string.CreateNewFilter), "createFilterRow", getString(R.string.Filters), R.drawable.msg2_folder, () -> f.presentFragment(new FiltersSetupActivity())).withLink("fdb://settings/folders/create"),
+                    org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowChatFolders() ? new SearchResult(700, getString(R.string.Filters), null, R.drawable.msg2_folder, () -> f.presentFragment(new FiltersSetupActivity())).withLink("fdb://settings/folders") : null,
+                    org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowChatFolders() ? new SearchResult(701, getString(R.string.CreateNewFilter), "createFilterRow", getString(R.string.Filters), R.drawable.msg2_folder, () -> f.presentFragment(new FiltersSetupActivity())).withLink("fdb://settings/folders/create") : null,
 
                     isPremiumFeatureAvailable(currentAccount, -1) ? new SearchResult(800, getString(R.string.TelegramPremium), R.drawable.msg_settings_premium, () -> f.presentFragment(new PremiumPreviewFragment("settings"))) : null,
                     isPremiumFeatureAvailable(currentAccount, PremiumPreviewFragment.PREMIUM_FEATURE_LIMITS) ? new SearchResult(801, getString(R.string.PremiumPreviewLimits), getString(R.string.TelegramPremium), R.drawable.msg_settings_premium, () -> f.showDialog(new PremiumFeatureBottomSheet(f, PremiumPreviewFragment.PREMIUM_FEATURE_LIMITS, false).setForceAbout())) : null,

@@ -58,9 +58,9 @@ import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.content.ContextCompat;
 import androidx.core.graphics.ColorUtils;
 import androidx.core.view.ViewCompat;
-import androidx.vectordrawable.graphics.drawable.VectorDrawableCompat;
 import androidx.recyclerview.widget.DefaultItemAnimator;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
@@ -3696,8 +3696,8 @@ public class StarsIntroActivity extends GradientHeaderActivity implements Notifi
     public static <T extends CharSequence> T whiteGram(boolean ton, T cs) {
         if (!ton || !(cs instanceof Spanned)) return cs;
         for (ColoredImageSpan span : ((Spanned) cs).getSpans(0, cs.length(), ColoredImageSpan.class)) {
-            if (span.drawable == null || span.drawable instanceof VectorDrawableCompat) continue;
-            final Drawable white = VectorDrawableCompat.create(ApplicationLoader.applicationContext.getResources(), R.drawable.mini_gram_72_white, null);
+            if (span.drawable == null || span.drawable instanceof android.graphics.drawable.VectorDrawable) continue;
+            final Drawable white = ContextCompat.getDrawable(ApplicationLoader.applicationContext, R.drawable.mini_gram_72_white);
             if (white == null) continue;
             white.setBounds(span.drawable.getBounds());
             span.drawable = white;

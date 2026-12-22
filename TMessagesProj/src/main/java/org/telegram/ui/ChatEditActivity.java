@@ -1231,6 +1231,10 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
             inviteLinksCell = new TextCell(context);
             ThemeBind.selectorBackground(inviteLinksCell, Theme.getSelectorDrawable(false), null, ThemeBind.of(Theme.key_listSelector));
             inviteLinksCell.setOnClickListener(v -> {
+                if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowGroupInviteLink()) {
+                    org.telegram.messenger.FdbConfig.showRestrictedToast(getParentActivity(), "管理员已关闭群组邀请链接功能");
+                    return;
+                }
                 ManageLinksActivity fragment = new ManageLinksActivity(chatId, 0, 0);
                 fragment.setInfo(info, info.exported_invite);
                 presentFragment(fragment);
@@ -2472,11 +2476,13 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
                 }
                 adminCell.setTextAndIcon(getString("ChannelAdministrators", R.string.ChannelAdministrators), R.drawable.msg_admins, true);
             }
-            reactionsCell.setVisibility(ChatObject.canChangeChatInfo(currentChat) ? View.VISIBLE : View.GONE);
+            org.telegram.messenger.FdbConfig fdbEdit = org.telegram.messenger.FdbConfig.getInstance(currentAccount);
+            reactionsCell.setVisibility(ChatObject.canChangeChatInfo(currentChat) && fdbEdit.allowReactions() ? View.VISIBLE : View.GONE);
             updateReactionsCell(animated);
-            if (info == null || !ChatObject.canUserDoAdminAction(currentChat, ChatObject.ACTION_INVITE) || (!isPrivate && currentChat.creator)) {
+            if (info == null || !ChatObject.canUserDoAdminAction(currentChat, ChatObject.ACTION_INVITE) || (!isPrivate && currentChat.creator) || !fdbEdit.allowGroupInviteLink()) {
                 inviteLinksCell.setVisibility(View.GONE);
             } else {
+                inviteLinksCell.setVisibility(View.VISIBLE);
                 if (info.invitesCount > 0) {
                     inviteLinksCell.setTextAndValueAndIcon(getString("InviteLinks", R.string.InviteLinks), Integer.toString(info.invitesCount), R.drawable.msg_link2, true);
                 } else {

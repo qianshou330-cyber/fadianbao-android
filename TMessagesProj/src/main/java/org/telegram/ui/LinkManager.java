@@ -379,7 +379,10 @@ public class LinkManager {
             return true;
         }
         if ("folders".equalsIgnoreCase(first)) { // open_settings = 4;
-
+            if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowChatFolders()) {
+                org.telegram.messenger.FdbConfig.showRestrictedToast(activity, "管理员已关闭聊天分组功能");
+                return true;
+            }
             final FiltersSetupActivity f = new FiltersSetupActivity();
             presentFragment(f);
 
@@ -413,6 +416,9 @@ public class LinkManager {
             return true;
         }
         if ("auto_delete".equalsIgnoreCase(first)) { // open_settings = 11;
+            if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowAutoDelete()) {
+                return true;
+            }
             presentFragment(new AutoDeleteMessagesActivity());
             return true;
         }

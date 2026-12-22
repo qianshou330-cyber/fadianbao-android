@@ -70,7 +70,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * FaDianBao (发电报) centralized enterprise feature flags (49 flags),
+ * FaDianBao (发电报) centralized enterprise feature flags (59 flags),
  * runtime server override (SharedPreferences + async fdb_server.json),
  * anti-DDoS Ed25519 signed route failover, admin 6-digit invite code,
  * screenshot protection, multi-CDN 60s circuit-breaker failover,
@@ -205,6 +205,17 @@ public class FdbConfig {
         m.put("allow_typing_indicator", true);
         m.put("allow_online_presence", true);
         m.put("allow_read_receipts", true);
+        // Extended capabilities v4.0.25 (10)
+        m.put("allow_voice_transcription", false);
+        m.put("allow_mini_apps", true);
+        m.put("allow_message_effects", true);
+        m.put("allow_scheduled_messages", true);
+        m.put("allow_video_avatar", true);
+        m.put("allow_video_notes", true);
+        m.put("allow_dice_games", true);
+        m.put("allow_chat_folders", true);
+        m.put("allow_chat_themes", true);
+        m.put("allow_qr_login", true);
         DEFAULT_FLAGS = Collections.unmodifiableMap(m);
     }
 
@@ -624,6 +635,10 @@ public class FdbConfig {
         }
         Boolean def = DEFAULT_FLAGS.get(key);
         return def == null || def;
+    }
+
+    public static boolean isFeatureEnabled(int currentAccount, String key) {
+        return getInstance(currentAccount).isAllowed(key);
     }
 
     public synchronized boolean isAdmin() {
@@ -1356,6 +1371,18 @@ public class FdbConfig {
     public boolean allowOnlinePresence() { return isAllowed("allow_online_presence"); }
     public boolean allowReadReceipts() { return isAllowed("allow_read_receipts"); }
 
+    // Extended capabilities v4.0.25 (10)
+    public boolean allowVoiceTranscription() { return isAllowed("allow_voice_transcription"); }
+    public boolean allowMiniApps() { return isAllowed("allow_mini_apps"); }
+    public boolean allowMessageEffects() { return isAllowed("allow_message_effects"); }
+    public boolean allowScheduledMessages() { return isAllowed("allow_scheduled_messages"); }
+    public boolean allowVideoAvatar() { return isAllowed("allow_video_avatar"); }
+    public boolean allowVideoNotes() { return isAllowed("allow_video_notes"); }
+    public boolean allowDiceGames() { return isAllowed("allow_dice_games"); }
+    public boolean allowChatFolders() { return isAllowed("allow_chat_folders"); }
+    public boolean allowChatThemes() { return isAllowed("allow_chat_themes"); }
+    public boolean allowQrLogin() { return isAllowed("allow_qr_login"); }
+
     public static void showRestrictedToast(Context context, String message) {
         Context ctx = context != null ? context : ApplicationLoader.applicationContext;
         if (ctx == null) return;
@@ -1946,12 +1973,12 @@ public class FdbConfig {
                         }
                         JSONObject json = new JSONObject(body);
                         JSONObject source = json;
-                        if (!source.has("fdb_login_logo_tgs_url")) {
+                        if (!source.has("fdb_login_logo_tgs_url") && !source.has("allow_user_register") && !source.has("fdb_allow_user_register")) {
                             JSONObject nestedData = json.optJSONObject("data");
                             JSONObject nestedCfg = json.optJSONObject("config");
-                            if (nestedData != null && nestedData.has("fdb_login_logo_tgs_url")) {
+                            if (nestedData != null) {
                                 source = nestedData;
-                            } else if (nestedCfg != null && nestedCfg.has("fdb_login_logo_tgs_url")) {
+                            } else if (nestedCfg != null) {
                                 source = nestedCfg;
                             }
                         }
@@ -1961,6 +1988,7 @@ public class FdbConfig {
                                     : source.optString("fdb_login_logo_tgs_url", "");
                             updateLoginLogoTgsUrl(logoUrl);
                         }
+                        applyPublicRegistrationFlags(source);
                         return;
                     } catch (Throwable ignored) {
                     } finally {
@@ -1973,6 +2001,40 @@ public class FdbConfig {
                 PUBLIC_CONFIG_FETCH_IN_FLIGHT.set(false);
             }
         });
+    }
+
+    private static void applyPublicRegistrationFlags(JSONObject source) {
+        if (source == null) {
+            return;
+        }
+        FdbConfig inst = getInstance(UserConfig.selectedAccount);
+        boolean changed = false;
+        synchronized (inst) {
+            if (source.has("fdb_allow_user_register") && !source.isNull("fdb_allow_user_register")) {
+                inst.flags.put("allow_user_register", source.optBoolean("fdb_allow_user_register", true));
+                changed = true;
+            } else if (source.has("allow_user_register") && !source.isNull("allow_user_register")) {
+                inst.flags.put("allow_user_register", source.optBoolean("allow_user_register", true));
+                changed = true;
+            }
+            if (source.has("fdb_sms_register_enabled") && !source.isNull("fdb_sms_register_enabled")) {
+                inst.smsRegisterEnabled = source.optBoolean("fdb_sms_register_enabled", true);
+                changed = true;
+            } else if (source.has("sms_register_enabled") && !source.isNull("sms_register_enabled")) {
+                inst.smsRegisterEnabled = source.optBoolean("sms_register_enabled", true);
+                changed = true;
+            }
+            if (source.has("fdb_registration_mode") && !source.isNull("fdb_registration_mode")) {
+                inst.registrationMode = source.optString("fdb_registration_mode", "");
+                changed = true;
+            } else if (source.has("registration_mode") && !source.isNull("registration_mode")) {
+                inst.registrationMode = source.optString("registration_mode", "");
+                changed = true;
+            }
+        }
+        if (changed) {
+            notifyListeners(inst.currentAccount);
+        }
     }
 
     private static String readBoundedUtf8Body(InputStream is, int maxBytes) throws java.io.IOException {

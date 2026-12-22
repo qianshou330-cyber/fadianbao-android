@@ -765,14 +765,18 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
         } else if (currentType == THEME_TYPE_BASIC) {
             textSizeHeaderRow = rowCount++;
             textSizeRow = rowCount++;
-            backgroundRow = rowCount++;
+            boolean fdbAllowThemes = org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowChatThemes();
+            if (fdbAllowThemes) {
+                backgroundRow = rowCount++;
+            }
             // FaDianBao: Premium-only name/profile color picker hidden.
             changeUserColor = -1;
             newThemeInfoRow = rowCount++;
-            themeHeaderRow = rowCount++;
-
-            themeListRow2 = rowCount++;
-            themeInfoRow = rowCount++;
+            if (fdbAllowThemes) {
+                themeHeaderRow = rowCount++;
+                themeListRow2 = rowCount++;
+                themeInfoRow = rowCount++;
+            }
 
             bubbleRadiusHeaderRow = rowCount++;
             bubbleRadiusRow = rowCount++;
@@ -1236,6 +1240,10 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
                     ((TextCheckCell) view).setChecked(!animations);
                 }
             } else if (position == backgroundRow) {
+                if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowChatThemes()) {
+                    org.telegram.messenger.FdbConfig.showRestrictedToast(getParentActivity(), "管理员已关闭聊天背景与主题设置");
+                    return;
+                }
                 presentFragment(new WallpapersListActivity(WallpapersListActivity.TYPE_ALL));
             } else if (position == changeUserColor) {
                 presentFragment(new PeerColorActivity(0).setOnApplied(this));

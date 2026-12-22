@@ -1434,13 +1434,13 @@ def main() -> int:
         swipe_up(w, h, wait=0.9)
         swipe_up(w, h, wait=0.9)
         swipe_up(w, h, wait=0.9)
-        footer_root = shot("about_version_footer", "设置底部：发电报 Android 版 v4.0.24（含检查更新 / 导出脱敏诊断日志 / 隐私政策）")
+        footer_root = shot("about_version_footer", "设置底部：发电报 Android 版 v4.0.25（含检查更新 / 导出脱敏诊断日志 / 隐私政策）")
         footer_texts = collect_texts(footer_root)
         if any(k in footer_texts for k in ("使用账号密码登录", "请输入手机号", "下一步")):
             raise RuntimeError(f"P0 REGRESSION: about_version_footer dropped to login screen! texts={footer_texts[:12]}")
         if not tap_text(["检查发电报版本更新"], wait=2.4, root=footer_root):
             tap(int(w * 0.50), int(h * 0.78), wait=2.4)
-        shot("update_check", "点击检查更新后的结果提示（HTTPS 链路正常返回当前版本已是最新 v4.0.24）", dump=False)
+        shot("update_check", "点击检查更新后的结果提示（HTTPS 链路正常返回当前版本已是最新 v4.0.25）", dump=False)
         back_to_chat_list()
 
     # ── C. Admin account ───────────────────────────────────────────────────

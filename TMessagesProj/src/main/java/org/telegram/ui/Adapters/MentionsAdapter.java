@@ -1307,7 +1307,8 @@ public class MentionsAdapter extends RecyclerListView.SelectionAdapter implement
                 threadId = 0;
             }
             TLRPC.User me = UserConfig.getInstance(currentAccount).getCurrentUser();
-            if (chat != null && info != null && info.participants != null && (!ChatObject.isChannel(chat) || chat.megagroup)) {
+            if (chat != null && info != null && info.participants != null && (!ChatObject.isChannel(chat) || chat.megagroup)
+                    && org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowViewGroupMembers()) {
                 for (int a = -2; a < info.participants.participants.size(); a++) {
                     String username;
                     String firstName;
@@ -1474,6 +1475,9 @@ public class MentionsAdapter extends RecyclerListView.SelectionAdapter implement
                     @Override
                     public void run() {
                         if (searchGlobalRunnable != this) {
+                            return;
+                        }
+                        if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowViewGroupMembers()) {
                             return;
                         }
                         TLRPC.TL_channels_getParticipants req = new TLRPC.TL_channels_getParticipants();

@@ -1873,6 +1873,10 @@ public class StoriesController {
         if (storyItem == null) {
             return;
         }
+        if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowReactions()) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(null, "管理员已关闭消息回应功能");
+            return;
+        }
         TL_stories.TL_stories_sendReaction req = new TL_stories.TL_stories_sendReaction();
         req.story_id = storyItem.id;
         req.peer = MessagesController.getInstance(currentAccount).getInputPeer(dialogId);

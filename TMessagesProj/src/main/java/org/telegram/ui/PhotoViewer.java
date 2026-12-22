@@ -151,10 +151,6 @@ import androidx.media3.common.Format;
 import androidx.media3.exoplayer.analytics.AnalyticsListener;
 import androidx.media3.exoplayer.video.VideoFrameMetadataListener;
 import androidx.media3.common.VideoSize;
-import com.google.android.gms.cast.framework.CastContext;
-import com.google.android.gms.vision.Frame;
-import com.google.android.gms.vision.face.Face;
-import com.google.android.gms.vision.face.FaceDetector;
 import org.telegram.messenger.AccountInstance;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.AnimationNotificationsLocker;
@@ -4218,6 +4214,32 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
     @SuppressWarnings("unchecked")
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
+        if (id == NotificationCenter.fdbFlagsUpdated) {
+            org.telegram.messenger.FdbConfig fdbLive = org.telegram.messenger.FdbConfig.getInstance(currentAccount);
+            if (windowView != null && windowView.getParent() != null && parentActivity != null && windowLayoutParams != null) {
+                boolean secure = fdbLive.shouldBlockScreenshots()
+                    || (currentMessageObject != null && (MessagesController.getInstance(currentAccount).isPeerNoForwards(currentMessageObject.getDialogId())
+                        || (currentMessageObject.messageOwner != null && currentMessageObject.messageOwner.noforwards)));
+                int oldFlags = windowLayoutParams.flags;
+                if (secure) {
+                    windowLayoutParams.flags |= WindowManager.LayoutParams.FLAG_SECURE;
+                } else {
+                    windowLayoutParams.flags &= ~WindowManager.LayoutParams.FLAG_SECURE;
+                }
+                if (oldFlags != windowLayoutParams.flags) {
+                    try {
+                        WindowManager wm = (WindowManager) parentActivity.getSystemService(Context.WINDOW_SERVICE);
+                        wm.updateViewLayout(windowView, windowLayoutParams);
+                    } catch (Throwable ignore) {
+                    }
+                }
+            }
+            if (sendItem != null && currentMessageObject != null) {
+                boolean noforwards = currentMessageObject.messageOwner != null && currentMessageObject.messageOwner.noforwards;
+                setItemVisible(sendItem, !noforwards && fdbLive.isForwardAllowed(), false);
+            }
+            return;
+        }
         if (id == NotificationCenter.fileLoadFailed) {
             String location = (String) args[0];
             for (int a = 0; a < 3; a++) {
@@ -5961,13 +5983,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                 }
             }
         };
-        boolean castAvailable = true;
-        try {
-            castItemButton.setRouteSelector(CastContext.getSharedInstance(activityContext).getMergedSelector());
-        } catch (Exception e) {
-            FileLog.e(e);
-            castAvailable = false;
-        }
+        boolean castAvailable = false;
         castItemButton.setVisibility(View.INVISIBLE);
         if (castAvailable) {
             castItem = videoItem.addSubItem(gallery_menu_chromecast, R.drawable.menu_video_chromecast, getString(R.string.VideoPlayerChromecast));
@@ -7606,8 +7622,9 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                 }
             }
 
-            final boolean showSendAsFile = !canEdit && !captionEdit.hasTimer() && (placeProvider == null || placeProvider.canSendAsFile()) && !hasVideoEditsLostAsDocument();
-            final boolean showSchedule = !canEdit && canScheduleMessage && !hasTtl;
+            final org.telegram.messenger.FdbConfig fdbPv = org.telegram.messenger.FdbConfig.getInstance(currentAccount);
+            final boolean showSendAsFile = fdbPv.allowSendOriginalImage() && !canEdit && !captionEdit.hasTimer() && (placeProvider == null || placeProvider.canSendAsFile()) && !hasVideoEditsLostAsDocument();
+            final boolean showSchedule = fdbPv.allowScheduledMessages() && !canEdit && canScheduleMessage && !hasTtl;
             final boolean showWithoutSound = !(canEdit && canReplace) && !userIsSelf;
             final boolean multipleSelected = placeProvider != null && placeProvider.getSelectedCount() > 1;
 
@@ -11988,43 +12005,12 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         if (key == null || bitmap == null || bitmap.bitmap == null) {
             return;
         }
-        Utilities.globalQueue.postRunnable(() -> {
-            FaceDetector faceDetector = null;
-            try {
-                faceDetector = new FaceDetector.Builder(ApplicationLoader.applicationContext)
-                        .setMode(FaceDetector.FAST_MODE)
-                        .setLandmarkType(FaceDetector.NO_LANDMARKS)
-                        .setTrackingEnabled(false).build();
-                if (faceDetector.isOperational()) {
-                    Frame frame = new Frame.Builder().setBitmap(bitmap.bitmap).setRotation(orientation).build();
-                    SparseArray<Face> faces = faceDetector.detect(frame);
-                    boolean hasFaces = faces != null && faces.size() != 0;
-                    AndroidUtilities.runOnUIThread(() -> {
-                        String imageKey = centerImage.getImageKey();
-                        if (key.equals(imageKey)) {
-                            currentImageHasFace = hasFaces ? 1 : 0;
-                            currentImageFaceKey = key;
-                        }
-                    });
-                } else {
-                    if (BuildVars.LOGS_ENABLED) {
-                        FileLog.e("face detection is not operational");
-                    }
-                    AndroidUtilities.runOnUIThread(() -> {
-                        bitmap.release();
-                        String imageKey = centerImage.getImageKey();
-                        if (key.equals(imageKey)) {
-                            currentImageHasFace = 2;
-                            currentImageFaceKey = key;
-                        }
-                    });
-                }
-            } catch (Exception e) {
-                FileLog.e(e);
-            } finally {
-                if (faceDetector != null) {
-                    faceDetector.release();
-                }
+        AndroidUtilities.runOnUIThread(() -> {
+            bitmap.release();
+            String imageKey = centerImage.getImageKey();
+            if (key.equals(imageKey)) {
+                currentImageHasFace = 0;
+                currentImageFaceKey = key;
             }
         });
     }
@@ -17711,7 +17697,8 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
             .add(NotificationCenter.filePreparingFailed)
             .add(NotificationCenter.fileNewChunkAvailable)
             .add(NotificationCenter.replaceMessagesObjects)
-            .add(NotificationCenter.dialogDeleted);
+            .add(NotificationCenter.dialogDeleted)
+            .add(NotificationCenter.fdbFlagsUpdated);
 
         placeProvider = provider;
         mergeDialogId = mDialogId;

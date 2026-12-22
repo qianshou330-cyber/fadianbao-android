@@ -306,10 +306,18 @@ public abstract class PrivateVideoPreviewDialogNew extends FrameLayout implement
             titles[i] = new VoIpBitmapTextView(context, text);
             titles[i].setContentDescription(text);
             titles[i].setPadding(AndroidUtilities.dp(16), 0, AndroidUtilities.dp(10), 0);
+            if (i == 0 && !org.telegram.messenger.FdbConfig.getInstance(org.telegram.messenger.UserConfig.selectedAccount).allowScreenShare()) {
+                titles[i].setVisibility(GONE);
+                titles[i].setEnabled(false);
+            }
             titlesLayout.addView(titles[i], LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.MATCH_PARENT));
             final int num = i;
             titles[i].setOnClickListener(view -> {
                 if (scrollAnimator != null || view.getAlpha() == 0f) return;
+                if (num == 0 && !org.telegram.messenger.FdbConfig.getInstance(org.telegram.messenger.UserConfig.selectedAccount).allowScreenShare()) {
+                    org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "管理员已关闭屏幕共享功能");
+                    return;
+                }
                 setCurrentPage(num, true);
             });
         }
@@ -409,6 +417,9 @@ public abstract class PrivateVideoPreviewDialogNew extends FrameLayout implement
     private ValueAnimator scrollAnimator;
 
     private void setCurrentPage(int position, boolean animate) {
+        if (position == 0 && !org.telegram.messenger.FdbConfig.getInstance(org.telegram.messenger.UserConfig.selectedAccount).allowScreenShare()) {
+            return;
+        }
         if (strangeCurrentPage == position || realCurrentPage == position) return;
 
         if (animate) {

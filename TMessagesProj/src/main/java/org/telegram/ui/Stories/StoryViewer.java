@@ -1144,6 +1144,7 @@ public class StoryViewer implements NotificationCenter.NotificationCenterDelegat
                     NotificationCenter.getInstance(currentAccount).addWeakObserver(StoryViewer.this, NotificationCenter.articleClosed);
                     NotificationCenter.getInstance(currentAccount).addWeakObserver(StoryViewer.this, NotificationCenter.openArticle);
                     NotificationCenter.getInstance(currentAccount).addWeakObserver(StoryViewer.this, NotificationCenter.storyDeleted);
+                    NotificationCenter.getInstance(currentAccount).addWeakObserver(StoryViewer.this, NotificationCenter.fdbFlagsUpdated);
                 }
 
                 @Override
@@ -1155,6 +1156,7 @@ public class StoryViewer implements NotificationCenter.NotificationCenterDelegat
                     NotificationCenter.getInstance(currentAccount).removeObserver(StoryViewer.this, NotificationCenter.articleClosed);
                     NotificationCenter.getInstance(currentAccount).removeObserver(StoryViewer.this, NotificationCenter.openArticle);
                     NotificationCenter.getInstance(currentAccount).removeObserver(StoryViewer.this, NotificationCenter.storyDeleted);
+                    NotificationCenter.getInstance(currentAccount).removeObserver(StoryViewer.this, NotificationCenter.fdbFlagsUpdated);
                 }
 
                 @Override
@@ -2943,6 +2945,15 @@ public class StoryViewer implements NotificationCenter.NotificationCenterDelegat
 
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
+        if (id == NotificationCenter.fdbFlagsUpdated) {
+            org.telegram.messenger.FdbConfig fdbStory = org.telegram.messenger.FdbConfig.getInstance(currentAccount);
+            if (!fdbStory.allowStories()) {
+                close(false);
+                return;
+            }
+            allowScreenshots(!fdbStory.shouldBlockScreenshots());
+            return;
+        }
         if (id == NotificationCenter.storiesListUpdated) {
             StoriesController.StoriesList list = (StoriesController.StoriesList) args[0];
             if (storiesList == list) {

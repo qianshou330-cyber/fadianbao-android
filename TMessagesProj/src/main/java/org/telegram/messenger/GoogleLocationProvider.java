@@ -3,177 +3,162 @@ package org.telegram.messenger;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.location.Location;
+import android.location.LocationListener;
+import android.location.LocationManager;
 import android.os.Bundle;
 import android.os.Looper;
 
 import androidx.annotation.NonNull;
-import androidx.annotation.Nullable;
 import androidx.core.util.Consumer;
-
-import com.google.android.gms.common.api.ApiException;
-import com.google.android.gms.common.api.GoogleApiClient;
-import com.google.android.gms.location.FusedLocationProviderClient;
-import com.google.android.gms.location.LocationCallback;
-import com.google.android.gms.location.LocationRequest;
-import com.google.android.gms.location.LocationResult;
-import com.google.android.gms.location.LocationServices;
-import com.google.android.gms.location.LocationSettingsRequest;
-import com.google.android.gms.location.LocationSettingsStatusCodes;
-import com.google.android.gms.location.SettingsClient;
 
 import java.util.HashMap;
 
+/**
+ * Pure-Android LocationManager implementation of ILocationServiceProvider
+ * (Google Play Services Location SDK removed in standalone build).
+ */
 @SuppressLint("MissingPermission")
 public class GoogleLocationProvider implements ILocationServiceProvider {
-    private FusedLocationProviderClient locationProviderClient;
-    private SettingsClient settingsClient;
-    // the client removes updates by the callback instance, so keep the one registered for each listener
-    private final HashMap<ILocationListener, LocationCallback> callbacks = new HashMap<>();
+    private LocationManager locationManager;
+    private final HashMap<ILocationListener, LocationListener> listeners = new HashMap<>();
 
     @Override
     public void init(Context context) {
-        locationProviderClient = LocationServices.getFusedLocationProviderClient(context);
-        settingsClient = LocationServices.getSettingsClient(context);
+        if (context != null) {
+            locationManager = (LocationManager) context.getApplicationContext().getSystemService(Context.LOCATION_SERVICE);
+        }
     }
 
     @Override
     public ILocationRequest onCreateLocationRequest() {
-        return new GoogleLocationRequest(LocationRequest.create());
+        return new NativeLocationRequest();
     }
 
     @Override
     public void getLastLocation(Consumer<Location> callback) {
-        locationProviderClient.getLastLocation().addOnCompleteListener(task -> {
-            if (task.getException() != null) {
-                return;
+        if (callback == null) {
+            return;
+        }
+        Location best = null;
+        if (locationManager != null) {
+            try {
+                for (String provider : locationManager.getProviders(true)) {
+                    Location loc = locationManager.getLastKnownLocation(provider);
+                    if (loc != null && (best == null || loc.getTime() > best.getTime())) {
+                        best = loc;
+                    }
+                }
+            } catch (Throwable e) {
+                FileLog.e(e);
             }
-            callback.accept(task.getResult());
-        });
+        }
+        callback.accept(best);
     }
 
     @Override
     public synchronized void requestLocationUpdates(ILocationRequest request, ILocationListener locationListener) {
-        final LocationCallback oldCallback = callbacks.remove(locationListener);
-        if (oldCallback != null) {
-            locationProviderClient.removeLocationUpdates(oldCallback);
+        if (locationManager == null || locationListener == null) {
+            return;
         }
-        final LocationCallback callback = new LocationCallback() {
+        removeLocationUpdates(locationListener);
+        long interval = request instanceof NativeLocationRequest ? ((NativeLocationRequest) request).interval : 5000L;
+        LocationListener androidListener = new LocationListener() {
             @Override
-            public void onLocationResult(@NonNull LocationResult locationResult) {
-                locationListener.onLocationChanged(locationResult.getLastLocation());
+            public void onLocationChanged(@NonNull Location location) {
+                locationListener.onLocationChanged(location);
+            }
+
+            @Override
+            public void onStatusChanged(String provider, int status, Bundle extras) {
+            }
+
+            @Override
+            public void onProviderEnabled(@NonNull String provider) {
+            }
+
+            @Override
+            public void onProviderDisabled(@NonNull String provider) {
             }
         };
-        callbacks.put(locationListener, callback);
-        locationProviderClient.requestLocationUpdates(((GoogleLocationRequest) request).request, callback, Looper.getMainLooper());
+        listeners.put(locationListener, androidListener);
+        try {
+            if (locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, interval, 0f, androidListener, Looper.getMainLooper());
+            }
+            if (locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                locationManager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, interval, 0f, androidListener, Looper.getMainLooper());
+            }
+        } catch (Throwable e) {
+            FileLog.e(e);
+        }
     }
 
     @Override
     public synchronized void removeLocationUpdates(ILocationListener locationListener) {
-        final LocationCallback callback = callbacks.remove(locationListener);
-        if (callback != null) {
-            locationProviderClient.removeLocationUpdates(callback);
+        LocationListener androidListener = listeners.remove(locationListener);
+        if (androidListener != null && locationManager != null) {
+            try {
+                locationManager.removeUpdates(androidListener);
+            } catch (Throwable e) {
+                FileLog.e(e);
+            }
         }
     }
 
     @Override
     public void checkLocationSettings(ILocationRequest request, Consumer<Integer> callback) {
-        LocationSettingsRequest.Builder builder = new LocationSettingsRequest.Builder().addLocationRequest(((GoogleLocationRequest) request).request);
-
-        settingsClient.checkLocationSettings(builder.build()).addOnCompleteListener(task -> {
+        if (callback == null) {
+            return;
+        }
+        boolean enabled = false;
+        if (locationManager != null) {
             try {
-                task.getResult(ApiException.class);
-                callback.accept(STATUS_SUCCESS);
-            } catch (ApiException exception) {
-                switch (exception.getStatusCode()) {
-                    case LocationSettingsStatusCodes.RESOLUTION_REQUIRED:
-                        callback.accept(STATUS_RESOLUTION_REQUIRED);
-                        break;
-                    case LocationSettingsStatusCodes.SETTINGS_CHANGE_UNAVAILABLE:
-                        callback.accept(STATUS_SETTINGS_CHANGE_UNAVAILABLE);
-                        break;
-                }
+                enabled = locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)
+                    || locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER);
+            } catch (Throwable ignore) {
             }
-        });
+        }
+        callback.accept(enabled ? STATUS_SUCCESS : STATUS_SETTINGS_CHANGE_UNAVAILABLE);
     }
 
     @Override
     public IMapApiClient onCreateLocationServicesAPI(Context context, IAPIConnectionCallbacks connectionCallbacks, IAPIOnConnectionFailedListener failedListener) {
-        return new GoogleApiClientImpl(new GoogleApiClient.Builder(ApplicationLoader.applicationContext)
-                .addApi(LocationServices.API)
-                .addConnectionCallbacks(new GoogleApiClient.ConnectionCallbacks() {
-                    @Override
-                    public void onConnected(@Nullable Bundle bundle) {
-                        connectionCallbacks.onConnected(bundle);
-                    }
+        return new IMapApiClient() {
+            @Override
+            public void connect() {
+                if (connectionCallbacks != null) {
+                    connectionCallbacks.onConnected(null);
+                }
+            }
 
-                    @Override
-                    public void onConnectionSuspended(int i) {
-                        connectionCallbacks.onConnectionSuspended(i);
-                    }
-                })
-                .addOnConnectionFailedListener(connectionResult -> failedListener.onConnectionFailed())
-                .build());
+            @Override
+            public void disconnect() {
+            }
+        };
     }
 
     @Override
     public boolean checkServices() {
-        return PushListenerController.GooglePushListenerServiceProvider.INSTANCE.hasServices();
+        return false;
     }
 
-    public final static class GoogleLocationRequest implements ILocationRequest {
-        private LocationRequest request;
-
-        private GoogleLocationRequest(LocationRequest request) {
-            this.request = request;
-        }
+    public final static class NativeLocationRequest implements ILocationRequest {
+        private long interval = 5000L;
 
         @Override
         public void setPriority(int priority) {
-            int outPriority;
-            switch (priority) {
-                default:
-                case PRIORITY_HIGH_ACCURACY:
-                    outPriority = LocationRequest.PRIORITY_HIGH_ACCURACY;
-                    break;
-                case PRIORITY_BALANCED_POWER_ACCURACY:
-                    outPriority = LocationRequest.PRIORITY_BALANCED_POWER_ACCURACY;
-                    break;
-                case PRIORITY_LOW_POWER:
-                    outPriority = LocationRequest.PRIORITY_LOW_POWER;
-                    break;
-                case PRIORITY_NO_POWER:
-                    outPriority = LocationRequest.PRIORITY_NO_POWER;
-                    break;
-            }
-            request.setPriority(outPriority);
         }
 
         @Override
         public void setInterval(long interval) {
-            request.setInterval(interval);
+            this.interval = Math.max(1000L, interval);
         }
 
         @Override
         public void setFastestInterval(long interval) {
-            request.setFastestInterval(interval);
-        }
-    }
-
-    public final static class GoogleApiClientImpl implements IMapApiClient {
-        private GoogleApiClient apiClient;
-
-        private GoogleApiClientImpl(GoogleApiClient apiClient) {
-            this.apiClient = apiClient;
-        }
-
-        @Override
-        public void connect() {
-            apiClient.connect();
-        }
-
-        @Override
-        public void disconnect() {
-            apiClient.disconnect();
+            if (interval > 0 && interval < this.interval) {
+                this.interval = interval;
+            }
         }
     }
 }

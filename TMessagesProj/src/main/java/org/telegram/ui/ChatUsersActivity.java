@@ -567,6 +567,9 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                 }
             }
         } else if (type == TYPE_USERS) {
+            if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowViewGroupMembers()) {
+                return;
+            }
             if (ChatObject.isChannel(currentChat)) {
                 if (!ChatObject.isChannelAndNotMegaGroup(currentChat) && !needOpenSearch) {
                     hideMembersRow = rowCount++;
@@ -624,7 +627,9 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
         super.onFragmentCreate();
         getNotificationCenter().addWeakObserver(this, NotificationCenter.chatInfoDidLoad);
         getNotificationCenter().addWeakObserver(this, NotificationCenter.dialogDeleted);
-        loadChatParticipants(0, 200);
+        if (type != TYPE_USERS || org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowViewGroupMembers()) {
+            loadChatParticipants(0, 200);
+        }
         return true;
     }
 

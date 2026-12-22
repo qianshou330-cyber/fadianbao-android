@@ -2867,6 +2867,15 @@ public class VoIPFragment implements
                             previewDialog = null;
                             VoIPService service = VoIPService.getSharedInstance();
                             windowView.setLockOnScreen(false);
+                            if (apply && screencast && !org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowScreenShare()) {
+                                org.telegram.messenger.FdbConfig.showRestrictedToast(activity, "管理员已关闭屏幕共享功能");
+                                if (service != null) {
+                                    service.setVideoState(false, Instance.VIDEO_STATE_INACTIVE);
+                                }
+                                previousState = currentState;
+                                updateViewState();
+                                return;
+                            }
                             if (apply) {
                                 currentUserIsVideo = true;
                                 if (service != null && !screencast) {

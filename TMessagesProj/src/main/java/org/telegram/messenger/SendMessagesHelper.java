@@ -2264,6 +2264,10 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
             FdbConfig.showRestrictedToast(null, "管理员已禁止转发消息");
             return 0;
         }
+        if (scheduleDate != 0 && !fdb.allowScheduledMessages()) {
+            FdbConfig.showRestrictedToast(null, "管理员已关闭定时发送消息功能");
+            return 0;
+        }
         int sendResult = 0;
         long myId = getUserConfig().getClientUserId();
         if (peer == myId && !fdb.allowSavedMessages()) {
@@ -4547,6 +4551,13 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
             FdbConfig.showRestrictedToast(null, "管理员已关闭快捷回复功能");
             return;
         }
+        if (scheduleDate != 0 && !fdb.allowScheduledMessages()) {
+            FdbConfig.showRestrictedToast(null, "管理员已关闭定时发送消息功能");
+            return;
+        }
+        if (!fdb.allowMessageEffects()) {
+            sendMessageParams.effect_id = 0;
+        }
         if (poll != null && !fdb.allowCreatePoll()) {
             FdbConfig.showRestrictedToast(null, "管理员已关闭发起投票功能");
             return;
@@ -4565,7 +4576,12 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                     FdbConfig.showRestrictedToast(null, "管理员已禁止发送语音消息");
                     return;
                 }
-            } else if (MessageObject.isVideoDocument(document) || MessageObject.isRoundVideoDocument(document)) {
+            } else if (MessageObject.isRoundVideoDocument(document)) {
+                if (!fdb.allowVideoNotes()) {
+                    FdbConfig.showRestrictedToast(null, "管理员已禁止发送视频消息（圆圈视频）");
+                    return;
+                }
+            } else if (MessageObject.isVideoDocument(document)) {
                 if (!fdb.allowSendVideo()) {
                     FdbConfig.showRestrictedToast(null, "管理员已禁止发送视频消息");
                     return;
@@ -4804,6 +4820,10 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                         }
                     }
                     if (canSendStickers && message.length() < 30 && webPage == null && (entities == null || entities.isEmpty()) && getMessagesController().diceEmojies.contains(message.replace("\ufe0f", "")) && encryptedChat == null && scheduleDate == 0) {
+                        if (!fdb.allowDiceGames()) {
+                            FdbConfig.showRestrictedToast(null, "管理员已关闭骰子/小游戏功能");
+                            return;
+                        }
                         final TLRPC.TL_messageMediaDice mediaDice = new TLRPC.TL_messageMediaDice();
                         mediaDice.emoticon = message;
                         mediaDice.value = -1;

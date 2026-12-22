@@ -207,6 +207,7 @@ public class PrivacySettingsActivity extends BaseFragment implements Notificatio
         getNotificationCenter().addWeakObserver(this, NotificationCenter.blockedUsersDidLoad);
         getNotificationCenter().addWeakObserver(this, NotificationCenter.didSetOrRemoveTwoStepPassword);
         getNotificationCenter().addWeakObserver(this, NotificationCenter.didUpdateGlobalAutoDeleteTimer);
+        getNotificationCenter().addWeakObserver(this, NotificationCenter.fdbFlagsUpdated);
 
         getUserConfig().loadGlobalTTl();
 
@@ -239,6 +240,7 @@ public class PrivacySettingsActivity extends BaseFragment implements Notificatio
         getNotificationCenter().removeObserver(this, NotificationCenter.blockedUsersDidLoad);
         getNotificationCenter().removeObserver(this, NotificationCenter.didSetOrRemoveTwoStepPassword);
         getNotificationCenter().removeObserver(this, NotificationCenter.didUpdateGlobalAutoDeleteTimer);
+        getNotificationCenter().removeObserver(this, NotificationCenter.fdbFlagsUpdated);
         boolean save = false;
         if (currentSync != newSync) {
             getUserConfig().syncContacts = newSync;
@@ -710,10 +712,12 @@ public class PrivacySettingsActivity extends BaseFragment implements Notificatio
                 loadPasswordSettings();
                 updateRows();
             }
-        } if (id == NotificationCenter.didUpdateGlobalAutoDeleteTimer) {
-            if (listAdapter != null) {
+        } else if (id == NotificationCenter.didUpdateGlobalAutoDeleteTimer) {
+            if (listAdapter != null && autoDeleteMesages >= 0) {
                 listAdapter.notifyItemChanged(autoDeleteMesages);
             }
+        } else if (id == NotificationCenter.fdbFlagsUpdated) {
+            updateRows();
         }
     }
 
@@ -728,7 +732,7 @@ public class PrivacySettingsActivity extends BaseFragment implements Notificatio
         securitySectionRow = rowCount++;
         // FaDianBao v4.0.13: minimalist hiding aligned with iOS (hide 2FA, voices, noncontacts, self-destruct account, secret chat)
         passwordRow = -1;
-        autoDeleteMesages = rowCount++;
+        autoDeleteMesages = org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowAutoDelete() ? rowCount++ : -1;
         passcodeRow = rowCount++;
         if (getMessagesController().config.settingsDisplayPasskeys.get() && Build.VERSION.SDK_INT >= 28 && BuildVars.SUPPORTS_PASSKEYS) {
             passkeysRow = rowCount++;

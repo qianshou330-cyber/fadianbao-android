@@ -4472,10 +4472,10 @@ public class ChatActivityEnterView extends FrameLayout implements
                     TLRPC.Chat chat = parentFragment == null ? null : parentFragment.getCurrentChat();
                     TLRPC.UserFull userFull = parentFragment == null ? userInfo : parentFragment.getCurrentUserInfo();
                     final org.telegram.messenger.FdbConfig fdb = org.telegram.messenger.FdbConfig.getInstance(currentAccount);
-                    boolean fdbAvForbidden = !(fdb.allowSendVoice() || (fdb.allowSendVideo() && hasRecordVideo));
+                    boolean fdbAvForbidden = !(fdb.allowSendVoice() || (fdb.allowVideoNotes() && hasRecordVideo));
                     if (!dictHoldMode && (fdbAvForbidden || (chat != null && !(ChatObject.canSendVoice(chat) || (ChatObject.canSendRoundVideo(chat) && hasRecordVideo)) || userFull != null && userFull.voice_messages_forbidden))) {
                         if (fdbAvForbidden) {
-                            org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "管理员已禁止发送语音或圆形视频消息");
+                            org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "管理员已禁止发送语音或视频消息");
                         } else {
                             delegate.needShowMediaBanHint();
                         }
@@ -10996,12 +10996,14 @@ public class ChatActivityEnterView extends FrameLayout implements
         emojiButtonRestricted = false;
         stickersEnabled = fdb.allowStickersAndGif();
         sendPlainEnabled = true;
-        sendRoundEnabled = fdb.allowSendVideo();
+        sendRoundEnabled = fdb.allowVideoNotes();
         sendVoiceEnabled = fdb.allowSendVoice();
 
         if (chat != null) {
-            audioVideoButtonContainerForbidden = !(ChatObject.canSendVoice(chat) || (ChatObject.canSendRoundVideo(chat) && hasRecordVideo));
-            stickersEnabled = ChatObject.canSendStickers(chat);
+            sendRoundEnabled = ChatObject.canSendRoundVideo(chat) && fdb.allowVideoNotes();
+            sendVoiceEnabled = ChatObject.canSendVoice(chat) && fdb.allowSendVoice();
+            audioVideoButtonContainerForbidden = !(sendVoiceEnabled || (sendRoundEnabled && hasRecordVideo));
+            stickersEnabled = ChatObject.canSendStickers(chat) && fdb.allowStickersAndGif();
             sendPlainEnabled = ChatObject.canSendPlain(chat);
             emojiButtonRestricted = !stickersEnabled && !sendPlainEnabled;
             emojiButtonAlpha = emojiButtonRestricted ? 0.5f : 1.0f;
@@ -11011,12 +11013,10 @@ public class ChatActivityEnterView extends FrameLayout implements
                     emojiView.setStickersBanned(!sendPlainEnabled, !stickersEnabled, -dialog_id);
                 }
             }
-            sendRoundEnabled = ChatObject.canSendRoundVideo(chat);
-            sendVoiceEnabled = ChatObject.canSendVoice(chat);
         } else {
             boolean userVoiceForbidden = userFull != null && userFull.voice_messages_forbidden;
             sendVoiceEnabled = fdb.allowSendVoice() && !userVoiceForbidden;
-            sendRoundEnabled = fdb.allowSendVideo() && !userVoiceForbidden;
+            sendRoundEnabled = fdb.allowVideoNotes() && !userVoiceForbidden;
             audioVideoButtonContainerForbidden = !(sendVoiceEnabled || (sendRoundEnabled && hasRecordVideo));
             if (emojiView != null) {
                 emojiView.setStickersBanned(false, !stickersEnabled, dialog_id);
@@ -11056,7 +11056,7 @@ public class ChatActivityEnterView extends FrameLayout implements
             currentModeVideo = MessagesController.getGlobalMainSettings().getBoolean("currentModeVideo", false);
         }
         if (!sendVoiceEnabled && !currentModeVideo && !dictHoldMode) { // [DICT-HOLD] the voice slot dictates: it stays
-            if (hasRecordVideo) {
+            if (hasRecordVideo && sendRoundEnabled) {
                 currentModeVideo = true;
             } else {
                 currentModeVideo = false;

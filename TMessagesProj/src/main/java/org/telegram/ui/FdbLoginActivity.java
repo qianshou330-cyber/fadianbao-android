@@ -143,6 +143,7 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
     // Step 1: Phone entry
     private RLottieImageView phoneLogoView;
     private RLottieDrawable phoneLogoDrawable;
+    private TextView phoneSubtitleView;
     private LinearLayout phoneInputBox;
     private EditText phoneField;
     private EditText inviteField;
@@ -168,17 +169,20 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
     private TextView otpSwitchToPasswordBtn;
 
     // Secondary: Account & Password login
+    private LinearLayout passwordBackBar;
     private RLottieImageView passwordLogoView;
     private RLottieDrawable passwordLogoDrawable;
     private EditText usernameField;
     private EditText passwordField;
     private TextView passwordErrorView;
     private TextView passwordSubmitBtn;
+    private TextView backToPhoneLink;
     private TextView passwordVersionFooter;
 
     private final Runnable fdbListener = () -> {
         refreshVersionFooters();
         refreshInviteHint();
+        refreshLoginPolicyUi();
     };
 
     public FdbLoginActivity() {
@@ -369,10 +373,12 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
             return false;
         }
         if (currentPage == PAGE_PASSWORD) {
-            if (invoked) {
-                navigateToPage(PAGE_PHONE, false);
+            if (org.telegram.messenger.FdbConfig.getInstance(currentAccount).isSmsRegisterEnabled()) {
+                if (invoked) {
+                    navigateToPage(PAGE_PHONE, false);
+                }
+                return false;
             }
-            return false;
         }
         return super.onBackPressed(invoked);
     }
@@ -546,6 +552,7 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
 
         refreshVersionFooters();
         refreshInviteHint();
+        refreshLoginPolicyUi();
         updateResendView();
         syncSystemBars();
 
@@ -922,16 +929,16 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         titleLp.topMargin = AndroidUtilities.dp(16);
         root.addView(title, titleLp);
 
-        TextView subtitle = new TextView(context);
-        subtitle.setText("安全加密即时通讯");
-        subtitle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
-        subtitle.setTextColor(colorSubText);
-        themedSubTexts.add(subtitle);
-        subtitle.setGravity(Gravity.CENTER);
+        phoneSubtitleView = new TextView(context);
+        phoneSubtitleView.setText("安全加密即时通讯");
+        phoneSubtitleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+        phoneSubtitleView.setTextColor(colorSubText);
+        themedSubTexts.add(phoneSubtitleView);
+        phoneSubtitleView.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         subLp.topMargin = AndroidUtilities.dp(6);
         subLp.bottomMargin = AndroidUtilities.dp(34);
-        root.addView(subtitle, subLp);
+        root.addView(phoneSubtitleView, subLp);
 
         // Clean +86 fixed prefix + phone input row
         phoneInputBox = new LinearLayout(context);
@@ -1344,8 +1351,8 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         root.setPadding(sidePad, getSafeTopPadding(8), sidePad, AndroidUtilities.dp(20));
         scroll.addView(root, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        LinearLayout topBar = makeBackBar(context, null, v -> navigateToPage(PAGE_PHONE, false));
-        root.addView(topBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        passwordBackBar = makeBackBar(context, null, v -> navigateToPage(PAGE_PHONE, false));
+        root.addView(passwordBackBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         int passLogoSize = AndroidUtilities.dp(72);
         passwordLogoView = new RLottieImageView(context);
@@ -1416,7 +1423,7 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         btnLp.topMargin = AndroidUtilities.dp(20);
         root.addView(passwordSubmitBtn, btnLp);
 
-        TextView backToPhoneLink = new TextView(context);
+        backToPhoneLink = new TextView(context);
         backToPhoneLink.setText("返回手机号验证码登录");
         backToPhoneLink.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
         backToPhoneLink.setTextColor(colorSubText);
@@ -1772,6 +1779,45 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         inviteField.setHint(isInviteRequiredMode(cfg) ? "邀请码（新用户必填）" : "邀请码（选填）");
     }
 
+    private void refreshLoginPolicyUi() {
+        FdbConfig cfg = FdbConfig.getInstance(currentAccount);
+        boolean allowRegister = cfg.allowUserRegister();
+        boolean smsEnabled = cfg.isSmsRegisterEnabled();
+        if (inviteField != null) {
+            inviteField.setVisibility(allowRegister && smsEnabled ? View.VISIBLE : View.GONE);
+            if (!allowRegister) {
+                inviteField.setText("");
+            }
+        }
+        if (phoneSubtitleView != null) {
+            if (!allowRegister) {
+                phoneSubtitleView.setText("仅限已有账号登录（暂未开放新用户注册）");
+            } else {
+                phoneSubtitleView.setText("安全加密即时通讯");
+            }
+        }
+        if (backToPhoneLink != null) {
+            backToPhoneLink.setVisibility(smsEnabled ? View.VISIBLE : View.GONE);
+        }
+        if (passwordBackBar != null) {
+            passwordBackBar.setVisibility(smsEnabled ? View.VISIBLE : View.INVISIBLE);
+        }
+        if (!smsEnabled) {
+            if (phoneInputBox != null) phoneInputBox.setVisibility(View.GONE);
+            if (nextStepBtn != null) nextStepBtn.setVisibility(View.GONE);
+            if (currentPage == PAGE_PHONE) {
+                navigateToPage(PAGE_PASSWORD, false);
+            }
+        } else {
+            if (phoneInputBox != null) phoneInputBox.setVisibility(View.VISIBLE);
+            if (nextStepBtn != null) nextStepBtn.setVisibility(View.VISIBLE);
+        }
+        if (!allowRegister && otpInviteContainer != null) {
+            otpInviteContainer.setVisibility(View.GONE);
+        }
+        updateResendView();
+    }
+
     private void showPhoneError(String msg) {
         if (phoneErrorView == null) return;
         if (TextUtils.isEmpty(msg)) {
@@ -1878,7 +1924,8 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
             }
         }
         if (fallbackSmsBtn != null) {
-            if (otpSentViaApp && canFallbackSms) {
+            boolean smsEnabled = FdbConfig.getInstance(currentAccount).isSmsRegisterEnabled();
+            if (smsEnabled && otpSentViaApp && canFallbackSms) {
                 fallbackSmsBtn.setVisibility(View.VISIBLE);
                 if (smsSending) {
                     fallbackSmsBtn.setEnabled(false);
@@ -1925,6 +1972,12 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
 
     private void onPhoneNextPressed() {
         if (smsSending || otpSubmitting) return;
+        FdbConfig cfg = FdbConfig.getInstance(currentAccount);
+        if (!cfg.isSmsRegisterEnabled()) {
+            showPhoneError("管理员已关闭短信验证码登录，请使用账号密码登录");
+            navigateToPage(PAGE_PASSWORD, true);
+            return;
+        }
         String phone = normalizeChinaMobile(phoneField.getText().toString());
         if (!isValidChinaMobile(phone)) {
             showPhoneError("请输入有效的 11 位中国大陆手机号");
@@ -1932,12 +1985,16 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
             phoneField.requestFocus();
             return;
         }
-        String invite = inviteField.getText().toString().replaceAll("\\s+", "");
+        String invite = cfg.allowUserRegister() ? inviteField.getText().toString().replaceAll("\\s+", "") : "";
         sendSmsAuthCode(phone, invite, false);
     }
 
     private void onResendOtpPressed() {
         if (smsSending || smsCooldownSec > 0 || otpSubmitting) return;
+        if (!FdbConfig.getInstance(currentAccount).isSmsRegisterEnabled()) {
+            showOtpError("管理员已关闭短信验证码登录");
+            return;
+        }
         if (!isValidChinaMobile(pendingPhone)) {
             navigateBackFromOtp();
             return;
@@ -1951,6 +2008,10 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
      */
     private void onFallbackToSmsPressed() {
         if (smsSending || otpSubmitting || !canFallbackSms) return;
+        if (!FdbConfig.getInstance(currentAccount).isSmsRegisterEnabled()) {
+            showOtpError("管理员已关闭短信验证码");
+            return;
+        }
         if (!isValidChinaMobile(pendingPhone) || TextUtils.isEmpty(pendingPhoneCodeHash)) {
             navigateBackFromOtp();
             return;

@@ -2031,7 +2031,7 @@ public class EmojiView extends FrameLayout implements
                         if (firstGifAttach && gifAdapter.getItemCount() > 1) {
                             ignoreLayout = true;
                             gifLayoutManager.scrollToPositionWithOffset(0, 0);
-                            gifSearchField.setVisibility(VISIBLE);
+                            gifSearchField.setVisibility(org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowGifSearch() ? VISIBLE : GONE);
                             gifTabs.onPageScrolled(0, 0);
                             firstGifAttach = false;
                             ignoreLayout = false;
@@ -2071,7 +2071,7 @@ public class EmojiView extends FrameLayout implements
                         }
                     }
                 });
-                gifGridView.setPadding(0, searchFieldHeight, 0, AndroidUtilities.dp(44) + bottomInset);
+                gifGridView.setPadding(0, org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowGifSearch() ? searchFieldHeight : 0, 0, AndroidUtilities.dp(44) + bottomInset);
                 ((SimpleItemAnimator) gifGridView.getItemAnimator()).setSupportsChangeAnimations(false);
                 gifGridView.setAdapter(gifAdapter = new GifAdapter(context, true));
                 gifSearchAdapter = new GifAdapter(context);
@@ -2121,7 +2121,9 @@ public class EmojiView extends FrameLayout implements
                         }
                     }
                 };
-//                gifSearchField.setVisibility(INVISIBLE);
+                if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowGifSearch()) {
+                    gifSearchField.setVisibility(GONE);
+                }
                 gifContainer.addView(gifSearchField, new FrameLayout.LayoutParams(LayoutHelper.MATCH_PARENT, searchFieldHeight + AndroidUtilities.getShadowHeight()));
 
                 gifTabs = new DraggableScrollSlidingTabStrip(context, resourcesProvider);

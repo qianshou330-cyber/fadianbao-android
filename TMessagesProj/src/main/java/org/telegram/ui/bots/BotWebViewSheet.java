@@ -1528,6 +1528,10 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
     }
 
     public void requestWebView(BaseFragment fragment, WebViewRequestProps props) {
+        if (props != null && !org.telegram.messenger.FdbConfig.getInstance(props.currentAccount).allowMiniApps()) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "管理员已关闭小程序功能");
+            return;
+        }
         this.requestProps = props;
         this.currentAccount = props.currentAccount;
         this.peerId = props.peerId;
@@ -2167,6 +2171,10 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
     @Override
     public void show() {
         if (!AndroidUtilities.isSafeToShow(getContext())) return;
+        if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowMiniApps()) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "管理员已关闭小程序功能");
+            return;
+        }
         setOpen(true);
         windowView.setAlpha(0f);
         windowView.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {

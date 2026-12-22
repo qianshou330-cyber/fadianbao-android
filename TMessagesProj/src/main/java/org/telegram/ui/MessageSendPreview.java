@@ -1345,6 +1345,7 @@ public class MessageSendPreview extends Dialog implements NotificationCenter.Not
 
     public void allowEffectSelector(BaseFragment fragment) {
         if (effectSelector != null || fragment == null) return;
+        if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowMessageEffects()) return;
         MessagesController.getInstance(currentAccount).getAvailableEffects();
         effectSelectorContainer = new FrameLayout(context);
         effectSelectorContainer.setClipChildren(false);

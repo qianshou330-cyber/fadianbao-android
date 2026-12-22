@@ -16,12 +16,13 @@ import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.text.TextUtils;
 
-import com.google.android.gms.auth.api.phone.SmsRetriever;
-
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class SmsReceiver extends BroadcastReceiver {
+
+    private static final String ACTION_SMS_RETRIEVED = "com.google.android.gms.auth.api.phone.SMS_RETRIEVED";
+    private static final String EXTRA_SMS_MESSAGE = "com.google.android.gms.auth.api.phone.EXTRA_SMS_MESSAGE";
 
     @Override
     public void onReceive(Context context, Intent intent) {
@@ -32,12 +33,14 @@ public class SmsReceiver extends BroadcastReceiver {
             String message = "";
             SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", Activity.MODE_PRIVATE);
             String hash = preferences.getString("sms_hash", null);
-            if (SmsRetriever.SMS_RETRIEVED_ACTION.equals(intent.getAction())) {
+            if (ACTION_SMS_RETRIEVED.equals(intent.getAction())) {
                 if (!AndroidUtilities.isWaitingForSms()) {
                     return;
                 }
                 Bundle bundle = intent.getExtras();
-                message = (String) bundle.get(SmsRetriever.EXTRA_SMS_MESSAGE);
+                if (bundle != null) {
+                    message = (String) bundle.get(EXTRA_SMS_MESSAGE);
+                }
             }
             if (TextUtils.isEmpty(message)) {
                 return;

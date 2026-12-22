@@ -531,6 +531,9 @@ public class ActionIntroActivity extends BaseFragment implements LocationControl
                     if (getParentActivity() == null) {
                         return;
                     }
+                    if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowQrLogin()) {
+                        return;
+                    }
                     if (Build.VERSION.SDK_INT >= 23 && getParentActivity().checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
                         getParentActivity().requestPermissions(new String[]{Manifest.permission.CAMERA}, CAMERA_PERMISSION_REQUEST_CODE);
                         return;

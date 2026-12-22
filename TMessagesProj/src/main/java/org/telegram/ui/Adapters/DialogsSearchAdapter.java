@@ -539,7 +539,8 @@ public class DialogsSearchAdapter extends RecyclerListView.SelectionAdapter {
             searchAdapterHelper.mergeResults(searchResult, filtered2RecentSearchObjects);
         }
 
-        if (dialogsType == DialogsActivity.DIALOGS_TYPE_BOT_REQUEST_PEER) {
+        if (dialogsType == DialogsActivity.DIALOGS_TYPE_BOT_REQUEST_PEER
+                || !org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowGlobalSearch()) {
             waitingResponseCount--;
             if (delegate != null) {
                 delegate.searchStateChanged(waitingResponseCount > 0, true);

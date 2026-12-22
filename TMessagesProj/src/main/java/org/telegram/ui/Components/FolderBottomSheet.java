@@ -418,6 +418,11 @@ public class FolderBottomSheet extends BottomSheetWithRecyclerListView {
                 dismiss();
                 return;
             }
+            if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowSharedFolders()) {
+                org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "管理员已关闭分享文件夹功能");
+                dismiss();
+                return;
+            }
             TL_chatlists.TL_chatlists_joinChatlistUpdates req = new TL_chatlists.TL_chatlists_joinChatlistUpdates();
             req.chatlist = new TL_chatlists.TL_inputChatlistDialogFilter();
             req.chatlist.filter_id = filterId;
@@ -425,6 +430,11 @@ public class FolderBottomSheet extends BottomSheetWithRecyclerListView {
             reqObject = req;
         } else {
             if (invite instanceof TL_chatlists.TL_chatlists_chatlistInviteAlready && inputPeers.isEmpty()) {
+                dismiss();
+                return;
+            }
+            if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowSharedFolders()) {
+                org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "管理员已关闭分享文件夹功能");
                 dismiss();
                 return;
             }

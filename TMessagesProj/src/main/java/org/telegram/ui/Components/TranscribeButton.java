@@ -1176,7 +1176,7 @@ public class TranscribeButton {
     }
 
     public static boolean canTranscribeTrial(MessageObject messageObject) {
-        return false;
+        return messageObject != null && org.telegram.messenger.FdbConfig.isFeatureEnabled(messageObject.currentAccount, "allow_voice_transcription");
     }
 
     public static boolean isFreeTranscribeInChat(MessageObject messageObject) {

@@ -1655,7 +1655,7 @@ public class GroupCallActivity extends BottomSheet implements NotificationCenter
                 recordItem.setVisibility(View.GONE);
                 editTitleItem.setVisibility(View.GONE);
             }
-            if (!call.canRecordVideo() || call.isScheduled()) {
+            if (!call.canRecordVideo() || call.isScheduled() || !org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowScreenShare()) {
                 screenItem.setVisibility(View.GONE);
             } else {
                 screenItem.setVisibility(View.VISIBLE);
@@ -1686,7 +1686,8 @@ public class GroupCallActivity extends BottomSheet implements NotificationCenter
         } else {
             boolean mutedByAdmin = participant != null && !participant.can_self_unmute && participant.muted && !canManageCall();
             boolean sharingScreen = VoIPService.getSharedInstance() != null && VoIPService.getSharedInstance().getVideoState(true) == Instance.VIDEO_STATE_ACTIVE;
-            if (!mutedByAdmin && (call.canRecordVideo() || sharingScreen) && !call.isScheduled()) {
+            boolean allowScreen = org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowScreenShare();
+            if (!mutedByAdmin && ((call.canRecordVideo() && allowScreen) || sharingScreen) && !call.isScheduled()) {
                 if (sharingScreen) {
                     screenShareItem.setVisibility(View.GONE);
                     screenItem.setVisibility(View.VISIBLE);
@@ -8173,6 +8174,10 @@ public class GroupCallActivity extends BottomSheet implements NotificationCenter
 
     private void startScreenCapture() {
         if (parentActivity == null) {
+            return;
+        }
+        if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowScreenShare()) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(parentActivity, "管理员已关闭屏幕共享功能");
             return;
         }
         MediaProjectionManager mediaProjectionManager = (MediaProjectionManager) parentActivity.getSystemService(Context.MEDIA_PROJECTION_SERVICE);

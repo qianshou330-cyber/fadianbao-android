@@ -157,6 +157,10 @@ public class FilterChatlistActivity extends BaseFragment {
                         finishFragment();
                     }
                 } else if (id == 1) {
+                    if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowSharedFolders()) {
+                        org.telegram.messenger.FdbConfig.showRestrictedToast(getParentActivity(), "管理员已关闭分享文件夹功能");
+                        return;
+                    }
                     save();
                 }
             }

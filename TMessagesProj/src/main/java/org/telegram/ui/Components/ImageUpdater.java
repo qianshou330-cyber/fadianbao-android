@@ -248,12 +248,20 @@ public class ImageUpdater implements NotificationCenter.NotificationCenterDelega
         this.canSelectVideo = canSelectVideo;
     }
 
+    private boolean isVideoAvatarAllowed() {
+        return canSelectVideo && org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowVideoAvatar();
+    }
+
     public void setDelegate(ImageUpdaterDelegate imageUpdaterDelegate) {
         delegate = imageUpdaterDelegate;
     }
 
     public void openMenu(boolean hasAvatar, Runnable onDeleteAvatar, DialogInterface.OnDismissListener onDismiss, int type) {
         if (parentFragment == null || parentFragment.getParentActivity() == null) {
+            return;
+        }
+        if (setForType == FOR_TYPE_USER && type == 0 && !org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowChangeAvatar()) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(parentFragment.getParentActivity(), "管理员已禁止修改头像");
             return;
         }
         canceled = false;
@@ -280,7 +288,7 @@ public class ImageUpdater implements NotificationCenter.NotificationCenterDelega
         icons.add(R.drawable.msg_camera);
         ids.add(ID_TAKE_PHOTO);
 
-        if (canSelectVideo) {
+        if (isVideoAvatarAllowed()) {
             items.add(LocaleController.getString(R.string.ChooseRecordVideo));
             icons.add(R.drawable.msg_video);
             ids.add(ID_RECORD_VIDEO);
@@ -482,7 +490,7 @@ public class ImageUpdater implements NotificationCenter.NotificationCenterDelega
         }
         if (chatAttachAlert == null) {
             chatAttachAlert = new ChatAttachAlert(parentFragment.getParentActivity(), parentFragment, forceDarkTheme, showingFromDialog);
-            chatAttachAlert.setAvatarPicker(canSelectVideo ? 2 : 1, searchAvailable, delegate != null && delegate.supportsBulletin() ? delegate::getCloseIntoObject : null);
+            chatAttachAlert.setAvatarPicker(isVideoAvatarAllowed() ? 2 : 1, searchAvailable, delegate != null && delegate.supportsBulletin() ? delegate::getCloseIntoObject : null);
             chatAttachAlert.setDelegate(new ChatAttachAlert.ChatAttachViewDelegate() {
 
                 @Override
@@ -749,7 +757,7 @@ public class ImageUpdater implements NotificationCenter.NotificationCenterDelega
                 return;
             }
         }
-        PhotoAlbumPickerActivity fragment = new PhotoAlbumPickerActivity(canSelectVideo ? PhotoAlbumPickerActivity.SELECT_TYPE_AVATAR_VIDEO : PhotoAlbumPickerActivity.SELECT_TYPE_AVATAR, false, false, null);
+        PhotoAlbumPickerActivity fragment = new PhotoAlbumPickerActivity(isVideoAvatarAllowed() ? PhotoAlbumPickerActivity.SELECT_TYPE_AVATAR_VIDEO : PhotoAlbumPickerActivity.SELECT_TYPE_AVATAR, false, false, null);
         fragment.setAllowSearchImages(searchAvailable);
         fragment.setDelegate(new PhotoAlbumPickerActivity.PhotoAlbumPickerActivityDelegate() {
             @Override
@@ -885,6 +893,10 @@ public class ImageUpdater implements NotificationCenter.NotificationCenterDelega
             uploadingImage = FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE) + "/" + bigPhoto.location.volume_id + "_" + bigPhoto.location.local_id + ".jpg";
             if (uploadAfterSelect) {
                 if (avatarObject != null && avatarObject.videoEditedInfo != null) {
+                    if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowVideoAvatar()) {
+                        org.telegram.messenger.FdbConfig.showRestrictedToast(parentFragment != null ? parentFragment.getParentActivity() : null, "管理员已禁止设置动态视频头像");
+                        return;
+                    }
                     if (supportEmojiMarkup && !MessagesController.getInstance(currentAccount).config.uploadMarkupVideo.get()) {
                         if (delegate != null) {
                             delegate.didStartUpload(fromAvatarConstructor, true);

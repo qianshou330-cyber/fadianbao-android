@@ -1013,6 +1013,10 @@ public class BotWebViewAttachedSheet implements NotificationCenter.NotificationC
     Drawable verifiedDrawable;
 
     public void requestWebView(BaseFragment fragment, WebViewRequestProps props) {
+        if (props != null && !org.telegram.messenger.FdbConfig.getInstance(props.currentAccount).allowMiniApps()) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "管理员已关闭小程序功能");
+            return;
+        }
         this.requestProps = props;
         this.currentAccount = props.currentAccount;
         this.peerId = props.peerId;
@@ -1436,6 +1440,10 @@ public class BotWebViewAttachedSheet implements NotificationCenter.NotificationC
     }
     public void show(boolean lowBounce, boolean instant) {
         if (!AndroidUtilities.isSafeToShow(getContext())) return;
+        if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowMiniApps()) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "管理员已关闭小程序功能");
+            return;
+        }
 
         windowView.setAlpha(0f);
         windowView.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {

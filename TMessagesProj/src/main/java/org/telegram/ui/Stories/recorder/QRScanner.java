@@ -17,9 +17,14 @@ import android.view.View;
 
 import androidx.annotation.NonNull;
 
-import com.google.android.gms.vision.Frame;
-import com.google.android.gms.vision.barcode.Barcode;
-import com.google.android.gms.vision.barcode.BarcodeDetector;
+import com.google.zxing.BinaryBitmap;
+import com.google.zxing.LuminanceSource;
+import com.google.zxing.RGBLuminanceSource;
+import com.google.zxing.Result;
+import com.google.zxing.ResultPoint;
+import com.google.zxing.common.GlobalHistogramBinarizer;
+import com.google.zxing.common.HybridBinarizer;
+import com.google.zxing.qrcode.QRCodeReader;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.MessagesController;
@@ -35,7 +40,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 public class QRScanner {
 
-    private final AtomicReference<BarcodeDetector> detector = new AtomicReference<>();
+    private final AtomicReference<QRCodeReader> detector = new AtomicReference<>();
     private final AtomicBoolean paused = new AtomicBoolean(false);
 
     private final Utilities.Callback<Detected> listener;
@@ -46,7 +51,7 @@ public class QRScanner {
         this.listener = whenScanned;
         this.prefix = MessagesController.getInstance(UserConfig.selectedAccount).linkPrefix;
         Utilities.globalQueue.postRunnable(() -> {
-            detector.set(new BarcodeDetector.Builder(context).setBarcodeFormats(Barcode.QR_CODE).build());
+            detector.set(new QRCodeReader());
             attach(cameraView);
         });
     }
@@ -131,32 +136,54 @@ public class QRScanner {
             return null;
         }
 
-        final BarcodeDetector detector = this.detector.get();
-        if (detector == null || !detector.isOperational()) {
+        final QRCodeReader reader = this.detector.get();
+        if (reader == null) {
             return null;
         }
 
         final int w = bitmap.getWidth();
         final int h = bitmap.getHeight();
-        final Frame frame = new Frame.Builder().setBitmap(bitmap).build();
-        final SparseArray<Barcode> codes = detector.detect(frame);
-
-        for (int i = 0; i < codes.size(); ++i) {
-            final Barcode code = codes.valueAt(i);
-            String link = code.rawValue;
-            if (link == null) continue;
-            link = link.trim();
-            if (!link.startsWith(prefix) && !link.startsWith("https://" + prefix) && !link.startsWith("http://" + prefix)) continue;
-
-            final PointF[] cornerPoints = new PointF[code.cornerPoints.length];
-            for (int j = 0; j < code.cornerPoints.length; ++j) {
-                cornerPoints[j] = new PointF((float) code.cornerPoints[j].x / w, (float) code.cornerPoints[j].y / h);
-            }
-
-            return new Detected(link, cornerPoints);
+        if (w <= 0 || h <= 0) {
+            return null;
         }
 
-        return null;
+        final int[] pixels = new int[w * h];
+        bitmap.getPixels(pixels, 0, w, 0, 0, w, h);
+        final RGBLuminanceSource baseSource = new RGBLuminanceSource(w, h, pixels);
+        final LuminanceSource[] sources = new LuminanceSource[]{ baseSource, baseSource.invert() };
+        Result result = null;
+        for (LuminanceSource src : sources) {
+            for (int pass = 0; pass < 2 && result == null; pass++) {
+                try {
+                    result = reader.decode(new BinaryBitmap(pass == 0
+                            ? new HybridBinarizer(src)
+                            : new GlobalHistogramBinarizer(src)));
+                } catch (Throwable ignored) {
+                    result = null;
+                } finally {
+                    reader.reset();
+                }
+            }
+            if (result != null) {
+                break;
+            }
+        }
+        if (result == null || result.getText() == null) {
+            return null;
+        }
+
+        String link = result.getText().trim();
+        if (!link.startsWith(prefix) && !link.startsWith("https://" + prefix) && !link.startsWith("http://" + prefix)) {
+            return null;
+        }
+
+        final ResultPoint[] rp = result.getResultPoints();
+        final PointF[] cornerPoints = new PointF[rp != null ? rp.length : 0];
+        for (int j = 0; j < cornerPoints.length; ++j) {
+            cornerPoints[j] = new PointF(rp[j].getX() / w, rp[j].getY() / h);
+        }
+
+        return new Detected(link, cornerPoints);
     }
 
     public int getMaxSide() {
@@ -179,10 +206,7 @@ public class QRScanner {
     }
 
     public void detach() {
-        BarcodeDetector detector = this.detector.getAndSet(null);
-        if (detector != null) {
-            detector.release();
-        }
+        this.detector.getAndSet(null);
     }
 
     public static final class Detected {

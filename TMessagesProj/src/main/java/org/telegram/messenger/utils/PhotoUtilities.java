@@ -47,11 +47,27 @@ public class PhotoUtilities {
     public static void setImageAsAvatar(MediaController.PhotoEntry entry, BaseFragment baseFragment, Runnable onDone) {
         INavigationLayout layout = baseFragment.getParentLayout();
         int currentAccount = baseFragment.getCurrentAccount();
+        org.telegram.messenger.FdbConfig fdb = org.telegram.messenger.FdbConfig.getInstance(currentAccount);
+        if (!fdb.allowChangeAvatar()) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(baseFragment.getParentActivity(), "管理员已禁止修改头像");
+            return;
+        }
+        if (entry != null && entry.isVideo && !fdb.allowVideoAvatar()) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(baseFragment.getParentActivity(), "管理员已禁止设置动态视频头像");
+            return;
+        }
 
-        ImageUpdater imageUpdater = new ImageUpdater(true, ImageUpdater.FOR_TYPE_USER, true);
+        ImageUpdater imageUpdater = new ImageUpdater(fdb.allowVideoAvatar(), ImageUpdater.FOR_TYPE_USER, true);
         imageUpdater.parentFragment = baseFragment;
         imageUpdater.processEntry(entry);
         imageUpdater.setDelegate((photo, video, videoStartTimestamp, videoPath, bigSize, smallSize, isVideo, emojiMarkup) -> AndroidUtilities.runOnUIThread(() -> {
+            if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowChangeAvatar()) {
+                return;
+            }
+            if (video != null && !org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowVideoAvatar()) {
+                org.telegram.messenger.FdbConfig.showRestrictedToast(baseFragment.getParentActivity(), "管理员已禁止设置动态视频头像");
+                return;
+            }
             TLRPC.TL_photos_uploadProfilePhoto req = new TLRPC.TL_photos_uploadProfilePhoto();
             if (photo != null) {
                 req.file = photo;
@@ -152,7 +168,13 @@ public class PhotoUtilities {
     }
 
     public static void showAvatartConstructorForUpdateUserPhoto(ChatActivity chatActivity, TLRPC.VideoSize emojiMarkup) {
-        ImageUpdater imageUpdater = new ImageUpdater(true, ImageUpdater.FOR_TYPE_USER, true);
+        int acc = chatActivity.getCurrentAccount();
+        org.telegram.messenger.FdbConfig fdb = org.telegram.messenger.FdbConfig.getInstance(acc);
+        if (!fdb.allowChangeAvatar()) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(chatActivity.getParentActivity(), "管理员已禁止修改头像");
+            return;
+        }
+        ImageUpdater imageUpdater = new ImageUpdater(fdb.allowVideoAvatar(), ImageUpdater.FOR_TYPE_USER, true);
         imageUpdater.parentFragment = chatActivity;
         imageUpdater.showAvatarConstructor(emojiMarkup);
         final TLRPC.FileLocation[] avatar = new TLRPC.FileLocation[1];
@@ -160,6 +182,13 @@ public class PhotoUtilities {
         long userId = chatActivity.getUserConfig().getClientUserId();
         imageUpdater.setDelegate((photo, video, videoStartTimestamp, videoPath, bigSize, smallSize, isVideo, emojiMarkup1) -> {
             if (photo != null || video != null || emojiMarkup1 != null) {
+                if (!org.telegram.messenger.FdbConfig.getInstance(acc).allowChangeAvatar()) {
+                    return;
+                }
+                if (video != null && !org.telegram.messenger.FdbConfig.getInstance(acc).allowVideoAvatar()) {
+                    org.telegram.messenger.FdbConfig.showRestrictedToast(chatActivity.getParentActivity(), "管理员已禁止设置动态视频头像");
+                    return;
+                }
                 TLRPC.TL_photos_uploadProfilePhoto req = new TLRPC.TL_photos_uploadProfilePhoto();
                 if (photo != null) {
                     req.file = photo;
