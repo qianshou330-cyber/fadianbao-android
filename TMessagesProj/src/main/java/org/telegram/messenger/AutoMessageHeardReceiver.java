@@ -18,6 +18,13 @@ public class AutoMessageHeardReceiver extends BroadcastReceiver {
 
     @Override
     public void onReceive(Context context, Intent intent) {
+        if (intent == null) {
+            return;
+        }
+        SharedConfig.loadConfig();
+        if (TelegramMediaSession.isPasscodeLockedStatic()) {
+            return;
+        }
         ApplicationLoader.postInitApplication();
         long dialogId = intent.getLongExtra("dialog_id", 0);
         int maxId = intent.getIntExtra("max_id", 0);

@@ -1017,21 +1017,32 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
 
     private void pauseMiniAppKeepAliveWebViews() {
         if (miniAppKeepAlivePaused) {
+            if (SharedConfig.appLocked || SharedConfig.isWaitingForPasscodeEnter) {
+                for (BotWebViewSheet sheet : new ArrayList<>(BotWebViewSheet.activeSheets)) {
+                    if (sheet != null) {
+                        sheet.pauseWebViewForPasscode();
+                    }
+                }
+            }
             return;
         }
         miniAppKeepAlivePaused = true;
-        if (miniAppKeepAliveContainer == null) {
-            return;
-        }
-        int count = miniAppKeepAliveContainer.getChildCount();
-        for (int i = 0; i < count; i++) {
-            View child = miniAppKeepAliveContainer.getChildAt(i);
-            if (child instanceof android.webkit.WebView) {
-                android.webkit.WebView wv = (android.webkit.WebView) child;
-                try {
-                    wv.onPause();
-                } catch (Throwable ignored) {
+        if (miniAppKeepAliveContainer != null) {
+            int count = miniAppKeepAliveContainer.getChildCount();
+            for (int i = 0; i < count; i++) {
+                View child = miniAppKeepAliveContainer.getChildAt(i);
+                if (child instanceof android.webkit.WebView) {
+                    android.webkit.WebView wv = (android.webkit.WebView) child;
+                    try {
+                        wv.onPause();
+                    } catch (Throwable ignored) {
+                    }
                 }
+            }
+        }
+        for (BotWebViewSheet sheet : new ArrayList<>(BotWebViewSheet.activeSheets)) {
+            if (sheet != null) {
+                sheet.pauseWebViewForPasscode();
             }
         }
     }
@@ -1044,18 +1055,22 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             return;
         }
         miniAppKeepAlivePaused = false;
-        if (miniAppKeepAliveContainer == null) {
-            return;
-        }
-        int count = miniAppKeepAliveContainer.getChildCount();
-        for (int i = 0; i < count; i++) {
-            View child = miniAppKeepAliveContainer.getChildAt(i);
-            if (child instanceof android.webkit.WebView) {
-                android.webkit.WebView wv = (android.webkit.WebView) child;
-                try {
-                    wv.onResume();
-                } catch (Throwable ignored) {
+        if (miniAppKeepAliveContainer != null) {
+            int count = miniAppKeepAliveContainer.getChildCount();
+            for (int i = 0; i < count; i++) {
+                View child = miniAppKeepAliveContainer.getChildAt(i);
+                if (child instanceof android.webkit.WebView) {
+                    android.webkit.WebView wv = (android.webkit.WebView) child;
+                    try {
+                        wv.onResume();
+                    } catch (Throwable ignored) {
+                    }
                 }
+            }
+        }
+        for (BotWebViewSheet sheet : new ArrayList<>(BotWebViewSheet.activeSheets)) {
+            if (sheet != null) {
+                sheet.resumeWebViewForPasscode();
             }
         }
     }
@@ -1791,6 +1806,42 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         termsOfServiceView.animate().alpha(1f).setDuration(150).setInterpolator(AndroidUtilities.decelerateInterpolator).setListener(null).start();
     }
 
+    private PasscodeView.PasscodeViewDelegate createPasscodeUnlockDelegate() {
+        return view -> {
+            SharedConfig.isWaitingForPasscodeEnter = false;
+            if (isResumed && !SharedConfig.appLocked) {
+                resumeMiniAppKeepAliveWebViews();
+            }
+            if (passcodeSaveIntent != null) {
+                handleIntent(passcodeSaveIntent, passcodeSaveIntentIsNew, passcodeSaveIntentIsRestore, true, null, false, true);
+                passcodeSaveIntent = null;
+            }
+            actionBarLayout.getView().setVisibility(View.VISIBLE);
+            actionBarLayout.rebuildFragments(INavigationLayout.REBUILD_FLAG_REBUILD_LAST);
+            actionBarLayout.updateTitleOverlay();
+            if (AndroidUtilities.isTablet()) {
+                // the tablet layouts may be missing while the tablet mode has just changed (fold / unfold)
+                if (layersActionBarLayout != null) {
+                    layersActionBarLayout.rebuildFragments(INavigationLayout.REBUILD_FLAG_REBUILD_LAST);
+                    if (layersActionBarLayout.getView().getVisibility() == View.INVISIBLE) {
+                        layersActionBarLayout.getView().setVisibility(View.VISIBLE);
+                    }
+                }
+                if (rightActionBarLayout != null) {
+                    rightActionBarLayout.rebuildFragments(INavigationLayout.REBUILD_FLAG_REBUILD_LAST);
+                    rightActionBarLayout.getView().setVisibility(View.VISIBLE);
+                }
+            }
+            NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.passcodeDismissed, view);
+            org.telegram.messenger.MusicPlayerService.refreshNotificationForPasscode();
+            try {
+                NotificationsController.getInstance(UserConfig.selectedAccount).showNotifications();
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+        };
+    }
+
     public void showPasscodeActivity(boolean fingerprint, boolean animated, int x, int y, Runnable onShow, Runnable onStart) {
         if (drawerLayoutContainer == null || isFinishing()) {
             return;
@@ -1807,6 +1858,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             miniAppFloatingBubble.dismissSwitcherSheet();
         }
         pauseMiniAppKeepAliveWebViews();
+        org.telegram.messenger.MusicPlayerService.refreshNotificationForPasscode();
         if (SecretMediaViewer.hasInstance() && SecretMediaViewer.getInstance().isVisible()) {
             SecretMediaViewer.getInstance().closePhoto(false, false);
         } else if (PhotoViewer.hasInstance() && PhotoViewer.getInstance().isVisible()) {
@@ -1839,38 +1891,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             overlay.onShow(fingerprint && i == overlayPasscodeViews.size() - 1, animated, x, y, null, null);
         }
         SharedConfig.isWaitingForPasscodeEnter = true;
-        PasscodeView.PasscodeViewDelegate delegate = view -> {
-            SharedConfig.isWaitingForPasscodeEnter = false;
-            if (isResumed && !SharedConfig.appLocked) {
-                resumeMiniAppKeepAliveWebViews();
-            }
-            if (passcodeSaveIntent != null) {
-                handleIntent(passcodeSaveIntent, passcodeSaveIntentIsNew, passcodeSaveIntentIsRestore, true, null, false, true);
-                passcodeSaveIntent = null;
-            }
-            actionBarLayout.getView().setVisibility(View.VISIBLE);
-            actionBarLayout.rebuildFragments(INavigationLayout.REBUILD_FLAG_REBUILD_LAST);
-            actionBarLayout.updateTitleOverlay();
-            if (AndroidUtilities.isTablet()) {
-                // the tablet layouts may be missing while the tablet mode has just changed (fold / unfold)
-                if (layersActionBarLayout != null) {
-                    layersActionBarLayout.rebuildFragments(INavigationLayout.REBUILD_FLAG_REBUILD_LAST);
-                    if (layersActionBarLayout.getView().getVisibility() == View.INVISIBLE) {
-                        layersActionBarLayout.getView().setVisibility(View.VISIBLE);
-                    }
-                }
-                if (rightActionBarLayout != null) {
-                    rightActionBarLayout.rebuildFragments(INavigationLayout.REBUILD_FLAG_REBUILD_LAST);
-                    rightActionBarLayout.getView().setVisibility(View.VISIBLE);
-                }
-            }
-            NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.passcodeDismissed, view);
-            try {
-                NotificationsController.getInstance(UserConfig.selectedAccount).showNotifications();
-            } catch (Exception e) {
-                FileLog.e(e);
-            }
-        };
+        PasscodeView.PasscodeViewDelegate delegate = createPasscodeUnlockDelegate();
         passcodeDialog.passcodeView.setDelegate(delegate);
         for (PasscodeView overlay : overlayPasscodeViews) {
             overlay.setDelegate(delegate);
@@ -5095,7 +5116,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                     boolean hideProgressDialog = true;
                     if (liveStory && peerId != null) {
                         hideProgressDialog = false;
-                        MessagesController.getInstance(currentAccount).getStoriesController().resolveLiveStoryLink(peerId, storyItem -> {
+                        MessagesController.getInstance(intentAccount).getStoriesController().resolveLiveStoryLink(peerId, storyItem -> {
                             try {
                                 dismissLoading.run();
                             } catch (Exception e) {
@@ -5124,7 +5145,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                         });
                     } else if (storyId != 0 && peerId != null) {
                         hideProgressDialog = false;
-                        MessagesController.getInstance(currentAccount).getStoriesController().resolveStoryLink(peerId, storyId, storyItem -> {
+                        MessagesController.getInstance(intentAccount).getStoriesController().resolveStoryLink(peerId, storyId, storyItem -> {
                             try {
                                 dismissLoading.run();
                             } catch (Exception e) {
@@ -5153,7 +5174,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                         });
                     } else if (storyAlbumId != 0 && peerId != null) {
                         hideProgressDialog = false;
-                        MessagesController.getInstance(currentAccount).getStoriesController().resolveStoryAlbumLink(peerId, storyAlbumId, storyAlbum -> {
+                        MessagesController.getInstance(intentAccount).getStoriesController().resolveStoryAlbumLink(peerId, storyAlbumId, storyAlbum -> {
                             try {
                                 dismissLoading.run();
                             } catch (Exception e) {
@@ -9474,7 +9495,21 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     }
 
     public void addOverlayPasscodeView(PasscodeView overlay) {
-        overlayPasscodeViews.add(overlay);
+        if (overlay == null) {
+            return;
+        }
+        if (!overlayPasscodeViews.contains(overlay)) {
+            overlayPasscodeViews.add(overlay);
+        }
+        if (SharedConfig.passcodeHash.length() > 0 && (SharedConfig.appLocked || SharedConfig.isWaitingForPasscodeEnter)) {
+            overlay.setDelegate(createPasscodeUnlockDelegate());
+            overlay.onShow(true, false, -1, -1, null, null);
+            for (BotWebViewSheet sheet : new ArrayList<>(BotWebViewSheet.activeSheets)) {
+                if (sheet != null) {
+                    sheet.pauseWebViewForPasscode();
+                }
+            }
+        }
     }
 
     public void removeOverlayPasscodeView(PasscodeView overlay) {

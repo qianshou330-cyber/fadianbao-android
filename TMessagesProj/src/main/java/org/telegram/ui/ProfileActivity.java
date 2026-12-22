@@ -15087,8 +15087,13 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         }
 
         private static boolean isSearchResultAvailable(int currentAccount, int guid) {
-            // FaDianBao: disable unsupported Premium, Stars/Payments, Voice-to-Text, and removed AppIcon switcher entries
-            if (guid == 113 || guid == 324 || (guid >= 800 && guid <= 813) || (guid >= 1000 && guid <= 1009)) {
+            // FaDianBao: disable unsupported Premium, Stars/Payments, Voice-to-Text, removed AppIcon switcher,
+            // and hidden Privacy & Security entries (2SV=109, SelfDestruct=112, SecretMap=118, SecretWebPage=119, VoicePrivacy=123, EmailLogin=125)
+            if (guid == 109 || guid == 112 || guid == 113 || guid == 118 || guid == 119 || guid == 123 || guid == 125
+                    || guid == 324 || (guid >= 800 && guid <= 813) || (guid >= 1000 && guid <= 1009)) {
+                return false;
+            }
+            if ((guid == 405 || guid == 406) && !org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowMessageTranslate()) {
                 return false;
             }
             if (guid == 106 || guid == 122 || guid == 5 || guid == 217 || guid == 218 || guid == 219 || guid == 913) {

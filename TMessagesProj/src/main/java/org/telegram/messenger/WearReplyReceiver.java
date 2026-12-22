@@ -24,6 +24,13 @@ public class WearReplyReceiver extends BroadcastReceiver {
 
     @Override
     public void onReceive(Context context, Intent intent) {
+        if (intent == null) {
+            return;
+        }
+        SharedConfig.loadConfig();
+        if (TelegramMediaSession.isPasscodeLockedStatic()) {
+            return;
+        }
         ApplicationLoader.postInitApplication();
         Bundle remoteInput = RemoteInput.getResultsFromIntent(intent);
         if (remoteInput == null) {

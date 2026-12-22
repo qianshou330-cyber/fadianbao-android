@@ -766,7 +766,8 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
             textSizeHeaderRow = rowCount++;
             textSizeRow = rowCount++;
             backgroundRow = rowCount++;
-            changeUserColor = rowCount++;
+            // FaDianBao: Premium-only name/profile color picker hidden.
+            changeUserColor = -1;
             newThemeInfoRow = rowCount++;
             themeHeaderRow = rowCount++;
 
@@ -1016,8 +1017,13 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
         } else if (id == NotificationCenter.themeUploadError) {
             Theme.ThemeInfo themeInfo = (Theme.ThemeInfo) args[0];
             Theme.ThemeAccent accent = (Theme.ThemeAccent) args[1];
-            if (themeInfo == sharingTheme && accent == sharingAccent && sharingProgressDialog == null) {
-                sharingProgressDialog.dismiss();
+            if (themeInfo == sharingTheme && accent == sharingAccent && sharingProgressDialog != null) {
+                try {
+                    sharingProgressDialog.dismiss();
+                } catch (Exception e) {
+                    FileLog.e(e);
+                }
+                sharingProgressDialog = null;
             }
         } else if (id == NotificationCenter.needShareTheme) {
             if (getParentActivity() == null || isPaused) {

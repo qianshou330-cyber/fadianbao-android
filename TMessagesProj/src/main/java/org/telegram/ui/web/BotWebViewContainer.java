@@ -3732,9 +3732,17 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
         @JavascriptInterface
         public void resolveShare(String json, byte[] file, String fileName, String fileMimeType) {
             AndroidUtilities.runOnUIThread(() -> {
-                if (container == null) return;
+                if (container == null || webView == null) return;
+                if (container.bot && !container.isTrustedDocumentCurrent()) {
+                    webView.evaluateJS("window.navigator.__share__receive(\"security\")");
+                    return;
+                }
                 if (System.currentTimeMillis() - container.lastClickMs > 10_000) {
                     webView.evaluateJS("window.navigator.__share__receive(\"security\")");
+                    return;
+                }
+                if (file != null && file.length > 20 * 1024 * 1024) {
+                    webView.evaluateJS("window.navigator.__share__receive('abort')");
                     return;
                 }
                 container.lastClickMs = 0;
@@ -3771,49 +3779,99 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                         totalText.append("\n");
                     totalText.append(url);
                 }
-                Intent intent = new Intent(Intent.ACTION_SEND);
+                final Intent intent = new Intent(Intent.ACTION_SEND);
                 intent.putExtra(Intent.EXTRA_TEXT, totalText.toString());
                 if (file != null) {
-                    File finalFile = null;
-                    int i = 0;
-                    while (finalFile == null || finalFile.exists()) {
-                        finalFile = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE), FileLoader.fixFileName(fileName == null ? "file" : fileName) + (i > 0 ? " (" + i + ")" : ""));
-                        i++;
-                    }
-                    try {
-                        FileOutputStream fos = new FileOutputStream(finalFile);
-                        fos.write(file);
-                        fos.close();
-                    } catch (Exception e) {
-                        FileLog.e(e);
-                    }
-                    try {
-                        if (fileMimeType == null) {
-                            intent.setType("text/plain");
-                        } else {
-                            intent.setType(fileMimeType);
-                        }
-                        if (fileName != null) {
-                            intent.putExtra(Intent.EXTRA_TITLE, fileName);
-                        }
-                        if (Build.VERSION.SDK_INT >= 24) {
-                            try {
-                                intent.putExtra(Intent.EXTRA_STREAM, FileProvider.getUriForFile(launchActivity, ApplicationLoader.getApplicationId() + ".provider", finalFile));
-                                intent.setFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                            } catch (Exception ignore) {
-                                intent.putExtra(Intent.EXTRA_STREAM, Uri.fromFile(finalFile));
+                    final String safeFileName = FileLoader.fixFileName(fileName == null ? "file" : fileName);
+                    final String baseName = TextUtils.isEmpty(safeFileName) ? "file" : safeFileName;
+                    Utilities.globalQueue.postRunnable(() -> {
+                        File cacheDir = FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE);
+                        File targetFile = null;
+                        for (int i = 0; i < 64; i++) {
+                            File candidate = new File(cacheDir, "share_" + System.currentTimeMillis() + (i > 0 ? "_" + i : "") + "_" + baseName);
+                            if (!candidate.exists()) {
+                                targetFile = candidate;
+                                break;
                             }
-                        } else {
-                            intent.putExtra(Intent.EXTRA_STREAM, Uri.fromFile(finalFile));
                         }
-                    } catch (Exception e) {
-                        FileLog.e(e);
-                    }
+                        if (targetFile == null) {
+                            AndroidUtilities.runOnUIThread(() -> {
+                                if (webView != null && !webView.isDestroyed()) {
+                                    webView.evaluateJS("window.navigator.__share__receive('abort')");
+                                }
+                            });
+                            return;
+                        }
+                        boolean writeOk = false;
+                        try (FileOutputStream fos = new FileOutputStream(targetFile)) {
+                            fos.write(file);
+                            writeOk = true;
+                        } catch (Exception e) {
+                            FileLog.e(e);
+                            try {
+                                targetFile.delete();
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                        final File writtenFile = targetFile;
+                        final boolean successWrite = writeOk;
+                        AndroidUtilities.runOnUIThread(() -> {
+                            if (!successWrite || container == null || webView == null || webView.isDestroyed()
+                                    || launchActivity.isFinishing() || !webView.isAttachedToWindow()) {
+                                try {
+                                    writtenFile.delete();
+                                } catch (Throwable ignored) {
+                                }
+                                if (webView != null && !webView.isDestroyed()) {
+                                    webView.evaluateJS("window.navigator.__share__receive('abort')");
+                                }
+                                return;
+                            }
+                            try {
+                                if (fileMimeType == null) {
+                                    intent.setType("text/plain");
+                                } else {
+                                    intent.setType(fileMimeType);
+                                }
+                                if (fileName != null) {
+                                    intent.putExtra(Intent.EXTRA_TITLE, fileName);
+                                }
+                                if (Build.VERSION.SDK_INT >= 24) {
+                                    try {
+                                        intent.putExtra(Intent.EXTRA_STREAM, FileProvider.getUriForFile(launchActivity, ApplicationLoader.getApplicationId() + ".provider", writtenFile));
+                                        intent.setFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                                    } catch (Exception ignore) {
+                                        intent.putExtra(Intent.EXTRA_STREAM, Uri.fromFile(writtenFile));
+                                    }
+                                } else {
+                                    intent.putExtra(Intent.EXTRA_STREAM, Uri.fromFile(writtenFile));
+                                }
+                                launchActivity.whenWebviewShareAPIDone(success -> {
+                                    if (webView != null && !webView.isDestroyed()) {
+                                        webView.evaluateJS("window.navigator.__share__receive(" + (success ? "" : "'abort'") + ")");
+                                    }
+                                });
+                                launchActivity.startActivityForResult(Intent.createChooser(intent, getString(R.string.ShareFile)), LaunchActivity.WEBVIEW_SHARE_API_REQUEST_CODE);
+                            } catch (Throwable e) {
+                                FileLog.e(e);
+                                try {
+                                    writtenFile.delete();
+                                } catch (Throwable ignored) {
+                                }
+                                if (webView != null && !webView.isDestroyed()) {
+                                    webView.evaluateJS("window.navigator.__share__receive('abort')");
+                                }
+                            }
+                        });
+                    });
+                    return;
                 } else {
                     intent.setType("text/plain");
                 }
                 launchActivity.whenWebviewShareAPIDone(success -> {
-                    webView.evaluateJS("window.navigator.__share__receive("+(success?"":"'abort'")+")");
+                    if (webView != null && !webView.isDestroyed()) {
+                        webView.evaluateJS("window.navigator.__share__receive(" + (success ? "" : "'abort'") + ")");
+                    }
                 });
                 launchActivity.startActivityForResult(Intent.createChooser(intent, getString(R.string.ShareFile)), LaunchActivity.WEBVIEW_SHARE_API_REQUEST_CODE);
             });

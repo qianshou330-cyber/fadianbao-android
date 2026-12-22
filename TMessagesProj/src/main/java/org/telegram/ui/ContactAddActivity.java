@@ -559,10 +559,7 @@ public class ContactAddActivity extends BaseFragment implements NotificationCent
         items.add(UItem.asShadow(getString(R.string.AddNotesInfo)));
 
         if (!addContact) {
-            final TLRPC.UserFull userInfo = getMessagesController().getUserFull(user_id);
-            if (userInfo != null && userInfo.birthday == null) {
-                items.add(UItem.asCustom(suggestBirthday));
-            }
+            // FaDianBao: Birthday suggestion RPC is disabled.
             items.add(UItem.asCustom(suggestPhoto));
             items.add(UItem.asCustom(setAvatarCell));
             if (user != null && user.photo != null && user.photo.personal) {

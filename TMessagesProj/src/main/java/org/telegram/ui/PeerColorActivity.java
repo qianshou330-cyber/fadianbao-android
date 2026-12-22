@@ -1882,6 +1882,10 @@ public class PeerColorActivity extends BaseFragment implements NotificationCente
         if (isChannel) {
             finishFragment();
         } else {
+            if (getMessagesController().premiumFeaturesBlocked()) {
+                finishFragment();
+                return;
+            }
             if (!getUserConfig().isPremium()) {
                 showDialog(new PremiumFeatureBottomSheet(PeerColorActivity.this, PremiumPreviewFragment.PREMIUM_FEATURE_NAME_COLOR, true));
                 return;

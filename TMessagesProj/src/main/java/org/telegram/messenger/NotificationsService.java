@@ -31,20 +31,43 @@ public class NotificationsService extends Service {
     private static final String FDB_KEEPALIVE_CHANNEL_NAME = "发电报消息推送服务";
 
     private boolean foregroundStarted = false;
+    private boolean startFailedInCreate = false;
 
     @Override
     public void onCreate() {
         super.onCreate();
-        ensureKeepAliveForeground();
+        if (!org.telegram.ui.FdbPrivacyConsentDialog.hasConsented() || !ApplicationLoader.isPushServiceEnabled()) {
+            startFailedInCreate = true;
+            try {
+                stopSelf();
+            } catch (Throwable ignore) {
+            }
+            return;
+        }
+        if (!ensureKeepAliveForeground()) {
+            startFailedInCreate = true;
+            return;
+        }
         ApplicationLoader.postInitApplication();
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        boolean ok = ensureKeepAliveForeground();
-        if (ok) {
-            FdbKeepAliveRecoveryJob.resetBackoff(this);
+        if (!org.telegram.ui.FdbPrivacyConsentDialog.hasConsented() || !ApplicationLoader.isPushServiceEnabled()) {
+            try {
+                stopSelf();
+            } catch (Throwable ignore) {
+            }
+            return START_NOT_STICKY;
         }
+        if (startFailedInCreate) {
+            return START_NOT_STICKY;
+        }
+        boolean ok = ensureKeepAliveForeground();
+        if (!ok) {
+            return START_NOT_STICKY;
+        }
+        FdbKeepAliveRecoveryJob.resetBackoff(this);
         return START_STICKY;
     }
 
@@ -148,6 +171,7 @@ public class NotificationsService extends Service {
 
     public void onDestroy() {
         foregroundStarted = false;
+        startFailedInCreate = false;
         super.onDestroy();
     }
 }

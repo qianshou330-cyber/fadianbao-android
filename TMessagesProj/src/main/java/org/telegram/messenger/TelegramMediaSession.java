@@ -198,13 +198,20 @@ public class TelegramMediaSession {
         return rootExtras;
     }
 
-    public boolean isPasscodeLocked() {
+    public static boolean isPasscodeLockedStatic() {
+        SharedConfig.loadConfig();
         final int uptime = (int) (SystemClock.elapsedRealtime() / 1000);
         return SharedConfig.passcodeHash.length() > 0 && (
                 SharedConfig.appLocked
+                        || SharedConfig.isWaitingForPasscodeEnter
+                        || (org.telegram.ui.Components.ForegroundDetector.getInstance() != null && AndroidUtilities.needShowPasscode())
                         || SharedConfig.autoLockIn != 0 && SharedConfig.lastPauseTime != 0 && (SharedConfig.lastPauseTime + SharedConfig.autoLockIn) <= uptime
                         || uptime + 5 < SharedConfig.lastPauseTime
         );
+    }
+
+    public boolean isPasscodeLocked() {
+        return isPasscodeLockedStatic();
     }
 
     public interface BrowseChildrenCallback {
@@ -613,6 +620,7 @@ public class TelegramMediaSession {
 
         @Override
         public void onPlay() {
+            if (isPasscodeLocked()) return;
             MessageObject messageObject = MediaController.getInstance().getPlayingMessageObject();
             if (messageObject == null) {
                 if (lastSelectedDialog != 0) {
@@ -630,6 +638,7 @@ public class TelegramMediaSession {
 
         @Override
         public void onSkipToNext() {
+            if (isPasscodeLocked()) return;
             MessageObject playing = MediaController.getInstance().getPlayingMessageObject();
             if (playing != null && playing.isMusic()) {
                 MediaController.getInstance().playNextMessage();
@@ -638,6 +647,7 @@ public class TelegramMediaSession {
 
         @Override
         public void onSkipToPrevious() {
+            if (isPasscodeLocked()) return;
             MessageObject playing = MediaController.getInstance().getPlayingMessageObject();
             if (playing != null && playing.isMusic()) {
                 MediaController.getInstance().playPreviousMessage();
@@ -646,11 +656,13 @@ public class TelegramMediaSession {
 
         @Override
         public void onSkipToQueueItem(long queueId) {
+            if (isPasscodeLocked()) return;
             MediaController.getInstance().playMessageAtIndex((int) queueId);
         }
 
         @Override
         public void onSeekTo(long pos) {
+            if (isPasscodeLocked()) return;
             MessageObject object = MediaController.getInstance().getPlayingMessageObject();
             if (object != null) {
                 MediaController.getInstance().seekToProgress(object, (float) (pos / 1000.0 / object.getDuration()));
@@ -659,6 +671,7 @@ public class TelegramMediaSession {
 
         @Override
         public void onSetRepeatMode(int repeatMode) {
+            if (isPasscodeLocked()) return;
             int newMode;
             switch (repeatMode) {
                 case PlaybackStateCompat.REPEAT_MODE_ONE:
@@ -679,6 +692,7 @@ public class TelegramMediaSession {
 
         @Override
         public void onSetShuffleMode(int shuffleMode) {
+            if (isPasscodeLocked()) return;
             boolean shuffle = shuffleMode == PlaybackStateCompat.SHUFFLE_MODE_ALL
                     || shuffleMode == PlaybackStateCompat.SHUFFLE_MODE_GROUP;
             if (shuffle != SharedConfig.shuffleMusic) {
@@ -700,16 +714,19 @@ public class TelegramMediaSession {
 
         @Override
         public void onPrepareFromMediaId(String mediaId, Bundle extras) {
+            if (isPasscodeLocked()) return;
             onPlayFromMediaId(mediaId, extras);
         }
 
         @Override
         public void onPrepareFromSearch(String query, Bundle extras) {
+            if (isPasscodeLocked()) return;
             onPlayFromSearch(query, extras);
         }
 
         @Override
         public void onPlayFromMediaId(String mediaId, Bundle extras) {
+            if (isPasscodeLocked()) return;
             if (TextUtils.isEmpty(mediaId)) return;
             String[] args = mediaId.split("_");
             if (args.length != 2) return;
@@ -744,6 +761,7 @@ public class TelegramMediaSession {
 
         @Override
         public void onPlayFromSearch(String query, Bundle extras) {
+            if (isPasscodeLocked()) return;
             if (query == null || query.length() == 0) return;
             String q = query.toLowerCase();
             for (int a = 0; a < dialogs.size(); a++) {
@@ -775,6 +793,7 @@ public class TelegramMediaSession {
 
         @Override
         public void onCustomAction(String action, Bundle extras) {
+            if (isPasscodeLocked()) return;
             if (MusicPlayerService.NOTIFY_REPEAT.equals(action)) {
                 SharedConfig.setRepeatMode((SharedConfig.repeatMode + 1) % 3);
                 updateRepeatMode();

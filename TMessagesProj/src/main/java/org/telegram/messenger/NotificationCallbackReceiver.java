@@ -19,6 +19,10 @@ public class NotificationCallbackReceiver extends BroadcastReceiver {
         if (intent == null) {
             return;
         }
+        SharedConfig.loadConfig();
+        if (TelegramMediaSession.isPasscodeLockedStatic()) {
+            return;
+        }
         ApplicationLoader.postInitApplication();
         int currentAccount = intent.getIntExtra("currentAccount", UserConfig.selectedAccount);
         if (!UserConfig.isValidAccount(currentAccount)) {

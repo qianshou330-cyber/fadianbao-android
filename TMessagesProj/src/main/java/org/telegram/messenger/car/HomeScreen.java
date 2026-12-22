@@ -86,6 +86,7 @@ public class HomeScreen extends Screen
         NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.pushMessagesUpdated);
         NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.notificationsCountUpdated);
         NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.activeAccountChanged);
+        NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.passcodeDismissed);
     }
 
     @Override
@@ -93,6 +94,7 @@ public class HomeScreen extends Screen
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.pushMessagesUpdated);
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.notificationsCountUpdated);
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.activeAccountChanged);
+        NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.passcodeDismissed);
     }
 
     @Override
@@ -100,6 +102,8 @@ public class HomeScreen extends Screen
         if (id == NotificationCenter.activeAccountChanged) {
             currentAccount = UserConfig.selectedAccount;
             musicLoadKicked = false;
+            invalidate();
+        } else if (id == NotificationCenter.passcodeDismissed) {
             invalidate();
         } else if ((id == NotificationCenter.pushMessagesUpdated || id == NotificationCenter.notificationsCountUpdated)
                 && TAB_NOTIFICATIONS.equals(activeTabId)) {
@@ -110,6 +114,11 @@ public class HomeScreen extends Screen
     @NonNull
     @Override
     public Template onGetTemplate() {
+        if (TelegramMediaSession.isPasscodeLockedStatic()) {
+            return new MessageTemplate.Builder(LocaleController.getString(R.string.EnterYourTelegramPasscode))
+                    .setHeaderAction(Action.APP_ICON)
+                    .build();
+        }
         TabTemplate.Builder builder = new TabTemplate.Builder(new TabTemplate.TabCallback() {
             @Override
             public void onTabSelected(@NonNull String tabContentId) {
@@ -255,7 +264,7 @@ public class HomeScreen extends Screen
             body = NotificationsController.getInstance(currentAccount)
                     .getShortStringForMessage(mo, senderName, preview);
         } catch (Throwable t) {
-            body = mo.messageText != null ? mo.messageText.toString() : "";
+            body = NotificationsController.replaceSpoilers(mo);
         }
         if (body == null) return null;
 
@@ -409,7 +418,13 @@ public class HomeScreen extends Screen
 
         @Override
         public void onMarkAsRead() {
+            if (TelegramMediaSession.isPasscodeLockedStatic()) {
+                return;
+            }
             AndroidUtilities.runOnUIThread(() -> {
+                if (TelegramMediaSession.isPasscodeLockedStatic()) {
+                    return;
+                }
                 MessagesController.getInstance(currentAccount).markDialogAsRead(
                         dialogId, maxId, maxId, 0, false, 0, 0, true, 0);
                 MessagesController.getInstance(currentAccount).markReactionsAsRead(dialogId, 0);
@@ -418,7 +433,13 @@ public class HomeScreen extends Screen
 
         @Override
         public void onTextReply(@NonNull String text) {
+            if (TelegramMediaSession.isPasscodeLockedStatic()) {
+                return;
+            }
             AndroidUtilities.runOnUIThread(() -> {
+                if (TelegramMediaSession.isPasscodeLockedStatic()) {
+                    return;
+                }
                 AccountInstance ai = AccountInstance.getInstance(currentAccount);
                 ai.getSendMessagesHelper().sendMessage(SendMessagesHelper.SendMessageParams.of(
                         text, dialogId, null, null, null, true, null, null, null, true, 0, 0, null, false));

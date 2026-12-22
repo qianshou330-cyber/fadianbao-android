@@ -93,8 +93,24 @@ public class MusicPlayerService extends Service implements NotificationCenter.No
         return null;
     }
 
+    private static volatile MusicPlayerService instance;
+
+    public static void refreshNotificationForPasscode() {
+        AndroidUtilities.runOnUIThread(() -> {
+            MusicPlayerService service = instance;
+            if (service == null) {
+                return;
+            }
+            MessageObject playing = MediaController.getInstance().getPlayingMessageObject();
+            if (playing != null) {
+                service.createNotification(playing, false);
+            }
+        });
+    }
+
     @Override
     public void onCreate() {
+        instance = this;
         audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);
         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
             NotificationCenter.getInstance(a).addObserver(this, NotificationCenter.messagePlayingDidSeek);
@@ -102,6 +118,7 @@ public class MusicPlayerService extends Service implements NotificationCenter.No
             NotificationCenter.getInstance(a).addObserver(this, NotificationCenter.httpFileDidLoad);
             NotificationCenter.getInstance(a).addObserver(this, NotificationCenter.fileLoaded);
         }
+        NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.passcodeDismissed);
         imageReceiver = new ImageReceiver(null);
         imageReceiver.setDelegate((imageReceiver, set, thumb, memCache) -> {
             if (set && !TextUtils.isEmpty(loadingFilePath)) {
@@ -125,6 +142,9 @@ public class MusicPlayerService extends Service implements NotificationCenter.No
             mediaSession.setCallback(new MediaSessionCompat.Callback() {
                 @Override
                 public void onPlay() {
+                    if (TelegramMediaSession.isPasscodeLockedStatic()) {
+                        return;
+                    }
                     MediaController.getInstance().playMessage(MediaController.getInstance().getPlayingMessageObject());
                 }
 
@@ -135,6 +155,9 @@ public class MusicPlayerService extends Service implements NotificationCenter.No
 
                 @Override
                 public void onSkipToNext() {
+                    if (TelegramMediaSession.isPasscodeLockedStatic()) {
+                        return;
+                    }
                     MessageObject playingMessageObject = MediaController.getInstance().getPlayingMessageObject();
                     if (playingMessageObject != null && playingMessageObject.isMusic()) {
                         MediaController.getInstance().playNextMessage();
@@ -143,6 +166,9 @@ public class MusicPlayerService extends Service implements NotificationCenter.No
 
                 @Override
                 public void onSkipToPrevious() {
+                    if (TelegramMediaSession.isPasscodeLockedStatic()) {
+                        return;
+                    }
                     MessageObject playingMessageObject = MediaController.getInstance().getPlayingMessageObject();
                     if (playingMessageObject != null && playingMessageObject.isMusic()) {
                         MediaController.getInstance().playPreviousMessage();
@@ -151,6 +177,9 @@ public class MusicPlayerService extends Service implements NotificationCenter.No
 
                 @Override
                 public void onSeekTo(long pos) {
+                    if (TelegramMediaSession.isPasscodeLockedStatic()) {
+                        return;
+                    }
                     MessageObject object = MediaController.getInstance().getPlayingMessageObject();
                     if (object != null) {
                         MediaController.getInstance().seekToProgress(object, pos / 1000 / (float) object.getDuration());
@@ -160,6 +189,9 @@ public class MusicPlayerService extends Service implements NotificationCenter.No
 
                 @Override
                 public void onSetRepeatMode(int repeatMode) {
+                    if (TelegramMediaSession.isPasscodeLockedStatic()) {
+                        return;
+                    }
                     int newMode;
                     switch (repeatMode) {
                         case PlaybackStateCompat.REPEAT_MODE_ONE:
@@ -183,6 +215,9 @@ public class MusicPlayerService extends Service implements NotificationCenter.No
 
                 @Override
                 public void onSetShuffleMode(int shuffleMode) {
+                    if (TelegramMediaSession.isPasscodeLockedStatic()) {
+                        return;
+                    }
                     if (shuffleMode == PlaybackStateCompat.SHUFFLE_MODE_ALL || shuffleMode == PlaybackStateCompat.SHUFFLE_MODE_GROUP) {
                         if (!SharedConfig.shuffleMusic) {
                             MediaController.getInstance().setPlaybackOrderType(2);
@@ -201,6 +236,9 @@ public class MusicPlayerService extends Service implements NotificationCenter.No
 
                 @Override
                 public void onCustomAction(String action, android.os.Bundle extras) {
+                    if (TelegramMediaSession.isPasscodeLockedStatic()) {
+                        return;
+                    }
                     if (NOTIFY_REPEAT.equals(action)) {
                         SharedConfig.setRepeatMode((SharedConfig.repeatMode + 1) % 3);
                         updateRepeatMode();
@@ -383,11 +421,17 @@ public class MusicPlayerService extends Service implements NotificationCenter.No
         }
         PendingIntent contentIntent = PendingIntent.getActivity(ApplicationLoader.applicationContext, 0, intent, fixIntentFlags(PendingIntent.FLAG_IMMUTABLE));
 
+        boolean passcodeLocked = TelegramMediaSession.isPasscodeLockedStatic();
         Notification notification;
         Bitmap albumArt = null;
         Bitmap fullAlbumArt = null;
         long duration = (long) (messageObject.getDuration() * 1000);
-        if (messageObject.isMusic()) {
+        if (passcodeLocked) {
+            loadingFilePath = null;
+            imageReceiver.setImageBitmap((BitmapDrawable) null);
+            contentTitle = LocaleController.getString(R.string.AppName);
+            contentText = "";
+        } else if (messageObject.isMusic()) {
             String artworkUrl = messageObject.getArtworkUrl(true);
             String artworkUrlBig = messageObject.getArtworkUrl(false);
 
@@ -434,6 +478,7 @@ public class MusicPlayerService extends Service implements NotificationCenter.No
                 contentText = LocaleController.getString(R.string.AttachRound);
             }
         }
+        String albumTitle = (!passcodeLocked && audioInfo != null && messageObject.isMusic()) ? audioInfo.getAlbum() : null;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
             boolean isPlaying = !MediaController.getInstance().isMessagePaused();
 
@@ -457,7 +502,7 @@ public class MusicPlayerService extends Service implements NotificationCenter.No
                     .setOngoing(isPlaying)
                     .setContentTitle(contentTitle)
                     .setContentText(contentText)
-                    .setSubText(audioInfo != null && messageObject.isMusic() ? audioInfo.getAlbum() : null)
+                    .setSubText(albumTitle)
                     .setContentIntent(contentIntent)
                     .setDeleteIntent(pendingStop)
                     .setShowWhen(false)
@@ -538,32 +583,65 @@ public class MusicPlayerService extends Service implements NotificationCenter.No
                     .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, contentText)
                     .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, duration)
                     .putString(MediaMetadataCompat.METADATA_KEY_TITLE, contentTitle)
-                    .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, audioInfo != null && messageObject.isMusic() ? audioInfo.getAlbum() : null);
-            if (fullAlbumArt != null && !fullAlbumArt.isRecycled()) {
+                    .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, albumTitle);
+            if (!passcodeLocked && fullAlbumArt != null && !fullAlbumArt.isRecycled()) {
                 meta.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, fullAlbumArt);
             }
 
             mediaSession.setMetadata(meta.build());
 
-            bldr.setVisibility(Notification.VISIBILITY_PUBLIC);
+            bldr.setVisibility(passcodeLocked ? Notification.VISIBILITY_PRIVATE : Notification.VISIBILITY_PUBLIC);
 
             notification = bldr.build();
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 if (!foregroundServiceIsStarted) {
-                    foregroundServiceIsStarted = true;
-                    startForeground(ID_NOTIFICATION, notification);
+                    try {
+                        startForeground(ID_NOTIFICATION, notification);
+                        foregroundServiceIsStarted = true;
+                    } catch (Throwable e) {
+                        foregroundServiceIsStarted = false;
+                        FileLog.e(e);
+                        try {
+                            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+                            if (nm != null) {
+                                nm.notify(ID_NOTIFICATION, notification);
+                            }
+                        } catch (Throwable ignore) {
+                        }
+                    }
                 } else {
                     NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-                    nm.notify(ID_NOTIFICATION, notification);
+                    if (nm != null) {
+                        nm.notify(ID_NOTIFICATION, notification);
+                    }
                 }
             } else {
                 if (isPlaying) {
-                    startForeground(ID_NOTIFICATION, notification);
+                    try {
+                        startForeground(ID_NOTIFICATION, notification);
+                        foregroundServiceIsStarted = true;
+                    } catch (Throwable e) {
+                        foregroundServiceIsStarted = false;
+                        FileLog.e(e);
+                        try {
+                            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+                            if (nm != null) {
+                                nm.notify(ID_NOTIFICATION, notification);
+                            }
+                        } catch (Throwable ignore) {
+                        }
+                    }
                 } else {
-                    stopForeground(false);
+                    foregroundServiceIsStarted = false;
+                    try {
+                        stopForeground(false);
+                    } catch (Throwable ignore) {
+                    }
                     NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-                    nm.notify(ID_NOTIFICATION, notification);
+                    if (nm != null) {
+                        nm.notify(ID_NOTIFICATION, notification);
+                    }
                 }
             }
 
@@ -578,6 +656,7 @@ public class MusicPlayerService extends Service implements NotificationCenter.No
                     .setSmallIcon(R.drawable.player)
                     .setContentIntent(contentIntent)
                     .setChannelId(NotificationsController.OTHER_NOTIFICATIONS_CHANNEL)
+                    .setVisibility(passcodeLocked ? NotificationCompat.VISIBILITY_PRIVATE : NotificationCompat.VISIBILITY_PUBLIC)
                     .setContentTitle(contentTitle).build();
 
             notification.contentView = simpleContentView;
@@ -656,24 +735,37 @@ public class MusicPlayerService extends Service implements NotificationCenter.No
             if (supportBigNotifications) {
                 notification.bigContentView.setTextViewText(R.id.player_song_name, contentTitle);
                 notification.bigContentView.setTextViewText(R.id.player_author_name, contentText);
-                notification.bigContentView.setTextViewText(R.id.player_album_title, audioInfo != null && !TextUtils.isEmpty(audioInfo.getAlbum()) ? audioInfo.getAlbum() : "");
+                notification.bigContentView.setTextViewText(R.id.player_album_title, !TextUtils.isEmpty(albumTitle) ? albumTitle : "");
             }
             notification.flags |= Notification.FLAG_ONGOING_EVENT;
-            startForeground(ID_NOTIFICATION, notification);
+            try {
+                startForeground(ID_NOTIFICATION, notification);
+                foregroundServiceIsStarted = true;
+            } catch (Throwable e) {
+                foregroundServiceIsStarted = false;
+                FileLog.e(e);
+                try {
+                    NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+                    if (nm != null) {
+                        nm.notify(ID_NOTIFICATION, notification);
+                    }
+                } catch (Throwable ignore) {
+                }
+            }
         }
 
         if (remoteControlClient != null) {
             int currentID = MediaController.getInstance().getPlayingMessageObject().getId();
-            if (notificationMessageID != currentID) {
-                notificationMessageID = currentID;
+            if (notificationMessageID != currentID || passcodeLocked) {
+                notificationMessageID = passcodeLocked ? 0 : currentID;
                 RemoteControlClient.MetadataEditor metadataEditor = remoteControlClient.editMetadata(true);
                 metadataEditor.putString(MediaMetadataRetriever.METADATA_KEY_ARTIST, contentText);
                 metadataEditor.putString(MediaMetadataRetriever.METADATA_KEY_TITLE, contentTitle);
-                if (audioInfo != null && !TextUtils.isEmpty(audioInfo.getAlbum())) {
-                    metadataEditor.putString(MediaMetadataRetriever.METADATA_KEY_ALBUM, audioInfo.getAlbum());
+                if (!TextUtils.isEmpty(albumTitle)) {
+                    metadataEditor.putString(MediaMetadataRetriever.METADATA_KEY_ALBUM, albumTitle);
                 }
                 metadataEditor.putLong(MediaMetadataRetriever.METADATA_KEY_DURATION, MediaController.getInstance().getPlayingMessageObject().audioPlayerDuration * 1000L);
-                if (fullAlbumArt != null) {
+                if (!passcodeLocked && fullAlbumArt != null) {
                     try {
                         metadataEditor.putBitmap(RemoteControlClient.MetadataEditor.BITMAP_KEY_ARTWORK, fullAlbumArt);
                     } catch (Throwable e) {
@@ -814,9 +906,16 @@ public class MusicPlayerService extends Service implements NotificationCenter.No
     @SuppressLint("NewApi")
     @Override
     public void onDestroy() {
+        if (instance == this) {
+            instance = null;
+        }
         unregisterReceiver(headsetPlugReceiver);
         super.onDestroy();
-        stopForeground(true);
+        foregroundServiceIsStarted = false;
+        try {
+            stopForeground(true);
+        } catch (Throwable ignore) {
+        }
         if (remoteControlClient != null) {
             RemoteControlClient.MetadataEditor metadataEditor = remoteControlClient.editMetadata(true);
             metadataEditor.clear();
@@ -827,6 +926,7 @@ public class MusicPlayerService extends Service implements NotificationCenter.No
             mediaSession.setCallback(null);
             mediaSession.setActive(false);
         }
+        NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.passcodeDismissed);
         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
             NotificationCenter.getInstance(a).removeObserver(this, NotificationCenter.messagePlayingDidSeek);
             NotificationCenter.getInstance(a).removeObserver(this, NotificationCenter.messagePlayingPlayStateChanged);
@@ -837,7 +937,12 @@ public class MusicPlayerService extends Service implements NotificationCenter.No
 
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
-        if (id == NotificationCenter.messagePlayingPlayStateChanged) {
+        if (id == NotificationCenter.passcodeDismissed) {
+            MessageObject messageObject = MediaController.getInstance().getPlayingMessageObject();
+            if (messageObject != null) {
+                createNotification(messageObject, false);
+            }
+        } else if (id == NotificationCenter.messagePlayingPlayStateChanged) {
             MessageObject messageObject = MediaController.getInstance().getPlayingMessageObject();
             if (messageObject != null) {
                 createNotification(messageObject, false);

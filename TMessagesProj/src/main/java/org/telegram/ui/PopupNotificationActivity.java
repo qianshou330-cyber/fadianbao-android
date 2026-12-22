@@ -169,6 +169,9 @@ public class PopupNotificationActivity extends Activity implements NotificationC
         }
         if (fdbFlagSecureReason == null) {
             fdbFlagSecureReason = new org.telegram.messenger.FlagSecureReason(window, () -> {
+                if (!AndroidUtilities.allowScreenCapture()) {
+                    return true;
+                }
                 int selectedAcc = (UserConfig.selectedAccount >= 0 && UserConfig.selectedAccount < UserConfig.MAX_ACCOUNT_COUNT) ? UserConfig.selectedAccount : 0;
                 if (org.telegram.messenger.FdbConfig.getInstance(selectedAcc).shouldBlockScreenshots()) {
                     return true;
@@ -208,6 +211,10 @@ public class PopupNotificationActivity extends Activity implements NotificationC
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (org.telegram.messenger.TelegramMediaSession.isPasscodeLockedStatic()) {
+            finish();
+            return;
+        }
         attachFdbFlagSecure();
         Theme.createDialogsResources(this);
         Theme.createChatResources(this, false);
@@ -1501,6 +1508,10 @@ public class PopupNotificationActivity extends Activity implements NotificationC
     @Override
     protected void onResume() {
         super.onResume();
+        if (org.telegram.messenger.TelegramMediaSession.isPasscodeLockedStatic()) {
+            finish();
+            return;
+        }
         if (fdbFlagSecureReason != null) {
             fdbFlagSecureReason.invalidate();
         }
@@ -1510,7 +1521,9 @@ public class PopupNotificationActivity extends Activity implements NotificationC
         }
         fixLayout();
         checkAndUpdateAvatar();
-        wakeLock.acquire(7000);
+        if (wakeLock != null) {
+            wakeLock.acquire(7000);
+        }
     }
 
     @Override
@@ -1637,7 +1650,7 @@ public class PopupNotificationActivity extends Activity implements NotificationC
         super.onDestroy();
         onFinish();
         MediaController.getInstance().setFeedbackView(chatActivityEnterView, false);
-        if (wakeLock.isHeld()) {
+        if (wakeLock != null && wakeLock.isHeld()) {
             wakeLock.release();
         }
         if (avatarImageView != null) {
@@ -1666,7 +1679,7 @@ public class PopupNotificationActivity extends Activity implements NotificationC
         if (chatActivityEnterView != null) {
             chatActivityEnterView.onDestroy();
         }
-        if (wakeLock.isHeld()) {
+        if (wakeLock != null && wakeLock.isHeld()) {
             wakeLock.release();
         }
     }

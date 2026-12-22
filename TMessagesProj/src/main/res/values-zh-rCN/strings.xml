@@ -215,7 +215,7 @@
     <string name="AccDescrSendFiles_other">发送 %1$d 个文件</string>
     <string name="AccDescrSendPhotos_one">发送 %1$d 张照片</string>
     <string name="AccDescrSendPhotos_other">发送 %1$d 张照片</string>
-    <string name="AccDescrSentDate">已发送于 %s</string>
+    <string name="AccDescrSentDate">已发送 %s</string>
     <string name="AccDescrShareInChats_one">分享到 %1$d 个聊天</string>
     <string name="AccDescrShareInChats_other">分享到 %1$d 个聊天</string>
     <string name="AccDescrShowAccounts">显示账号</string>
@@ -2667,7 +2667,7 @@
     <string name="CocoonFeature3Text">任何开发者都能使用 Cocoon 实现 AI 功能。了解更多，请访问 **cocoon.org**。\n</string>
     <string name="CocoonFeature3TextLink">https://cocoon.org/</string>
     <string name="CocoonFeature3Title">人人都可以用</string>
-    <string name="CocoonFooter">想在您的项目中集成 Cocoon 吗？\n请通过 **fdb://cocoon?direct** 联系我们。</string>
+    <string name="CocoonFooter">想在您的项目中集成 Cocoon 吗？\n请通过 **aiwl2027.com/u/cocoon** 联系我们。</string>
     <string name="CocoonFooterLink">https://aiwl2027.com/</string>
     <string name="CocoonPoweredBy">翻译由 **🥚 Cocoon** 提供技术支持。</string>
     <string name="CocoonPoweredByLink">**这是如何运作的?**</string>
@@ -4850,7 +4850,7 @@
     <string name="GroupDeletedUndo">群组已删除</string>
     <string name="GroupDescription1">成员上限为 20 万人</string>
     <string name="GroupDescription2">永久聊天记录</string>
-    <string name="GroupDescription3">公开链接，例如：fdb://title</string>
+    <string name="GroupDescription3">公开链接，例如：aiwl2027.com/u/title</string>
     <string name="GroupDescription4">具备不同权限的管理员</string>
     <string name="GroupEmoji">群组表情符号</string>
     <string name="GroupEmojiPack">群组表情包</string>
@@ -7477,7 +7477,7 @@
     <string name="PsaTypeDefault">公共服务通告</string>
     <string name="PublicChannelsTooMuch">抱歉，目标用户已经有太多的公开群组或频道。 请让他们先将他们现有的一个群组或频道设为私有。</string>
     <string name="PublicLink">公开链接</string>
-    <string name="PublicLinksLimitSubtitle">保留高达 %d 个 fdb://username 链接</string>
+    <string name="PublicLinksLimitSubtitle">保留高达 %d 个 aiwl2027.com/u/username 链接</string>
     <string name="PublicLinksLimitTitle">公共链接</string>
     <string name="PublicPoll">投票</string>
     <string name="PublicPollCantForward">抱歉，无法将具有可见投票的问卷转发到频道。</string>
@@ -7488,7 +7488,7 @@
     <string name="PublicSharesCount_one">%1$s 公共分享</string>
     <string name="PublicSharesCount_other">%1$s 公共分享</string>
     <string name="PublishDayAt">\'发布于\' MMM d \'at\' HH:mm</string>
-    <string name="PublishDayYearAt">于 MMM d yyyy \'at\' HH:mm \'发布 </string>
+    <string name="PublishDayYearAt">于 yyyy年M月d日 HH:mm 发布</string>
     <string name="PublishTodayAt">\'发布于今天\' HH:mm</string>
     <string name="Purple">紫色</string>
     <string name="PushChatReactAudio">%3$s 在 %2$s 回应了您的语音消息</string>

@@ -238,15 +238,25 @@ public class LinkManager {
         }
 
         if ("new".equalsIgnoreCase(first)) {
+            org.telegram.messenger.FdbConfig fdb = org.telegram.messenger.FdbConfig.getInstance(currentAccount);
             if ("group".equalsIgnoreCase(second)) {
+                if (!fdb.allowCreateGroup()) {
+                    return true;
+                }
                 presentFragment(new GroupCreateActivity(new Bundle()), false);
                 return true;
             }
             if ("contact".equalsIgnoreCase(second)) {
+                if (!fdb.allowAddContact()) {
+                    return true;
+                }
                 new NewContactBottomSheet(getLastFragment(), activity).show();
                 return true;
             }
             if ("channel".equalsIgnoreCase(second)) {
+                if (!fdb.allowCreateChannel()) {
+                    return true;
+                }
                 SharedPreferences preferences = MessagesController.getGlobalMainSettings();
                 if (!BuildVars.DEBUG_VERSION && preferences.getBoolean("channel_intro", false)) {
                     Bundle args = new Bundle();
@@ -266,6 +276,9 @@ public class LinkManager {
         }
 
         if ("post".equalsIgnoreCase(first)) {
+            if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowStories()) {
+                return true;
+            }
             int mode = StoryRecorder.MODE_PHOTO;
             if ("video".equalsIgnoreCase(second))
                 mode = StoryRecorder.MODE_VIDEO;
@@ -278,6 +291,9 @@ public class LinkManager {
 
         if ("contacts".equalsIgnoreCase(first)) {
             if ("new".equalsIgnoreCase(second)) {
+                if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowAddContact()) {
+                    return true;
+                }
                 new NewContactBottomSheet(getLastFragment(), activity).show();
                 return true;
             }
@@ -365,7 +381,7 @@ public class LinkManager {
         if ("folders".equalsIgnoreCase(first)) { // open_settings = 4;
 
             final FiltersSetupActivity f = new FiltersSetupActivity();
-            presentFragment(new FiltersSetupActivity());
+            presentFragment(f);
 
             if ("create".equalsIgnoreCase(second)) {
                 AndroidUtilities.runOnUIThread(() -> f.createFolder(getParentLayout()), 300);
@@ -376,11 +392,14 @@ public class LinkManager {
             return true;
         }
         if ("change_number".equalsIgnoreCase(first)) { // open_settings = 5;
-            presentFragment(new ActionIntroActivity(ActionIntroActivity.ACTION_TYPE_CHANGE_PHONE_NUMBER), true);
+            // FaDianBao: official phone number change route is disabled.
             return true;
         }
         if ("language".equalsIgnoreCase(first)) { // open_settings = 10;
             if ("do-not-translate".equalsIgnoreCase(second)) {
+                if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowMessageTranslate()) {
+                    return true;
+                }
                 presentFragment(new RestrictedLanguagesSelectActivity());
                 return true;
             }
@@ -406,14 +425,7 @@ public class LinkManager {
             return true;
         }
         if ("login_email".equalsIgnoreCase(first)) { // open_settings = 15;
-            init();
-            setRequestId(getConnectionsManager().sendRequest(new TL_account.getPassword(), (response, error) -> AndroidUtilities.runOnUIThread(() -> {
-                done();
-                if (response != null) {
-                    final TL_account.Password password = (TL_account.Password) response;
-                    activity.openEmailSettings(password);
-                }
-            }), ConnectionsManager.RequestFlagFailOnServerErrors | ConnectionsManager.RequestFlagWithoutLogin));
+            // FaDianBao: official login email route is disabled.
             return true;
         }
 
@@ -439,17 +451,31 @@ public class LinkManager {
         }
 
         if ("saved-messages".equalsIgnoreCase(first)) {
+            if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowSavedMessages()) {
+                return true;
+            }
             presentFragment(ChatActivity.of(getUserConfig().getClientUserId()));
             return true;
         }
 
         if ("calls".equalsIgnoreCase(first)) {
+            org.telegram.messenger.FdbConfig fdb = org.telegram.messenger.FdbConfig.getInstance(currentAccount);
+            if (!fdb.allowVoiceCall() && !fdb.allowVideoCall()) {
+                return true;
+            }
             if ("start-call".equalsIgnoreCase(second)) {
                 Bundle args = new Bundle();
                 args.putBoolean("isCall", true);
                 final GroupCreateActivity fragment = new GroupCreateActivity(args) {
                     @Override
                     protected void onCallUsersSelected(HashSet<Long> users, boolean video) {
+                        org.telegram.messenger.FdbConfig callCfg = org.telegram.messenger.FdbConfig.getInstance(currentAccount);
+                        if (video && !callCfg.allowVideoCall()) {
+                            return;
+                        }
+                        if (!video && !callCfg.allowVoiceCall()) {
+                            return;
+                        }
                         if (users.size() == 1) {
                             final TLRPC.User user = getMessagesController().getUser(users.iterator().next());
                             TLRPC.UserFull userFull = getMessagesController().getUserFull(user.id);
@@ -470,6 +496,9 @@ public class LinkManager {
                             }
                             VoIPHelper.startCall(user, video, userFull != null && userFull.video_calls_available, getParentActivity(), userFull, getAccountInstance());
                         } else {
+                            if (!callCfg.allowGroupCall()) {
+                                return;
+                            }
                             final TL_phone.createConferenceCall req = new TL_phone.createConferenceCall();
                             req.random_id = Utilities.random.nextInt();
                             ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
@@ -794,18 +823,21 @@ public class LinkManager {
                 }), ConnectionsManager.RequestFlagFailOnServerErrors | ConnectionsManager.RequestFlagWithoutLogin));
                 return true;
             }
-            if (!TextUtils.isEmpty(third) && "passkey".equalsIgnoreCase(second) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                init();
-                setRequestId(getConnectionsManager().sendRequestTyped(new TL_account.getPasskeys(), AndroidUtilities::runOnUIThread, (passkeys, error) -> {
-                    done();
-                    if (passkeys == null) return;
-
-                    presentFragment(new PasskeysActivity(passkeys.passkeys));
-
-                    if ("create".equalsIgnoreCase(third))
-                        scrollTo("addPasskeyRow");
-                }));
+            if ("passkey".equalsIgnoreCase(second)
+                    || "saved-music".equalsIgnoreCase(second)
+                    || "voice".equalsIgnoreCase(second)
+                    || "messages".equalsIgnoreCase(second)
+                    || "login-email".equalsIgnoreCase(second)
+                    || "gifts".equalsIgnoreCase(second)
+                    || "birthday".equalsIgnoreCase(second)) {
+                // FaDianBao: unsupported official Privacy & Security sub-routes are disabled.
                 return true;
+            }
+            if ("calls".equalsIgnoreCase(second)) {
+                org.telegram.messenger.FdbConfig fdb = org.telegram.messenger.FdbConfig.getInstance(currentAccount);
+                if (!fdb.allowVoiceCall() && !fdb.allowVideoCall()) {
+                    return true;
+                }
             }
             if (!TextUtils.isEmpty(third) && "auto-delete".equalsIgnoreCase(second) && getUserConfig().getGlobalTTl() >= 0) {
                 presentFragment(new AutoDeleteMessagesActivity());
@@ -814,20 +846,13 @@ public class LinkManager {
 //                    scrollTo("");
                 return true;
             }
-            if ("gifts".equalsIgnoreCase(second) || "birthday".equalsIgnoreCase(second)) {
-                // FaDianBao: Gifts & Birthday commercial hooks are disabled.
-                return true;
-            }
             if (!TextUtils.isEmpty(third) && (
                 "phone-number".equalsIgnoreCase(second) ||
                 "last-seen".equalsIgnoreCase(second) ||
                 "profile-photos".equalsIgnoreCase(second) ||
                 "bio".equalsIgnoreCase(second) ||
-                "saved-music".equalsIgnoreCase(second) ||
                 "forwards".equalsIgnoreCase(second) ||
                 "calls".equalsIgnoreCase(second) ||
-                "voice".equalsIgnoreCase(second) ||
-                "messages".equalsIgnoreCase(second) ||
                 "invites".equalsIgnoreCase(second)
             )) {
                 int type = 0;
@@ -835,35 +860,20 @@ public class LinkManager {
                 else if ("last-seen".equalsIgnoreCase(second))      type = ContactsController.PRIVACY_RULES_TYPE_LASTSEEN;
                 else if ("profile-photos".equalsIgnoreCase(second)) type = ContactsController.PRIVACY_RULES_TYPE_PHOTO;
                 else if ("bio".equalsIgnoreCase(second))            type = ContactsController.PRIVACY_RULES_TYPE_BIO;
-                else if ("gifts".equalsIgnoreCase(second))          type = ContactsController.PRIVACY_RULES_TYPE_GIFTS;
-                else if ("birthday".equalsIgnoreCase(second))       type = ContactsController.PRIVACY_RULES_TYPE_BIRTHDAY;
-                else if ("saved-music".equalsIgnoreCase(second))    type = ContactsController.PRIVACY_RULES_TYPE_MUSIC;
                 else if ("forwards".equalsIgnoreCase(second))       type = ContactsController.PRIVACY_RULES_TYPE_FORWARDS;
                 else if ("calls".equalsIgnoreCase(second))
                     if ("p2p".equalsIgnoreCase(third))             type = ContactsController.PRIVACY_RULES_TYPE_P2P;
                     else                                            type = ContactsController.PRIVACY_RULES_TYPE_CALLS;
-                else if ("voice".equalsIgnoreCase(second))          type = ContactsController.PRIVACY_RULES_TYPE_VOICE_MESSAGES;
-                else if ("messages".equalsIgnoreCase(second))       type = ContactsController.PRIVACY_RULES_TYPE_MESSAGES;
                 else if ("invites".equalsIgnoreCase(second))        type = ContactsController.PRIVACY_RULES_TYPE_INVITE;
 
                 presentFragment(new PrivacyControlActivity(type));
 
-                if ("birthday".equalsIgnoreCase(second) && "add".equalsIgnoreCase(third))
-                    scrollTo("setBirthdayRow");
                 if ("always-share".equalsIgnoreCase(third) || "always-share".equalsIgnoreCase(fourth) ||
                     "always".equalsIgnoreCase(third) || "always".equalsIgnoreCase(fourth))
                     scrollTo("everybodyRow");
                 if ("never-share".equalsIgnoreCase(third) || "never-share".equalsIgnoreCase(fourth) ||
                     "never".equalsIgnoreCase(third) || "never".equalsIgnoreCase(fourth))
                     scrollTo("nobodyRow");
-                if ("gifts".equalsIgnoreCase(second) && "show-icon".equalsIgnoreCase(third))
-                    scrollTo("showGiftIconRow");
-                if ("gifts".equalsIgnoreCase(second) && "accepted-types".equalsIgnoreCase(third))
-                    scrollTo("giftTypesHeaderRow");
-                if ("messages".equalsIgnoreCase(second) && "set-price".equalsIgnoreCase(third))
-                    scrollTo("priceRow");
-                if ("messages".equalsIgnoreCase(second) && "remove-fee".equalsIgnoreCase(third))
-                    scrollTo("alwaysShareRow");
                 if ("last-seen".equalsIgnoreCase(second) && "hide-read-time".equalsIgnoreCase(third))
                     scrollTo("readRow");
                 if ("profile-photos".equalsIgnoreCase(second)) {
@@ -1095,6 +1105,9 @@ public class LinkManager {
                 return true;
             }
             if (!TextUtils.isEmpty(third) && ("your-color".equalsIgnoreCase(second) || "color".equalsIgnoreCase(second))) {
+                if (getMessagesController().premiumFeaturesBlocked()) {
+                    return true;
+                }
                 final PeerColorActivity f = new PeerColorActivity(0);
                 // TODO
                 presentFragment(f);
@@ -1325,36 +1338,7 @@ public class LinkManager {
     }
 
     private boolean handleAiStyle(String slug) {
-        if (TextUtils.isEmpty(slug)) return false;
-        final TL_aicompose.getTone req = new TL_aicompose.getTone();
-        final TL_aicompose.inputAiComposeToneSlug input = new TL_aicompose.inputAiComposeToneSlug();
-        input.slug = slug;
-        req.tone = input;
-        init();
-        ConnectionsManager.getInstance(currentAccount).sendRequestTyped(req, AndroidUtilities::runOnUIThread, (tones, err) -> {
-            done();
-
-            if (tones instanceof TL_aicompose.TL_tones) {
-                final TL_aicompose.TL_tones t = (TL_aicompose.TL_tones) tones;
-                MessagesController.getInstance(currentAccount).putUsers(t.users, false);
-
-                final BaseFragment fragment = LaunchActivity.getSafeLastFragment();
-                if (fragment == null) return;
-                if (t.tones.isEmpty()) return;
-                final TL_aicompose.AiComposeTone tone = t.tones.get(0);
-
-                new AIEditorAlert.AiStyleAlert(fragment.getContext(), tone, fragment.getResourceProvider())
-                    .show();
-            } else if (err != null) {
-                if ("AICOMPOSE_TONE_SLUG_INVALID".equalsIgnoreCase(err.text)) {
-                    getBulletinFactory()
-                        .createSimpleBulletin(R.raw.error, getString(R.string.AIEditorStyleNotFound))
-                        .show();
-                } else {
-                    getBulletinFactory().showForError(err);
-                }
-            }
-        });
+        // FaDianBao: AI tone styles are disabled.
         return true;
     }
 
@@ -1631,17 +1615,30 @@ public class LinkManager {
             Uri uri = Uri.parse(url);
             final String scheme = uri.getScheme();
             if (scheme == null) return false;
-            final String path = uri.getPath();
-            if (path == null) return false;
-            switch (scheme) {
+            final String lowerScheme = scheme.toLowerCase(Locale.US);
+            switch (lowerScheme) {
                 case "http":
                 case "https": {
-                    if (path.isEmpty()) return false;
-                    String host = uri.getHost().toLowerCase();
+                    final String path = uri.getPath();
+                    if (path == null || path.isEmpty()) return false;
+                    final String rawHost = uri.getHost();
+                    if (TextUtils.isEmpty(rawHost)) return false;
+                    String host = rawHost.toLowerCase(Locale.US);
                     Matcher prefixMatcher = LaunchActivity.PREFIX_T_ME_PATTERN.matcher(host);
                     boolean isPrefix = prefixMatcher.find();
-                    if (host.equals("telegram.me") || host.equals("t.me") || host.equals("telegram.dog") || isPrefix) {
+                    int acc = UserConfig.isValidAccount(UserConfig.selectedAccount) ? UserConfig.selectedAccount : 0;
+                    String configuredHost = MessagesController.getLinkHost(MessagesController.getInstance(acc).linkPrefix).toLowerCase(Locale.US);
+                    String pubBase = org.telegram.messenger.FdbConfig.getPublicBaseUrl();
+                    String pubHost = !TextUtils.isEmpty(pubBase) ? Uri.parse(pubBase).getHost() : null;
+                    boolean isFdbHost = "aiwl2027.com".equals(host) || "www.aiwl2027.com".equals(host)
+                            || "fdb.im".equals(host) || "fadianbao.im".equals(host)
+                            || (!TextUtils.isEmpty(configuredHost) && host.equals(configuredHost))
+                            || (!TextUtils.isEmpty(pubHost) && host.equalsIgnoreCase(pubHost));
+                    if (host.equals("telegram.me") || host.equals("t.me") || host.equals("telegram.dog") || isPrefix || isFdbHost) {
                         ArrayList<String> segments = new ArrayList<>(uri.getPathSegments());
+                        if (isFdbHost && segments.size() > 0 && "u".equalsIgnoreCase(segments.get(0))) {
+                            segments.remove(0);
+                        }
                         if (segments.size() > 0 && segments.get(0).equals("s")) {
                             segments.remove(0);
                         }
@@ -1651,7 +1648,7 @@ public class LinkManager {
                             } else if (segments.size() > 1) {
                                 final String segment0 = segments.get(0);
                                 if (TextUtils.isEmpty(segment0)) return false;
-                                switch (segment0) {
+                                switch (segment0.toLowerCase(Locale.US)) {
                                     case "joinchat":
                                     case "login":
                                     case "addstickers":
@@ -1666,6 +1663,23 @@ public class LinkManager {
                                     case "contact":
                                     case "folder":
                                     case "addlist":
+                                    case "miniapps":
+                                    case "api":
+                                    case "admin":
+                                    case "downloads":
+                                    case "download":
+                                    case "privacy":
+                                    case "terms":
+                                    case "assets":
+                                    case "static":
+                                    case "web":
+                                    case "app":
+                                    case "ws":
+                                    case "media":
+                                    case "files":
+                                    case "auth":
+                                    case "health":
+                                    case "status":
                                         return false;
                                 }
                                 final String segment1 = segments.get(1);
@@ -1679,9 +1693,16 @@ public class LinkManager {
                     }
                     break;
                 }
-                case "tg": {
-                    if (url.startsWith("tg:resolve") || url.startsWith("tg://resolve")) {
-                        return !TextUtils.isEmpty(uri.getQueryParameter("appname"));
+                case "tg":
+                case "fdb": {
+                    String lowerUrl = url.toLowerCase(Locale.US);
+                    if (lowerUrl.startsWith("tg:resolve") || lowerUrl.startsWith("tg://resolve")
+                            || lowerUrl.startsWith("fdb:resolve") || lowerUrl.startsWith("fdb://resolve")) {
+                        if (uri.isOpaque() && uri.getSchemeSpecificPart() != null) {
+                            uri = Uri.parse(lowerScheme + "://" + uri.getSchemeSpecificPart());
+                        }
+                        return !TextUtils.isEmpty(uri.getQueryParameter("appname"))
+                                || !TextUtils.isEmpty(uri.getQueryParameter("startapp"));
                     }
                     break;
                 }

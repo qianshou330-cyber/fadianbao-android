@@ -1138,6 +1138,32 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
         this.parentActivity = parentActivity;
     }
 
+    public void pauseWebViewForPasscode() {
+        if (sensors != null) {
+            sensors.pause();
+        }
+        BotWebViewContainer.MyWebView webView = webViewContainer == null ? null : webViewContainer.getWebView();
+        if (webView != null && !webView.isDestroyed()) {
+            try {
+                webView.onPause();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    public void resumeWebViewForPasscode() {
+        if (sensors != null) {
+            sensors.resume();
+        }
+        BotWebViewContainer.MyWebView webView = webViewContainer == null ? null : webViewContainer.getWebView();
+        if (webView != null && !webView.isDestroyed()) {
+            try {
+                webView.onResume();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
     private boolean themedNavBarColor = true;
     private boolean hasThemedActionBarSignature;
     private int themedActionBarSignature;

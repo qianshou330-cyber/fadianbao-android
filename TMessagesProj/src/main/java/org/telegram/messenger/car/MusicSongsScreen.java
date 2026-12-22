@@ -45,6 +45,7 @@ public class MusicSongsScreen extends Screen
         NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.messagePlayingDidStart);
         NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.messagePlayingPlayStateChanged);
         NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.activeAccountChanged);
+        NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.passcodeDismissed);
     }
 
     @Override
@@ -52,6 +53,7 @@ public class MusicSongsScreen extends Screen
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.messagePlayingDidStart);
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.messagePlayingPlayStateChanged);
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.activeAccountChanged);
+        NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.passcodeDismissed);
     }
 
     @Override
@@ -67,6 +69,12 @@ public class MusicSongsScreen extends Screen
     @Override
     public Template onGetTemplate() {
         TelegramMediaSession session = TelegramMediaSession.getInstance(getCarContext().getApplicationContext());
+        if (session.isPasscodeLocked()) {
+            return new MessageTemplate.Builder(LocaleController.getString(R.string.EnterYourTelegramPasscode))
+                    .setTitle(LocaleController.getString(R.string.AppName))
+                    .setHeaderAction(Action.BACK)
+                    .build();
+        }
         String headerTitle = title.isEmpty() ? " " : title;
 
         ArrayList<MessageObject> songs = session.getMusicMessages(dialogId);
@@ -115,6 +123,9 @@ public class MusicSongsScreen extends Screen
     private void playAtIndex(int index) {
         try {
             TelegramMediaSession session = TelegramMediaSession.getInstance(getCarContext().getApplicationContext());
+            if (session.isPasscodeLocked()) {
+                return;
+            }
             MediaControllerCompat controller = session.getSession().getController();
             controller.getTransportControls().playFromMediaId(dialogId + "_" + index, null);
         } catch (Throwable ignored) {

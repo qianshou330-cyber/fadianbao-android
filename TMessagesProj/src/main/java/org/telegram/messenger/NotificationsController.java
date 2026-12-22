@@ -398,8 +398,7 @@ public class NotificationsController extends BaseController implements Notificat
                         ? LocaleController.getString(R.string.NotificationWalletTonConnectRequest)
                         : LocaleController.formatString(R.string.NotificationWalletTonConnectRequestDapp, dapp);
                 Intent intent = new Intent(ApplicationLoader.applicationContext, LaunchActivity.class);
-                intent.setAction(Intent.ACTION_VIEW);
-                intent.setData(Uri.parse("tg://resolve?domain=sendgrams"));
+                intent.setAction(Intent.ACTION_MAIN);
                 intent.putExtra("currentAccount", currentAccount);
                 intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
                 PendingIntent contentIntent = PendingIntent.getActivity(ApplicationLoader.applicationContext,

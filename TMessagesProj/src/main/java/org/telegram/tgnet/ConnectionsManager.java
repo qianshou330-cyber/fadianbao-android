@@ -1453,10 +1453,60 @@ public class ConnectionsManager extends BaseController {
 
         protected ResolvedDomain doInBackground(Void... voids) {
             try {
-                InetAddress address = InetAddress.getByName(currentHostName);
-                ArrayList<String> addresses = new ArrayList<>(1);
-                addresses.add(address.getHostAddress());
-                return new ResolvedDomain(addresses, SystemClock.elapsedRealtime());
+                InetAddress[] resolved = InetAddress.getAllByName(currentHostName);
+                if (resolved == null || resolved.length == 0) {
+                    return null;
+                }
+                int acc = UserConfig.isValidAccount(UserConfig.selectedAccount) ? UserConfig.selectedAccount : 0;
+                byte ipStrategy = ConnectionsManager.getInstance(acc).getIpStrategy();
+                ArrayList<String> ipv4 = new ArrayList<>();
+                ArrayList<String> ipv6 = new ArrayList<>();
+                for (InetAddress addr : resolved) {
+                    if (addr == null) {
+                        continue;
+                    }
+                    String hostAddr = addr.getHostAddress();
+                    if (android.text.TextUtils.isEmpty(hostAddr)) {
+                        continue;
+                    }
+                    if (addr instanceof Inet4Address) {
+                        if (!ipv4.contains(hostAddr)) {
+                            ipv4.add(hostAddr);
+                        }
+                    } else if (addr instanceof Inet6Address) {
+                        if (!ipv6.contains(hostAddr)) {
+                            ipv6.add(hostAddr);
+                        }
+                    }
+                }
+                ArrayList<String> resultAddresses = new ArrayList<>(ipv4.size() + ipv6.size());
+                if (ipStrategy == USE_IPV4_ONLY) {
+                    if (!ipv4.isEmpty()) {
+                        resultAddresses.addAll(ipv4);
+                    } else {
+                        resultAddresses.addAll(ipv6);
+                    }
+                } else if (ipStrategy == USE_IPV6_ONLY) {
+                    if (!ipv6.isEmpty()) {
+                        resultAddresses.addAll(ipv6);
+                    } else {
+                        resultAddresses.addAll(ipv4);
+                    }
+                } else {
+                    resultAddresses.addAll(ipv4);
+                    resultAddresses.addAll(ipv6);
+                }
+                if (resultAddresses.isEmpty()) {
+                    for (InetAddress addr : resolved) {
+                        if (addr != null && !android.text.TextUtils.isEmpty(addr.getHostAddress())) {
+                            resultAddresses.add(addr.getHostAddress());
+                        }
+                    }
+                }
+                if (resultAddresses.isEmpty()) {
+                    return null;
+                }
+                return new ResolvedDomain(resultAddresses, SystemClock.elapsedRealtime());
             } catch (Exception e) {
                 FileLog.e(e, false);
             }

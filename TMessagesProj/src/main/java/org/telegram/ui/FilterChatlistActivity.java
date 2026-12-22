@@ -952,7 +952,8 @@ frameLayout.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT
             spoilerTextView = new SimpleTextView(context);
             spoilerTextView.setTextSize(16);
             ThemeBind.textColor(spoilerTextView, Theme.key_windowBackgroundWhiteBlackText);
-            SpannableString spoileredText = new SpannableString("t.me/folder/N3k/dImA/bIo");
+            int acc = fragment != null ? fragment.getCurrentAccount() : org.telegram.messenger.UserConfig.selectedAccount;
+            SpannableString spoileredText = new SpannableString(MessagesController.getInstance(acc).linkPrefix + "/folder/N3k/dImA/bIo");
             TextStyleSpan.TextStyleRun run = new TextStyleSpan.TextStyleRun();
             run.flags |= FLAG_STYLE_SPOILER;
             spoileredText.setSpan(new TextStyleSpan(run), 0, spoileredText.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);

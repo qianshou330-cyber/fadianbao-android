@@ -8,8 +8,17 @@ public class CopyCodeReceiver extends BroadcastReceiver {
 
     @Override
     public void onReceive(Context context, Intent intent) {
+        if (intent == null) {
+            return;
+        }
+        SharedConfig.loadConfig();
+        if (TelegramMediaSession.isPasscodeLockedStatic()) {
+            return;
+        }
         String text = intent.getStringExtra("text");
-        AndroidUtilities.addToClipboard(text);
+        if (text != null) {
+            AndroidUtilities.addToClipboard(text);
+        }
     }
 
 }

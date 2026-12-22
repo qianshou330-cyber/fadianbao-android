@@ -2746,9 +2746,8 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
                         return;
                     }
                     if (Build.VERSION.SDK_INT >= 33) {
-                        if (activity.checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) != PackageManager.PERMISSION_GRANTED ||
-                                activity.checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO) != PackageManager.PERMISSION_GRANTED) {
-                            activity.requestPermissions(new String[]{Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO}, BasePermissionsActivity.REQUEST_CODE_EXTERNAL_STORAGE);
+                        if (!hasPartialOrFullMediaPermission(activity)) {
+                            activity.requestPermissions(getVisualMediaPermissions(), BasePermissionsActivity.REQUEST_CODE_EXTERNAL_STORAGE);
                             return;
                         }
                     } else if (Build.VERSION.SDK_INT >= 23 && activity.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
@@ -8233,7 +8232,21 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
     }
 
 
-    private static boolean hasPartialOrFullMediaPermission(Context context) {
+    public static String[] getVisualMediaPermissions() {
+        if (Build.VERSION.SDK_INT >= 34) {
+            return new String[]{
+                Manifest.permission.READ_MEDIA_IMAGES,
+                Manifest.permission.READ_MEDIA_VIDEO,
+                Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+            };
+        }
+        return new String[]{
+            Manifest.permission.READ_MEDIA_IMAGES,
+            Manifest.permission.READ_MEDIA_VIDEO
+        };
+    }
+
+    public static boolean hasPartialOrFullMediaPermission(Context context) {
         if (Build.VERSION.SDK_INT >= 33) {
             boolean hasImages = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED;
             boolean hasVideo = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED;

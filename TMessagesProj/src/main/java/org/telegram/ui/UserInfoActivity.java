@@ -198,7 +198,7 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
                         }
                         bioInfo = replaceArrows(AndroidUtilities.replaceSingleTag(formatString(R.string.EditProfileBioInfoContactsExtra, extra), this::openBioSettings), true);
                     }
-                } else if (currentType == PrivacyControlActivity.TYPE_EVERYBODY) {
+                } else if (currentType == PrivacyControlActivity.TYPE_NOBODY) {
                     if (currentPlus <= 0) {
                         bioInfo = replaceArrows(AndroidUtilities.replaceSingleTag(getString(R.string.EditProfileBioInfoNobody), this::openBioSettings), true);
                     } else {
@@ -369,12 +369,8 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
         birthdayRow = -1;
         items.add(UItem.asShadow(null));
 
-        channelRow = items.size();
-        if (channel == null) {
-            items.add(SettingsActivity.SettingCell.Factory.of(BUTTON_CHANNEL, IconBackgroundColors.ORANGE.top, IconBackgroundColors.ORANGE.bottom, R.drawable.msg_filled_menu_channels, getString(R.string.EditProfileChannelTitle), null, getString(R.string.EditProfileChannelAdd)));
-        } else {
-            items.add(SettingsActivity.SettingCell.Factory.of(BUTTON_CHANNEL, IconBackgroundColors.ORANGE.top, IconBackgroundColors.ORANGE.bottom, R.drawable.msg_filled_menu_channels, getString(R.string.EditProfileChannelTitle), channel.title));
-        }
+        // FaDianBao: Personal channel profile hook hidden.
+        channelRow = -1;
         if (hadHours) {
             items.add(SettingsActivity.SettingCell.Factory.of(BUTTON_HOURS, IconBackgroundColors.ORANGE_DEEP.top, IconBackgroundColors.ORANGE_DEEP.bottom, R.drawable.filled_premium_hours, getString(R.string.EditProfileHours)));
         }
@@ -382,7 +378,9 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
             items.add(SettingsActivity.SettingCell.Factory.of(BUTTON_LOCATION, IconBackgroundColors.RED.top, IconBackgroundColors.RED.bottom, R.drawable.filled_location, getString(R.string.EditProfileLocation)));
         }
         // FaDianBao: Business automation (BUTTON_AI) hidden.
-        items.add(UItem.asShadow(-3, null));
+        if (hadHours || hadLocation) {
+            items.add(UItem.asShadow(-3, null));
+        }
         final boolean hasAddAccount = UserConfig.getActivatedAccountsCount() < UserConfig.MAX_ACCOUNT_COUNT;
         if (hasAddAccount) {
             addAccountRow = items.size();

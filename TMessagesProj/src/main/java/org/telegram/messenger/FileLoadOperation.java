@@ -568,7 +568,7 @@ public class FileLoadOperation {
     }
 
     private void removePart(ArrayList<Range> ranges, long start, long end) {
-        if (ranges == null || end < start) {
+        if (ranges == null || end <= start) {
             return;
         }
         int count = ranges.size();
@@ -586,27 +586,19 @@ public class FileLoadOperation {
                 break;
             }
         }
-        Collections.sort(ranges, (o1, o2) -> {
-            if (o1.start > o2.start) {
-                return 1;
-            } else if (o1.start < o2.start) {
-                return -1;
-            }
-            return 0;
-        });
+        if (!modified) {
+            ranges.add(new Range(start, end));
+        }
+        Collections.sort(ranges, (o1, o2) -> Long.compare(o1.start, o2.start));
         for (int a = 0; a < ranges.size() - 1; a++) {
             Range r1 = ranges.get(a);
             Range r2 = ranges.get(a + 1);
-            if (r1.end == r2.start) {
-                r1.end = r2.end;
+            if (r1.end >= r2.start) {
+                r1.end = Math.max(r1.end, r2.end);
                 ranges.remove(a + 1);
                 a--;
             }
         }
-        if (!modified) {
-            ranges.add(new Range(start, end));
-        }
-
     }
 
     long totalTime;

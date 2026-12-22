@@ -21,9 +21,12 @@ import android.view.Window;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.FdbConfig;
 import org.telegram.messenger.FileLog;
+import org.telegram.messenger.FlagSecureReason;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.R;
+import org.telegram.messenger.TelegramMediaSession;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.SerializedData;
@@ -33,6 +36,13 @@ import org.telegram.ui.Components.ShareAlert;
 public class ShareActivity extends Activity {
 
     private Dialog visibleDialog;
+    private FlagSecureReason flagSecureReason;
+    private FlagSecureReason dialogFlagSecureReason;
+
+    private boolean shouldEnforceFlagSecure() {
+        int acc = UserConfig.isValidAccount(UserConfig.selectedAccount) ? UserConfig.selectedAccount : 0;
+        return !AndroidUtilities.allowScreenCapture() || FdbConfig.getInstance(acc).isGlobalProtectContent();
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -42,6 +52,15 @@ public class ShareActivity extends Activity {
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         setTheme(R.style.Theme_TMessages_Transparent);
         super.onCreate(savedInstanceState);
+        if (TelegramMediaSession.isPasscodeLockedStatic()) {
+            finish();
+            return;
+        }
+        if (getWindow() != null) {
+            flagSecureReason = new FlagSecureReason(getWindow(), this::shouldEnforceFlagSecure);
+            flagSecureReason.attach();
+            flagSecureReason.invalidate();
+        }
         setContentView(new View(this), new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         Intent intent = getIntent();
@@ -80,15 +99,39 @@ public class ShareActivity extends Activity {
             visibleDialog = ShareAlert.createShareAlert(this, messageObject, null, false, link, false);
             visibleDialog.setCanceledOnTouchOutside(true);
             visibleDialog.setOnDismissListener(dialog -> {
+                if (dialogFlagSecureReason != null) {
+                    dialogFlagSecureReason.detach();
+                    dialogFlagSecureReason = null;
+                }
                 if (!isFinishing()) {
                     finish();
                 }
                 visibleDialog = null;
             });
+            if (visibleDialog.getWindow() != null) {
+                dialogFlagSecureReason = new FlagSecureReason(visibleDialog.getWindow(), this::shouldEnforceFlagSecure);
+                dialogFlagSecureReason.attach();
+                dialogFlagSecureReason.invalidate();
+            }
             visibleDialog.show();
         } catch (Exception e) {
             FileLog.e(e);
             finish();
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (TelegramMediaSession.isPasscodeLockedStatic()) {
+            finish();
+            return;
+        }
+        if (flagSecureReason != null) {
+            flagSecureReason.invalidate();
+        }
+        if (dialogFlagSecureReason != null) {
+            dialogFlagSecureReason.invalidate();
         }
     }
 
@@ -103,5 +146,18 @@ public class ShareActivity extends Activity {
         } catch (Exception e) {
             FileLog.e(e);
         }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (dialogFlagSecureReason != null) {
+            dialogFlagSecureReason.detach();
+            dialogFlagSecureReason = null;
+        }
+        if (flagSecureReason != null) {
+            flagSecureReason.detach();
+            flagSecureReason = null;
+        }
+        super.onDestroy();
     }
 }
