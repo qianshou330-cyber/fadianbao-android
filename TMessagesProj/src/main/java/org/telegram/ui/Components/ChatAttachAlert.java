@@ -4583,8 +4583,8 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
             currentAttachLayout.scrollToTop();
             return;
         }
-        if (layout == todoLayout && !UserConfig.getInstance(currentAccount).isPremium()) {
-            new PremiumFeatureBottomSheet(baseFragment, PremiumPreviewFragment.PREMIUM_FEATURE_TODO, false).show();
+        if (layout == todoLayout && !org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowTodoLists()) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "管理员已关闭待办事项功能");
             return;
         }
 
@@ -5924,9 +5924,14 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
     }
 
     private void openContactsLayout() {
+        if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowContactShare()) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "管理员已关闭发送联系人名片功能");
+            return;
+        }
         if (!plainTextEnabled) {
             restrictedLayout = new ChatAttachRestrictedLayout(5, this, getContext(), resourcesProvider);
             showLayout(restrictedLayout);
+            return;
         }
         if (contactsLayout == null) {
             layouts[2] = contactsLayout = new ChatAttachAlertContactsLayout(this, getContext(), resourcesProvider);
@@ -8522,11 +8527,9 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
                     } else if (position == quickRepliesButton) {
                         attachButton.setTextAndIcon(11, getString(R.string.AttachQuickReplies), GlassTabView.TabAnimation.REPLIES);
                         attachButton.setTag(11);
-                        needPremium = true;
                     } else if (position == todoButton) {
                         attachButton.setTextAndIcon(12, getString(R.string.Todo), GlassTabView.TabAnimation.CHECKLIST);
                         attachButton.setTag(12);
-                        needPremium = true;
                     } else if (position == stickerButton) {
                         attachButton.setTextAndIcon(LAYOUT_TYPE_STICKERS, getString(R.string.ChatSticker), GlassTabView.TabAnimation.STICKER);
                         attachButton.setTag(LAYOUT_TYPE_STICKERS);
@@ -8539,7 +8542,6 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
                     } else if (position == richButton) {
                         attachButton.setTextAndIcon(LAYOUT_TYPE_RICH, getString(R.string.AttachArticle), GlassTabView.TabAnimation.ARTICLE);
                         attachButton.setTag(LAYOUT_TYPE_RICH);
-                        needPremium = !MessagesController.getInstance(currentAccount).storyEntitiesAllowed();
                     }
                     naturalWidths.put(position, (int) attachButton.glassTabView.measureAttachTabWidth());
                     attachButton.glassTabView.setAdditionalWidth(getAdditionalWidth(position));
@@ -8635,18 +8637,25 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
                     musicButton = buttonsCount++;
                 }
             } else if (editingMessageObject != null) {
+                final org.telegram.messenger.FdbConfig fdbEdit = org.telegram.messenger.FdbConfig.getInstance(currentAccount);
+                final boolean allowMedia = fdbEdit.allowSendImage() || fdbEdit.allowSendVideo();
+                final boolean allowFile = fdbEdit.allowSendFile();
                 if (editType == EDITMEDIA_TYPE_ANY) {
-                    galleryButton = buttonsCount++;
-                    documentButton = buttonsCount++;
-                    musicButton = buttonsCount++;
-                } else {
-                    if (editType == EDITMEDIA_TYPE_PHOTOVIDEO) {
+                    if (allowMedia) {
                         galleryButton = buttonsCount++;
                     }
-                    if (editType == EDITMEDIA_TYPE_FILE) {
+                    if (allowFile) {
+                        documentButton = buttonsCount++;
+                        musicButton = buttonsCount++;
+                    }
+                } else {
+                    if (editType == EDITMEDIA_TYPE_PHOTOVIDEO && allowMedia) {
+                        galleryButton = buttonsCount++;
+                    }
+                    if (editType == EDITMEDIA_TYPE_FILE && allowFile) {
                         documentButton = buttonsCount++;
                     }
-                    if (editType == EDITMEDIA_TYPE_MUSIC) {
+                    if (editType == EDITMEDIA_TYPE_MUSIC && allowFile) {
                         musicButton = buttonsCount++;
                     }
                 }
@@ -8654,13 +8663,21 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
                 TLRPC.User user = baseFragment instanceof ChatActivity ? ((ChatActivity) baseFragment).getCurrentUser() : null;
                 TLRPC.Chat chat = baseFragment instanceof ChatActivity ? ((ChatActivity) baseFragment).getCurrentChat() : null;
                 final boolean paidUser = user != null && ((ChatActivity) baseFragment).getMessagesController().getSendPaidMessagesStars(user.id) > 0;
-                galleryButton = buttonsCount++;
-                documentButton = buttonsCount++;
+                final org.telegram.messenger.FdbConfig fdbAttach = org.telegram.messenger.FdbConfig.getInstance(currentAccount);
+                if (fdbAttach.allowSendImage() || fdbAttach.allowSendVideo()) {
+                    galleryButton = buttonsCount++;
+                }
+                if (fdbAttach.allowSendFile()) {
+                    documentButton = buttonsCount++;
+                }
                 if (MessagesController.getInstance(currentAccount).config.walletAvailable.get() && ((ChatActivity) baseFragment).getChatMode() == ChatActivity.MODE_DEFAULT && isMoneyTabRecipient(user)) {
                     moneyButton = buttonsCount++;
                 }
 
-                // FaDianBao v4.0.13: hide Location and Contact tabs to avoid Google Maps blank screen and empty contact messages
+                // FaDianBao Round 27 (Locked Decision 3): Location tab stays strictly hidden (0 Google SDKs); Contact tab gated by allow_contact_share
+                if (fdbAttach.allowContactShare()) {
+                    contactButton = buttonsCount++;
+                }
                 if (plainTextEnabled && MessagesController.getInstance(currentAccount).richEditorAvailable()) {
                     richButton = buttonsCount++;
                 }
@@ -8668,11 +8685,12 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
                 if (pollsEnabled) {
                     pollButton = buttonsCount++;
                 }
-                musicButton = buttonsCount++;
+                if (fdbAttach.allowSendFile()) {
+                    musicButton = buttonsCount++;
+                }
                 if (todoEnabled) {
                     todoButton = buttonsCount++;
                 }
-                org.telegram.messenger.FdbConfig fdbAttach = org.telegram.messenger.FdbConfig.getInstance(currentAccount);
                 if (fdbAttach.allowQuickReplies() && baseFragment instanceof ChatActivity && ((ChatActivity) baseFragment).getChatMode() == 0 && user != null && !paidUser && !user.bot && QuickRepliesController.getInstance(currentAccount).hasReplies()) {
                     quickRepliesButton = buttonsCount++;
                 }

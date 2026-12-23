@@ -11254,7 +11254,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             (!currentMessageObject.isOutOwner() || currentMessageObject.isSent()) &&
             (!TranscribeButton.isSecret(currentMessageObject) || TranscribeButton.useLocal(currentMessageObject)) && // [DICTATION] a secret chat: on the device only
             (
-                UserConfig.getInstance(currentAccount).isPremium()
+                org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowVoiceTranscription()
                 ||
                 TranscribeButton.isFreeTranscribeInChat(currentMessageObject)
                 ||

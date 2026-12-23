@@ -270,40 +270,14 @@ public class StoryMediaAreasView extends FrameLayout implements View.OnClickList
                 return;
             }
 
-            LocationActivity fragment = new LocationActivity(3) {
-                @Override
-                protected boolean disablePermissionCheck() {
-                    return true;
-                }
-            };
-            fragment.fromStories = true;
-            fragment.searchStories(selectedArea.mediaArea);
-            fragment.setResourceProvider(resourcesProvider);
-            TLRPC.TL_message message = new TLRPC.TL_message();
             if (selectedArea.mediaArea instanceof TL_stories.TL_mediaAreaVenue) {
                 TL_stories.TL_mediaAreaVenue areaVenue = (TL_stories.TL_mediaAreaVenue) selectedArea.mediaArea;
-                TLRPC.TL_messageMediaVenue media = new TLRPC.TL_messageMediaVenue();
-                media.venue_id = areaVenue.venue_id;
-                media.venue_type = areaVenue.venue_type;
-                media.title = areaVenue.title;
-                media.address = areaVenue.address;
-                media.provider = areaVenue.provider;
-                media.geo = areaVenue.geo;
-                message.media = media;
+                String label = (areaVenue.title != null && !areaVenue.title.isEmpty()) ? areaVenue.title : areaVenue.address;
+                AndroidUtilities.openExternalMap(getContext(), areaVenue.geo, label);
             } else if (selectedArea.mediaArea instanceof TL_stories.TL_mediaAreaGeoPoint) {
-                fragment.setInitialMaxZoom(true);
                 TL_stories.TL_mediaAreaGeoPoint areaGeo = (TL_stories.TL_mediaAreaGeoPoint) selectedArea.mediaArea;
-                TLRPC.TL_messageMediaGeo media = new TLRPC.TL_messageMediaGeo();
-                media.geo = areaGeo.geo;
-                message.media = media;
-            } else {
-                selectedArea = null;
-                invalidate();
-                return;
+                AndroidUtilities.openExternalMap(getContext(), areaGeo.geo, null);
             }
-            fragment.setSharingAllowed(false);
-            fragment.setMessageObject(new MessageObject(UserConfig.selectedAccount, message, false, false));
-            presentFragment(fragment);
             selectedArea = null;
             invalidate();
             return;

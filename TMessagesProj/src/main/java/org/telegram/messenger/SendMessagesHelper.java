@@ -4566,6 +4566,14 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
             FdbConfig.showRestrictedToast(null, "管理员已关闭待办事项功能");
             return;
         }
+        if (location != null && !fdb.allowLocationShare()) {
+            FdbConfig.showRestrictedToast(null, "管理员已关闭发送位置功能");
+            return;
+        }
+        if (user != null && !fdb.allowContactShare()) {
+            FdbConfig.showRestrictedToast(null, "管理员已关闭发送联系人名片功能");
+            return;
+        }
         if (photo != null && !fdb.allowSendImage()) {
             FdbConfig.showRestrictedToast(null, "管理员已禁止发送图片");
             return;

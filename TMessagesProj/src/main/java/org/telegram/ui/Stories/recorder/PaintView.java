@@ -4196,7 +4196,7 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
                     });
                 }
                 parent.addView(editView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, 44));
-            } else if (entityView instanceof LocationView) {
+            } else if (entityView instanceof LocationView && AndroidUtilities.hasInAppMaps()) {
                 TextView editView = createActionLayoutButton(1, getString(R.string.PaintEdit));
                 editView.setOnClickListener(v -> {
                     selectEntity(null);

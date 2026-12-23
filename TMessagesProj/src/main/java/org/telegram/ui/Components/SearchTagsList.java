@@ -161,7 +161,6 @@ public class SearchTagsList extends FrameLayout implements NotificationCenter.No
 
         premiumLayout = new LinearLayout(getContext());
         premiumLayout.setOnClickListener(v -> {
-            new PremiumFeatureBottomSheet(fragment, PremiumPreviewFragment.PREMIUM_FEATURE_SAVED_TAGS, true).show();
         });
         premiumLayout.setOrientation(LinearLayout.HORIZONTAL);
         ScaleStateListAnimator.apply(premiumLayout, 0.03f, 1.25f);
@@ -270,8 +269,7 @@ public class SearchTagsList extends FrameLayout implements NotificationCenter.No
             if (position < 0 || position >= items.size()) {
                 return;
             }
-            if (!UserConfig.getInstance(currentAccount).isPremium()) {
-                new PremiumFeatureBottomSheet(fragment, PremiumPreviewFragment.PREMIUM_FEATURE_SAVED_TAGS, true).show();
+            if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowSavedMessages()) {
                 return;
             }
             long hash = items.get(position).hash();
@@ -301,11 +299,8 @@ public class SearchTagsList extends FrameLayout implements NotificationCenter.No
             }
         });
         listView.setOnItemLongClickListener((view, position) -> {
-            if (position < 0 || position >= items.size() || !UserConfig.getInstance(currentAccount).isPremium())
+            if (position < 0 || position >= items.size() || !org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowSavedMessages()) {
                 return false;
-            if (!UserConfig.getInstance(currentAccount).isPremium()) {
-                new PremiumFeatureBottomSheet(fragment, PremiumPreviewFragment.PREMIUM_FEATURE_SAVED_TAGS, true).show();
-                return true;
             }
             TagButton btn = (TagButton) view;
             if (btn.reactionButton != null) {
@@ -653,22 +648,9 @@ public class SearchTagsList extends FrameLayout implements NotificationCenter.No
             adapter.notifyDataSetChanged();
         }
 
-        if (shownPremiumLayout = !UserConfig.getInstance(currentAccount).isPremium()) {
-            createPremiumLayout();
-            if (!notify) {
-                premiumLayout.setVisibility(View.VISIBLE);
-                premiumLayout.setAlpha(0f);
-                premiumLayout.animate().alpha(1f).start();
-            }
-        } else if (premiumLayout != null) {
-            if (notify) {
-                premiumLayout.animate().alpha(0f).withEndAction(() -> {
-                    premiumLayout.setVisibility(View.GONE);
-                }).start();
-            } else {
-                premiumLayout.setAlpha(1f);
-                premiumLayout.setVisibility(View.VISIBLE);
-            }
+        shownPremiumLayout = false;
+        if (premiumLayout != null) {
+            premiumLayout.setVisibility(View.GONE);
         }
     }
 

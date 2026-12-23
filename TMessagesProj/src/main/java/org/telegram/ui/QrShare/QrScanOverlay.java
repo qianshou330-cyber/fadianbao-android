@@ -43,6 +43,7 @@ import androidx.core.content.ContextCompat;
 import androidx.core.graphics.ColorUtils;
 
 import com.google.zxing.BinaryBitmap;
+import com.google.zxing.DecodeHintType;
 import com.google.zxing.RGBLuminanceSource;
 import com.google.zxing.Result;
 import com.google.zxing.ResultPoint;
@@ -73,6 +74,9 @@ import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.PhotoAlbumPickerActivity;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.EnumMap;
+import java.util.Map;
 
 /**
  * The QR scanner of the QR screen, opened like the story camera: the scan button swells a little, then stretches over
@@ -1032,11 +1036,22 @@ public final class QrScanOverlay extends FrameLayout {
         }
     }
 
+    private static final Map<DecodeHintType, Object> QR_DECODE_HINTS;
+    static {
+        EnumMap<DecodeHintType, Object> hints = new EnumMap<>(DecodeHintType.class);
+        hints.put(DecodeHintType.TRY_HARDER, Boolean.TRUE);
+        hints.put(DecodeHintType.CHARACTER_SET, "UTF-8");
+        QR_DECODE_HINTS = Collections.unmodifiableMap(hints);
+    }
+
     /** The first Telegram link in the frame; other codes are ignored and the scan goes on. */
     @Nullable
     private static Scanned decode(Bitmap bitmap, @Nullable QRCodeReader zxingReader, Utilities.CallbackReturn<String, Boolean> accept) {
+        if (zxingReader == null || bitmap == null) {
+            return null;
+        }
         final int w = bitmap.getWidth(), h = bitmap.getHeight();
-        if (zxingReader == null) {
+        if (w <= 0 || h <= 0) {
             return null;
         }
         final int[] pixels = new int[w * h];
@@ -1053,8 +1068,8 @@ public final class QrScanOverlay extends FrameLayout {
                     com.google.zxing.Binarizer binarizer = pass == 0
                         ? new HybridBinarizer(src)
                         : new com.google.zxing.common.GlobalHistogramBinarizer(src);
-                    result = zxingReader.decode(new BinaryBitmap(binarizer));
-                } catch (Exception ignore) {
+                    result = zxingReader.decode(new BinaryBitmap(binarizer), QR_DECODE_HINTS);
+                } catch (Throwable ignore) {
                     result = null;
                 } finally {
                     zxingReader.reset();
@@ -1073,9 +1088,11 @@ public final class QrScanOverlay extends FrameLayout {
         }
         final ResultPoint[] rp = result.getResultPoints();
         // zxing gives the finder patterns (three, maybe an alignment one): the outline is drawn only for four points
-        final PointF[] points = new PointF[rp != null && rp.length == 4 ? 4 : 0];
+        boolean validFour = rp != null && rp.length == 4
+            && rp[0] != null && rp[1] != null && rp[2] != null && rp[3] != null;
+        final PointF[] points = new PointF[validFour ? 4 : 0];
         for (int k = 0; k < points.length; k++) {
-            points[k] = new PointF(rp[k].getX() / w, rp[k].getY() / h);
+            points[k] = new PointF(rp[k].getX() / (float) w, rp[k].getY() / (float) h);
         }
         return new Scanned(text, points);
     }

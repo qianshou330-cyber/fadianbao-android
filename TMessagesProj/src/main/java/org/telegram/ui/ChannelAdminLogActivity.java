@@ -3173,12 +3173,7 @@ public class ChannelAdminLogActivity extends BaseFragment implements Notificatio
                                 alertUserOpenError(message);
                             }
                         } else if (message.type == MessageObject.TYPE_GEO) {
-                            if (!AndroidUtilities.isMapsInstalled(ChannelAdminLogActivity.this)) {
-                                return;
-                            }
-                            LocationActivity fragment = new LocationActivity(0);
-                            fragment.setMessageObject(message);
-                            presentFragment(fragment);
+                            AndroidUtilities.openExternalMap(getParentActivity(), message);
                         } else if (message.type == MessageObject.TYPE_FILE || message.type == MessageObject.TYPE_TEXT) {
                             if (message.getDocumentName().toLowerCase().endsWith("attheme")) {
                                 File locFile = null;

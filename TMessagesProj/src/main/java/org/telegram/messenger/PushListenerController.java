@@ -1786,7 +1786,7 @@ public class PushListenerController {
 
         @Override
         public String getLogTitle() {
-            return "Google Play Services";
+            return "Disabled";
         }
 
         @Override

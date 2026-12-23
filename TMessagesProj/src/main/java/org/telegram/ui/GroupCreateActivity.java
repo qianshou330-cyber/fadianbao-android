@@ -243,7 +243,7 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
         if (isAlwaysShare || isNeverShare || addToGroup) {
             maxCount = 0;
         } else if (isCall) {
-            maxCount = getMessagesController().config.conferenceCallSizeLimit.get() - 1;
+            maxCount = 1;
         } else {
             maxCount = chatType == ChatObject.CHAT_TYPE_CHAT ? getMessagesController().maxMegagroupCount : getMessagesController().maxBroadcastCount;
         }
@@ -1324,9 +1324,7 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
                 return count;
             } else {
                 count = 0;
-                if (isCall) {
-                    createCallLinkRow = count++;
-                }
+                // FaDianBao [P0-SFU-5]: createCallLinkRow hidden because createConferenceCall is unsupported.
                 if (allowPremium) {
                     userTypesHeaderRow = firstSectionRow = count++;
                     premiumRow = count++;

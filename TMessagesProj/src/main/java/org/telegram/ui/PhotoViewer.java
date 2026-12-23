@@ -1937,7 +1937,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         }
     }
 
-    private int currentImageHasFace;
+    private int currentImageHasFace = 2;
     private String currentImageFaceKey;
     private PaintingOverlay paintingOverlay;
     private PaintingOverlay leftPaintingOverlay;
@@ -6011,6 +6011,11 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         menuItem.getPopupLayout().setFitItems(true);
 
         chooseDownloadQualityLayout = new ChooseDownloadQualityLayout(activityContext, menuItem.getPopupLayout().getSwipeBack(), (messageObject, quality) -> {
+            if (org.telegram.messenger.FdbConfig.getInstance(currentAccount).isMediaDownloadRestricted()) {
+                org.telegram.messenger.FdbConfig.showRestrictedToast(parentActivity, "管理员已禁止保存媒体到本地");
+                menuItem.toggleSubMenu();
+                return;
+            }
             if (quality == null) return;
             TLRPC.Document document = quality.getDownloadDocument();
             if (document == null) return;
@@ -11996,7 +12001,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         if (currentImageFaceKey != null && currentImageFaceKey.equals(key)) {
             return;
         }
-        currentImageHasFace = 0;
+        currentImageHasFace = 2;
         ImageReceiver.BitmapHolder bitmap = centerImage.getBitmapSafe();
         detectFaces(key, bitmap, centerImage.getOrientation());
     }
@@ -12009,7 +12014,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
             bitmap.release();
             String imageKey = centerImage.getImageKey();
             if (key.equals(imageKey)) {
-                currentImageHasFace = 0;
+                currentImageHasFace = 2;
                 currentImageFaceKey = key;
             }
         });
@@ -14759,7 +14764,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                     menuItem.hideSubItem(gallery_menu_translate);
                     menuItem.hideSubItem(gallery_menu_hide_translation);
                 }
-                allowShare = !noforwards;
+                allowShare = !noforwards && !org.telegram.messenger.FdbConfig.getInstance(currentAccount).isMediaDownloadRestricted();
                 if (newMessageObject.isNewGif() && allowShare && !DialogObject.isEncryptedDialog(newMessageObject.getDialogId())) {
                     menuItem.showSubItem(gallery_menu_savegif);
                 }
@@ -14775,7 +14780,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                     setItemVisible(editItem, false, false);
                     setItemVisible(pipItem, true, false);
                 } else if (isVideo && !isLivePhoto) {
-                    if (!noforwards || (slideshowMessageId == 0 ? MessageObject.getMedia(newMessageObject.messageOwner).webpage != null && MessageObject.getMedia(newMessageObject.messageOwner).webpage.url != null :
+                    if ((!noforwards && !org.telegram.messenger.FdbConfig.getInstance(currentAccount).isMediaDownloadRestricted()) || (slideshowMessageId == 0 ? MessageObject.getMedia(newMessageObject.messageOwner).webpage != null && MessageObject.getMedia(newMessageObject.messageOwner).webpage.url != null :
                             MessageObject.getMedia(imagesArr.get(0).messageOwner).webpage != null && MessageObject.getMedia(imagesArr.get(0).messageOwner).webpage.url != null)) {
                         menuItem.showSubItem(gallery_menu_openin);
                     } else {
@@ -14939,7 +14944,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
             if (DialogObject.isEncryptedDialog(currentDialogId) && !isEmbedVideo || noforwards) {
                 setItemVisible(sendItem, false, false);
             }
-            if (isEmbedVideo || newMessageObject.messageOwner.ttl != 0 && newMessageObject.messageOwner.ttl < 60 * 60 || noforwards) {
+            if (isEmbedVideo || newMessageObject.messageOwner.ttl != 0 && newMessageObject.messageOwner.ttl < 60 * 60 || noforwards || org.telegram.messenger.FdbConfig.getInstance(currentAccount).isMediaDownloadRestricted()) {
                 allowShare = false;
                 galleryButton.setVisibility(View.GONE);
                 galleryGap.setVisibility(View.GONE);
@@ -15020,7 +15025,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
             } else if (isEvent) {
                 title = getString(R.string.AttachPhoto);
             }
-            final boolean noforwards = avatarsDialogId != 0 && MessagesController.getInstance(currentAccount).isPeerNoForwards(avatarsDialogId);
+            final boolean noforwards = (avatarsDialogId != 0 && MessagesController.getInstance(currentAccount).isPeerNoForwards(avatarsDialogId)) || org.telegram.messenger.FdbConfig.getInstance(currentAccount).isMediaDownloadRestricted();
             if (noforwards) {
                 galleryButton.setVisibility(View.GONE);
                 galleryGap.setVisibility(View.GONE);
@@ -15029,7 +15034,11 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                 galleryGap.setVisibility(View.VISIBLE);
             }
             allowShare = !noforwards;
-            menuItem.showSubItem(gallery_menu_share);
+            if (allowShare) {
+                menuItem.showSubItem(gallery_menu_share);
+            } else {
+                menuItem.hideSubItem(gallery_menu_share);
+            }
             menuItem.checkHideMenuItem();
             groupedPhotosListView.fillList();
             editing = needCaptionLayout && (sendPhotoType == 0 || sendPhotoType == 2 || sendPhotoType == SELECT_TYPE_NO_SELECT);
@@ -15311,7 +15320,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
             }
             menuItem.hideSubItem(gallery_menu_translate);
             menuItem.hideSubItem(gallery_menu_hide_translation);
-            allowShare = !MessagesController.getInstance(currentAccount).isPeerNoForwards(currentDialogId) && (currentMessageObject == null || !currentMessageObject.hasRevealedExtendedMedia()) && !isPageBlocksNoForwards(pageBlocksAdapter);
+            allowShare = !MessagesController.getInstance(currentAccount).isPeerNoForwards(currentDialogId) && (currentMessageObject == null || !currentMessageObject.hasRevealedExtendedMedia()) && !isPageBlocksNoForwards(pageBlocksAdapter) && !org.telegram.messenger.FdbConfig.getInstance(currentAccount).isMediaDownloadRestricted();
             TL_iv.PageBlock pageBlock = pageBlocksAdapter.get(switchingToIndex);
             caption = pageBlocksAdapter.getCaption(switchingToIndex);
             isVideo = pageBlocksAdapter.isVideo(switchingToIndex);

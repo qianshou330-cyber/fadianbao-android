@@ -13613,6 +13613,10 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public void toggleChannelForum(long chatId, boolean enabled, boolean tabsEnabled, boolean sidebarEnabled) {
+        if (enabled && !FdbConfig.getInstance(currentAccount).allowForumTopics()) {
+            FdbConfig.showRestrictedToast(null, "管理员已关闭群话题功能");
+            return;
+        }
         TLRPC.TL_channels_toggleForum req = new TLRPC.TL_channels_toggleForum();
         req.channel = getInputChannel(chatId);
         req.enabled = enabled;

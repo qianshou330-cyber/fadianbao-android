@@ -311,12 +311,7 @@ public class ChatCustomReactionsEditActivity extends BaseFragment implements Not
 
         TextInfoPrivacyCell infoCell2 = new TextInfoPrivacyCell(context, 12, resourceProvider);
         ThemeBind.textColor(infoCell2.getTextView(), Theme.key_windowBackgroundWhiteGrayText4);
-        infoCell2.setText(AndroidUtilities.replaceSingleTag(
-                getString(R.string.ReactionCreateOwnPack),
-                Theme.key_chat_messageLinkIn, 0,
-                () -> Browser.openUrl(getContext(), "https://t.me/stickers"),
-                getResourceProvider()
-        ));
+        infoCell2.setText(AndroidUtilities.replaceTags(getString(R.string.ReactionCreateOwnPack)));
         addReactionSettingsView(infoCell2, true);
 
         HeaderCell headerCell1 = new HeaderCell(context, resourceProvider);

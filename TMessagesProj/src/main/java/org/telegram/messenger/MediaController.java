@@ -6219,6 +6219,11 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
         if (messageObjects == null || messageObjects.isEmpty()) {
             return;
         }
+        int fdbAcc = accountInstance != null ? accountInstance.getCurrentAccount() : UserConfig.selectedAccount;
+        if (FdbConfig.getInstance(fdbAcc).isMediaDownloadRestricted()) {
+            FdbConfig.showRestrictedToast(context, "管理员已禁止保存媒体与文件到本地");
+            return;
+        }
         new MediaLoader(context, accountInstance, messageObjects, onSaved).start();
     }
 

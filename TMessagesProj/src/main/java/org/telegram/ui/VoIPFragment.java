@@ -1160,6 +1160,11 @@ public class VoIPFragment implements
         addIcon.setPadding(dp(16), dp(16), dp(16), dp(16));
         frameLayout.addView(addIcon, LayoutHelper.createFrame(56, 56, Gravity.TOP | Gravity.RIGHT));
         ScaleStateListAnimator.apply(addIcon);
+        // FaDianBao [P0-SFU-5]: 1v1-to-conference upgrade is unsupported; keep addIcon attached (avoids inset NPE) but permanently hidden.
+        addIcon.setVisibility(View.GONE);
+        addIcon.setAlpha(0f);
+        addIcon.setEnabled(false);
+        addIcon.setClickable(false);
 
         backIcon = new ImageView(context);
         backIcon.setBackground(Theme.createSelectorDrawable(ColorUtils.setAlphaComponent(Color.WHITE, (int) (255 * 0.3f))));
@@ -1210,20 +1215,7 @@ public class VoIPFragment implements
             onBackPressed();
         });
         addIcon.setOnClickListener(v -> {
-            if (lockOnScreen) return;
-            if (addPeopleSheet != null) {
-                addPeopleSheet.dismiss();
-                addPeopleSheet = null;
-            }
-            addPeopleSheet = new UserSelectorBottomSheet(context, currentAccount, 0, null, UserSelectorBottomSheet.TYPE_CALL, true, new DarkBlueThemeResourcesProvider())
-                .exceptUsers(currentUser != null ? currentUser.id : 0, callingUser != null ? callingUser.id : 0)
-                .setOnUsersSelector((video, users) -> {
-                    VoIPService voip = VoIPService.getSharedInstance();
-                    if (voip != null) {
-                        voip.convertToConferenceCall(video, users);
-                    }
-                });
-            addPeopleSheet.show();
+            // FaDianBao [P0-SFU-5]: conference upgrade disabled to prevent dropping live 1v1 calls.
         });
         if (windowView.isLockOnScreen()) {
             backIcon.setVisibility(View.GONE);
@@ -1550,7 +1542,8 @@ public class VoIPFragment implements
 
                 speakerPhoneIcon.animate().setDuration(150).setInterpolator(CubicBezierInterpolator.DEFAULT).start();
                 backIcon.animate().alpha(1f).setDuration(150).setInterpolator(CubicBezierInterpolator.DEFAULT).start();
-                addIcon.animate().alpha(1f).setDuration(150).setInterpolator(CubicBezierInterpolator.DEFAULT).start();
+                addIcon.setVisibility(View.GONE);
+                addIcon.setAlpha(0f);
                 emojiLayout.animate().alpha(1f).setDuration(150).setInterpolator(CubicBezierInterpolator.DEFAULT).start();
                 statusLayout.animate().alpha(1f).setDuration(150).setInterpolator(CubicBezierInterpolator.DEFAULT).start();
                 buttonsLayout.animate().alpha(1f).setDuration(150).setInterpolator(CubicBezierInterpolator.DEFAULT).start();
@@ -2056,7 +2049,7 @@ public class VoIPFragment implements
         }
 
         final boolean showBack = currentState != VoIPService.STATE_ENDED && !lockOnScreen && uiVisible;
-        final boolean showAdd = !showAcceptDeclineView && currentState != VoIPService.STATE_RINGING && currentState != VoIPService.STATE_ENDED && currentState != VoIPService.STATE_EXCHANGING_KEYS && currentState != VoIPService.STATE_REQUESTING && currentState != VoIPService.STATE_CREATING && !lockOnScreen && uiVisible && service != null && service.privateCall != null && service.privateCall.conference_supported;
+        final boolean showAdd = false; // FaDianBao [P0-SFU-5]: conference upgrade disabled
         if (animated) {
             if (showBack) {
                 backIcon.animate().alpha(1f).start();
@@ -2067,21 +2060,15 @@ public class VoIPFragment implements
                 }
                 backIcon.animate().alpha(0f).start();
             }
-            if (showAdd) {
-                addIcon.animate().alpha(1f).start();
-            } else {
-                if (addIcon.getVisibility() != View.VISIBLE) {
-                    addIcon.setVisibility(View.VISIBLE);
-                    addIcon.setAlpha(0f);
-                }
-                addIcon.animate().alpha(0f).start();
-            }
+            addIcon.animate().cancel();
+            addIcon.setVisibility(View.GONE);
+            addIcon.setAlpha(0f);
             notificationsLayout.animate().translationY(-AndroidUtilities.dp(16) - (uiVisible ? AndroidUtilities.dp(80) : 0)).setDuration(150).setInterpolator(CubicBezierInterpolator.DEFAULT).start();
         } else {
             backIcon.setVisibility(showBack ? View.VISIBLE : View.GONE);
             backIcon.setAlpha(showBack ? 1f : 0);
-            addIcon.setVisibility(showAdd ? View.VISIBLE : View.GONE);
-            addIcon.setAlpha(showAdd ? 1f : 0);
+            addIcon.setVisibility(View.GONE);
+            addIcon.setAlpha(0f);
             notificationsLayout.setTranslationY(-AndroidUtilities.dp(16) - (uiVisible ? AndroidUtilities.dp(80) : 0));
         }
 
@@ -2305,7 +2292,8 @@ public class VoIPFragment implements
             statusTextView.animate().alpha(1f).setDuration(150).translationY(0).setInterpolator(CubicBezierInterpolator.DEFAULT).start();
             speakerPhoneIcon.animate().alpha(1f).translationY(0).setDuration(150).setInterpolator(CubicBezierInterpolator.DEFAULT).start();
             backIcon.animate().alpha(1f).translationY(0).setDuration(150).setInterpolator(CubicBezierInterpolator.DEFAULT).start();
-            addIcon.animate().alpha(1f).translationY(0).setDuration(150).setInterpolator(CubicBezierInterpolator.DEFAULT).start();
+            addIcon.setVisibility(View.GONE);
+            addIcon.setAlpha(0f);
             emojiLayout.animate().alpha(1f).translationY(0).setDuration(150).setInterpolator(CubicBezierInterpolator.DEFAULT).start();
             buttonsLayout.animate().alpha(1f).translationY(0).setDuration(150).setInterpolator(CubicBezierInterpolator.DEFAULT).start();
             bottomShadow.animate().alpha(1f).setDuration(150).setInterpolator(CubicBezierInterpolator.DEFAULT).start();

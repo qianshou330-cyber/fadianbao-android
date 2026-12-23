@@ -502,46 +502,8 @@ public class LinkManager {
                             }
                             VoIPHelper.startCall(user, video, userFull != null && userFull.video_calls_available, getParentActivity(), userFull, getAccountInstance());
                         } else {
-                            if (!callCfg.allowGroupCall()) {
-                                return;
-                            }
-                            final TL_phone.createConferenceCall req = new TL_phone.createConferenceCall();
-                            req.random_id = Utilities.random.nextInt();
-                            ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
-                                if (res instanceof TLRPC.Updates) {
-                                    final TLRPC.Updates updates = (TLRPC.Updates) res;
-                                    MessagesController.getInstance(currentAccount).putUsers(updates.users, false);
-                                    MessagesController.getInstance(currentAccount).putChats(updates.chats, false);
-
-                                    TLRPC.GroupCall groupCall = null;
-                                    for (TL_update.TL_updateGroupCall u : findUpdatesAndRemove(updates, TL_update.TL_updateGroupCall.class)) {
-                                        groupCall = u.call;
-                                    }
-
-                                    if (LaunchActivity.instance == null) {
-                                        return;
-                                    }
-                                    if (groupCall != null) {
-                                        final TLRPC.TL_inputGroupCall inputGroupCall = new TLRPC.TL_inputGroupCall();
-                                        inputGroupCall.id = groupCall.id;
-                                        inputGroupCall.access_hash = groupCall.access_hash;
-                                        VoIPHelper.joinConference(LaunchActivity.instance, currentAccount, inputGroupCall, video, groupCall, users);
-                                    }
-                                } else if (res instanceof TL_phone.groupCall) {
-                                    final TL_phone.groupCall r = (TL_phone.groupCall) res;
-                                    MessagesController.getInstance(currentAccount).putUsers(r.users, false);
-                                    MessagesController.getInstance(currentAccount).putChats(r.chats, false);
-                                    if (LaunchActivity.instance == null) {
-                                        return;
-                                    }
-                                    final TLRPC.TL_inputGroupCall inputGroupCall = new TLRPC.TL_inputGroupCall();
-                                    inputGroupCall.id = r.call.id;
-                                    inputGroupCall.access_hash = r.call.access_hash;
-                                    VoIPHelper.joinConference(LaunchActivity.instance, currentAccount, inputGroupCall, video, r.call, users);
-                                } else if (err != null) {
-                                    getBulletinFactory().showForError(err);
-                                }
-                            }));
+                            org.telegram.messenger.FdbConfig.showRestrictedToast(getParentActivity(), "请在群聊中发起多人通话");
+                            return;
                         }
                         finishFragment();
                     }
@@ -1041,6 +1003,10 @@ public class LinkManager {
             }
 
             if (!TextUtils.isEmpty(third) && "proxy".equalsIgnoreCase(second)) {
+                if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowCustomProxy()) {
+                    org.telegram.messenger.FdbConfig.showRestrictedToast(activity, "管理员已关闭自定义代理功能");
+                    return true;
+                }
                 presentFragment(new ProxyListActivity());
 
                 if ("use-proxy".equalsIgnoreCase(third))

@@ -5073,9 +5073,10 @@
     <string name="IncreaseLimit">提升上限</string>
     <string name="Infinity">∞</string>
     <string name="Info">个人信息</string>
-    <string name="InstallGoogleMaps">要安装 Google 地图吗？</string>
+    <string name="InstallGoogleMaps">当前设备未安装可用的地图应用。</string>
+    <string name="FdbNoMapAppInstalled">未检测到可用的地图应用，无法打开位置。</string>
     <string name="InstallHuaweiMaps">是否安装 Petal 地图？</string>
-    <string name="InstallOfficialApp">安装官方应用</string>
+    <string name="InstallOfficialApp">确定</string>
     <string name="InstantView">即时预览</string>
     <string name="InstantViewReference">参考</string>
     <string name="InstantViewReferences">参考</string>
@@ -8138,7 +8139,7 @@
     <string name="SearchEmptyViewTitle">无结果</string>
     <string name="SearchEmptyViewTitle2">无结果</string>
     <string name="SearchEngine">搜索引擎</string>
-    <string name="SearchEngine1Name">Google</string>
+    <string name="SearchEngine1Name">必应</string>
     <string name="SearchForChats">查找聊天……</string>
     <string name="SearchForPeople">搜索用户</string>
     <string name="SearchForPeopleAndGroups">搜索用户和群组…</string>
@@ -9363,8 +9364,8 @@
     <string name="SubscribeToPremium">以每月 %s 的价格订阅</string>
     <string name="SubscribeToPremiumNoPrice">订阅</string>
     <string name="SubscribeToPremiumNotAvailable">该订阅不可用</string>
-    <string name="SubscribeToPremiumOfficialAppNeeded">需要官方应用</string>
-    <string name="SubscribeToPremiumOfficialAppNeededDescription">你需要通过官方应用程序来订阅 **发电报**。\n\n一旦订阅成功，立刻可以在所有支持它的应用程序中体验到 发电报带来的便利，甚至包含非官方应用！</string>
+    <string name="SubscribeToPremiumOfficialAppNeeded">当前功能暂未开放</string>
+    <string name="SubscribeToPremiumOfficialAppNeededDescription">当前私有部署版本不支持应用内订阅或跳转外部应用商店。</string>
     <string name="SubscribeToPremiumPerCustom">订阅 %1$s / %2$s</string>
     <string name="SubscribeToPremiumPerYear">以每年 %s 的价格订阅</string>
     <string name="Subscribers_one">%1$d 位订阅者</string>

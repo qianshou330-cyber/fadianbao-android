@@ -587,6 +587,10 @@ public class ChatLinkActivity extends BaseFragment implements NotificationCenter
             });
             return;
         }
+        if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowChannelComments()) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(getParentActivity(), "管理员已关闭频道评论区功能");
+            return;
+        }
         final AlertDialog[] progressDialog = new AlertDialog[]{createFragment != null ? null : new AlertDialog(getParentActivity(), AlertDialog.ALERT_TYPE_SPINNER)};
         TLRPC.TL_channels_setDiscussionGroup req = new TLRPC.TL_channels_setDiscussionGroup();
         req.broadcast = MessagesController.getInputChannel(currentChat);

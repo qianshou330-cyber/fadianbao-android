@@ -54,6 +54,7 @@ import androidx.dynamicanimation.animation.SpringAnimation;
 import androidx.dynamicanimation.animation.SpringForce;
 
 import com.google.zxing.BinaryBitmap;
+import com.google.zxing.DecodeHintType;
 import com.google.zxing.LuminanceSource;
 import com.google.zxing.PlanarYUVLuminanceSource;
 import com.google.zxing.RGBLuminanceSource;
@@ -94,7 +95,11 @@ import org.telegram.ui.Components.URLSpanNoUnderline;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.EnumMap;
 import java.util.HashSet;
+import java.util.Locale;
+import java.util.Map;
 
 public class CameraScanActivity extends BaseFragment implements NotificationCenter.NotificationCenterDelegate {
 
@@ -148,6 +153,13 @@ public class CameraScanActivity extends BaseFragment implements NotificationCent
     private boolean qrLoaded = false;
 
     private QRCodeReader qrReader = null;
+    private static final Map<DecodeHintType, Object> QR_DECODE_HINTS;
+    static {
+        EnumMap<DecodeHintType, Object> hints = new EnumMap<>(DecodeHintType.class);
+        hints.put(DecodeHintType.TRY_HARDER, Boolean.TRUE);
+        hints.put(DecodeHintType.CHARACTER_SET, "UTF-8");
+        QR_DECODE_HINTS = Collections.unmodifiableMap(hints);
+    }
 
     private boolean needGalleryButton;
 
@@ -1328,19 +1340,33 @@ public class CameraScanActivity extends BaseFragment implements NotificationCent
                 bounds = new RectF();
                 cornerPoints = null;
                 LuminanceSource source;
+                final int offsetX;
+                final int offsetY;
                 if (bitmap != null) {
-                    int[] intArray = new int[bitmap.getWidth() * bitmap.getHeight()];
-                    bitmap.getPixels(intArray, 0, bitmap.getWidth(), 0, 0, bitmap.getWidth(), bitmap.getHeight());
-                    source = new RGBLuminanceSource(bitmap.getWidth(), bitmap.getHeight(), intArray);
                     width = bitmap.getWidth();
                     height = bitmap.getHeight();
+                    if (width <= 0 || height <= 0) {
+                        onNoQrFound();
+                        return null;
+                    }
+                    int[] intArray = new int[width * height];
+                    bitmap.getPixels(intArray, 0, width, 0, 0, width, height);
+                    source = new RGBLuminanceSource(width, height, intArray);
+                    offsetX = 0;
+                    offsetY = 0;
                 } else {
+                    if (data == null || size == null || size.getWidth() <= 0 || size.getHeight() <= 0 || side <= 0) {
+                        onNoQrFound();
+                        return null;
+                    }
                     source = new PlanarYUVLuminanceSource(data, size.getWidth(), size.getHeight(), x, y, side, side, false);
                     width = size.getWidth();
                     height = size.getHeight();
+                    offsetX = x;
+                    offsetY = y;
                 }
 
-                // FaDianBao Round 16/17: multi-pass ZXing decode (GlobalHistogram + HybridBinarizer + inverted dark-QR retry)
+                // FaDianBao Round 16/17/27: multi-pass ZXing decode (GlobalHistogram + HybridBinarizer + inverted dark-QR retry + TRY_HARDER/UTF-8)
                 Result result = null;
                 LuminanceSource[] candidates = new LuminanceSource[]{ source, source.invert() };
                 for (LuminanceSource candidate : candidates) {
@@ -1349,7 +1375,7 @@ public class CameraScanActivity extends BaseFragment implements NotificationCent
                             com.google.zxing.Binarizer binarizer = pass == 0
                                     ? new GlobalHistogramBinarizer(candidate)
                                     : new com.google.zxing.common.HybridBinarizer(candidate);
-                            result = qrReader.decode(new BinaryBitmap(binarizer));
+                            result = qrReader.decode(new BinaryBitmap(binarizer), QR_DECODE_HINTS);
                         } catch (Throwable ignored) {
                             result = null;
                         } finally {
@@ -1364,28 +1390,40 @@ public class CameraScanActivity extends BaseFragment implements NotificationCent
                     onNoQrFound();
                     return null;
                 }
-                text = result.getText();
-                if (result.getResultPoints() == null || result.getResultPoints().length == 0) {
+                text = result.getText() != null ? result.getText().trim() : null;
+                ResultPoint[] resultPoints = result.getResultPoints();
+                if (resultPoints == null || resultPoints.length == 0) {
                     bounds = null;
                 } else {
                     float minX = Float.MAX_VALUE,
-                          maxX = Float.MIN_VALUE,
+                          maxX = -Float.MAX_VALUE,
                           minY = Float.MAX_VALUE,
-                          maxY = Float.MIN_VALUE;
-                    for (ResultPoint point : result.getResultPoints()) {
-                        minX = Math.min(minX, point.getX());
-                        maxX = Math.max(maxX, point.getX());
-                        minY = Math.min(minY, point.getY());
-                        maxY = Math.max(maxY, point.getY());
+                          maxY = -Float.MAX_VALUE;
+                    int validCount = 0;
+                    for (ResultPoint point : resultPoints) {
+                        if (point == null) {
+                            continue;
+                        }
+                        float px = point.getX() + offsetX;
+                        float py = point.getY() + offsetY;
+                        minX = Math.min(minX, px);
+                        maxX = Math.max(maxX, px);
+                        minY = Math.min(minY, py);
+                        maxY = Math.max(maxY, py);
+                        validCount++;
                     }
-                    bounds.set(minX, minY, maxX, maxY);
-                    if (result.getResultPoints().length == 4) {
-                        cornerPoints = new PointF[4];
-                        for (int i = 0; i < 4; ++i) {
-                            cornerPoints[i] = new PointF(
-                                result.getResultPoints()[i].getX() / width,
-                                result.getResultPoints()[i].getY() / height
-                            );
+                    if (validCount == 0) {
+                        bounds = null;
+                    } else {
+                        bounds.set(minX, minY, maxX, maxY);
+                        if (resultPoints.length == 4 && validCount == 4) {
+                            cornerPoints = new PointF[4];
+                            for (int i = 0; i < 4; ++i) {
+                                cornerPoints[i] = new PointF(
+                                    (resultPoints[i].getX() + offsetX) / (float) width,
+                                    (resultPoints[i].getY() + offsetY) / (float) height
+                                );
+                            }
                         }
                     }
                 }
@@ -1394,9 +1432,16 @@ public class CameraScanActivity extends BaseFragment implements NotificationCent
                 onNoQrFound();
                 return null;
             }
-            if (currentType == TYPE_QR_LOGIN && !text.startsWith("tg://login?token=") && !text.startsWith("fdb://login?token=")) {
-                onNoQrFound();
-                return null;
+            final String lowerText = text.toLowerCase(Locale.US);
+            if (currentType == TYPE_QR_LOGIN) {
+                if (lowerText.startsWith("fdb://login?token=")) {
+                    text = "fdb://login?token=" + text.substring("fdb://login?token=".length());
+                } else if (lowerText.startsWith("tg://login?token=")) {
+                    text = "tg://login?token=" + text.substring("tg://login?token=".length());
+                } else {
+                    onNoQrFound();
+                    return null;
+                }
             }
             QrResult qrResult = new QrResult();
             if (bounds != null) {

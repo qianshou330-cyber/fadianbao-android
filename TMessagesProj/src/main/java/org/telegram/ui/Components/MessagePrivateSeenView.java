@@ -148,10 +148,14 @@ public class MessagePrivateSeenView extends FrameLayout {
             valueTextView.setText(LocaleController.formatPmFwdDate(fwd_date));
             return;
         }
+        if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowReadReceipts()) {
+            setVisibility(View.GONE);
+            return;
+        }
         setOnClickListener(null);
         valueLayout.setAlpha(0f);
         loadingView.setAlpha(1f);
-        premiumTextView.setVisibility(View.VISIBLE);
+        premiumTextView.setVisibility(View.GONE);
 
         TLRPC.TL_messages_getOutboxReadDate req = new TLRPC.TL_messages_getOutboxReadDate();
         req.peer = MessagesController.getInstance(currentAccount).getInputPeer(dialogId);
@@ -164,6 +168,7 @@ public class MessagePrivateSeenView extends FrameLayout {
                 } else if ("YOUR_PRIVACY_RESTRICTED".equals(err.text)) {
                     isPremiumLocked = true;
                     valueTextView.setText(LocaleController.getString(R.string.PmRead));
+                    premiumTextView.setVisibility(View.VISIBLE);
                     premiumTextView.setText(LocaleController.getString(R.string.PmReadShowWhen));
                 } else {
                     valueTextView.setText(LocaleController.getString("UnknownError"));
@@ -207,7 +212,7 @@ public class MessagePrivateSeenView extends FrameLayout {
         };
         sheet.fixNavigationBar(Theme.getColor(Theme.key_dialogBackground, resourcesProvider));
 
-        final boolean premiumLocked = MessagesController.getInstance(currentAccount).premiumFeaturesBlocked();
+        final boolean premiumLocked = true;
 
         LinearLayout layout = new LinearLayout(context);
         layout.setOrientation(LinearLayout.VERTICAL);

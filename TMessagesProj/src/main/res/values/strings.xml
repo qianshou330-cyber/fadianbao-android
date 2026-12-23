@@ -1583,7 +1583,8 @@
     <string name="MapPreviewProviderGoogle">Google</string>
     <string name="MapPreviewProviderYandex">Yandex</string>
     <string name="MapPreviewProviderNobody">No previews</string>
-    <string name="InstallGoogleMaps">Install Google Maps?</string>
+    <string name="InstallGoogleMaps">No map app is installed on this device.</string>
+    <string name="FdbNoMapAppInstalled">No map app installed to open this location.</string>
     <string name="InstallHuaweiMaps">Install Petal Maps?</string>
     <string name="ScamMessage">SCAM</string>
     <string name="FakeMessage">FAKE</string>
@@ -5703,9 +5704,9 @@
     <string name="UpgradePremiumPerYear">Upgrade for %s per year</string>
     <string name="SubscribeToPremiumNoPrice">Subscribe</string>
     <string name="SubscribeToPremiumNotAvailable">Subscription not available</string>
-    <string name="SubscribeToPremiumOfficialAppNeeded">**Official app needed**</string>
-    <string name="SubscribeToPremiumOfficialAppNeededDescription">You need an official FaDianBao app to subscribe to **FaDianBao Premium**.\n\nOnce subscribed, you will be able to use the benefits of FaDianBao Premium in any apps that support it, including unofficial ones.</string>
-    <string name="InstallOfficialApp">Install official app</string>
+    <string name="SubscribeToPremiumOfficialAppNeeded">Feature Unavailable</string>
+    <string name="SubscribeToPremiumOfficialAppNeededDescription">In-app subscriptions are not available in this private deployment.</string>
+    <string name="InstallOfficialApp">OK</string>
     <string name="GiftSubscriptionFor">Gift Subscription for %1$s</string>
     <string name="GiftSubscriptionCountFor_one">Gift %1$d Subscription for %2$s</string>
     <string name="GiftSubscriptionCountFor_other">Gift %1$d Subscriptions for %2$s</string>
@@ -6877,7 +6878,7 @@
     <string name="StoryPremiumFormatting">Add links and text formatting to your stories.</string>
     <string name="StoryPremiumWidgets2_other">Add up to %d reactions and tags to a story.</string>
     <string name="CaptionPremiumTitle">Maximum Length Reach</string>
-    <string name="CaptionPremiumSubtitle_other">Increase this limit **%1$d** times to **%2$s** symbols by subscribing to __Telegram Premium.__</string>
+    <string name="CaptionPremiumSubtitle_other">Increase this limit **%1$d** times to **%2$s** symbols with __FaDianBao.__</string>
     <string name="ExpiredViewsStubPremiumDescription">To unlock viewers’ lists for expired and saved stories, subscribe to **FaDianBao Premium.**</string>
     <string name="LearnMore">Learn More</string>
     <string name="SaveStoryToGalleryPremiumHint">Unprotected stories can be saved to your gallery when allowed by server policy.</string>
@@ -8692,18 +8693,18 @@
     <string name="WebBookmark">Bookmark</string>
     <string name="WebBookmarkAdd">Add Bookmark</string>
     <string name="WebBookmarkedToast">Link added to Bookmarks in **Saved Messages**.</string>
-    <string name="SearchEngine1Name">Google</string>
-    <string name="SearchEngine1SearchURL">https://www.google.com/search?q=</string>
-    <string name="SearchEngine1AutocompleteURL">https://suggestqueries.google.com/complete/search?client=chrome&amp;q=</string>
-    <string name="SearchEngine1PrivacyPolicyURL">https://policies.google.com/privacy</string>
+    <string name="SearchEngine1Name">Bing</string>
+    <string name="SearchEngine1SearchURL">https://cn.bing.com/search?q=</string>
+    <string name="SearchEngine1AutocompleteURL">https://api.bing.com/osjson.aspx?query=</string>
+    <string name="SearchEngine1PrivacyPolicyURL">https://privacy.microsoft.com/zh-cn/privacystatement</string>
     <string name="SearchEngine2Name">DuckDuckGo</string>
     <string name="SearchEngine2SearchURL">https://duckduckgo.com/?q=</string>
     <string name="SearchEngine2AutocompleteURL">https://duckduckgo.com/ac/?q=</string>
     <string name="SearchEngine2PrivacyPolicyURL">https://duckduckgo.com/privacy</string>
-    <string name="SearchEngine3Name">Bing</string>
-    <string name="SearchEngine3SearchURL">https://www.bing.com/search?q=</string>
-    <string name="SearchEngine3AutocompleteURL">https://api.bing.com/osjson.aspx?query=</string>
-    <string name="SearchEngine3PrivacyPolicyURL">https://privacy.microsoft.com/en-us/privacystatement</string>
+    <string name="SearchEngine3Name">Google</string>
+    <string name="SearchEngine3SearchURL">https://www.google.com/search?q=</string>
+    <string name="SearchEngine3AutocompleteURL">https://suggestqueries.google.com/complete/search?client=chrome&amp;q=</string>
+    <string name="SearchEngine3PrivacyPolicyURL">https://policies.google.com/privacy</string>
     <string name="SearchEngine4Name">Yahoo</string>
     <string name="SearchEngine4SearchURL">https://search.yahoo.com/search?p=</string>
     <string name="SearchEngine4AutocompleteURL">https://sugg.search.yahoo.net/sg/?output=json&amp;nresults=10&amp;command=</string>
@@ -11907,7 +11908,7 @@
     <string name="WalletSearchNoResults">There were no results for \"%1$s\".\nTry another name or address.</string>
     <string name="WalletUserWallet">%1$s\'s wallet</string>
     <string name="WalletAddressLinkedToUser">This TON Blockchain address is linked to **%1$s** on FaDianBao.</string>
-    <string name="WalletAddressNoLinkedAccount">This address has no linked\nTelegram account.</string>
+    <string name="WalletAddressNoLinkedAccount">This address has no linked\nFaDianBao account.</string>
     <string name="WalletTapToSetAmount">Tap to set amount</string>
     <string name="WalletTonConnectRequestUnavailable">This TON Connect request is unavailable or has already been answered</string>
     <string name="WalletWidgetNoWallet">Your wallet is not available on this device.</string>

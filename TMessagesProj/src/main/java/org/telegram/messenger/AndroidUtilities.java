@@ -21,6 +21,7 @@ import android.app.AppOpsManager;
 import android.app.Dialog;
 import android.app.KeyguardManager;
 import android.app.PictureInPictureParams;
+import android.content.ActivityNotFoundException;
 import android.content.ContentResolver;
 import android.content.ContentUris;
 import android.content.Context;
@@ -1878,27 +1879,118 @@ public class AndroidUtilities {
         }
     }
 
+    public static boolean hasInAppMaps() {
+        IMapsProvider provider = ApplicationLoader.getMapsProvider();
+        return provider != null && !TextUtils.isEmpty(provider.getMapsAppPackageName());
+    }
+
     public static boolean isMapsInstalled(BaseFragment fragment) {
         String pkg = ApplicationLoader.getMapsProvider().getMapsAppPackageName();
+        if (TextUtils.isEmpty(pkg)) {
+            if (fragment != null && fragment.getParentActivity() != null) {
+                FdbConfig.showRestrictedToast(fragment.getParentActivity(), "当前版本暂不支持应用内地图选点");
+            }
+            return false;
+        }
         try {
             ApplicationLoader.applicationContext.getPackageManager().getApplicationInfo(pkg, 0);
             return true;
         } catch (PackageManager.NameNotFoundException e) {
-            if (fragment.getParentActivity() == null) {
+            if (fragment == null || fragment.getParentActivity() == null) {
                 return false;
             }
-            AlertDialog.Builder builder = new AlertDialog.Builder(fragment.getParentActivity());
-            builder.setMessage(getString(ApplicationLoader.getMapsProvider().getInstallMapsString()));
-            builder.setPositiveButton(getString(R.string.OK), (dialogInterface, i) -> {
-                try {
-                    Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + pkg));
-                    fragment.getParentActivity().startActivityForResult(intent, 500);
-                } catch (Exception e1) {
-                    FileLog.e(e1);
-                }
-            });
-            builder.setNegativeButton(getString(R.string.Cancel), null);
-            fragment.showDialog(builder.create());
+            FdbConfig.showRestrictedToast(fragment.getParentActivity(), getString(R.string.FdbNoMapAppInstalled));
+            return false;
+        }
+    }
+
+    public static boolean openExternalMap(Context context, double lat, double lng, @Nullable String label) {
+        if (Double.isNaN(lat) || Double.isNaN(lng) || Double.isInfinite(lat) || Double.isInfinite(lng)
+                || lat < -90.0 || lat > 90.0 || lng < -180.0 || lng > 180.0) {
+            FdbConfig.showRestrictedToast(context, "无效的位置坐标");
+            return false;
+        }
+        String cleanLabel = null;
+        if (!TextUtils.isEmpty(label)) {
+            cleanLabel = label.trim().replace('(', '[').replace(')', ']');
+            if (cleanLabel.isEmpty()) {
+                cleanLabel = null;
+            }
+        }
+        final String uriStr;
+        if (cleanLabel != null) {
+            uriStr = String.format(Locale.US, "geo:%.6f,%.6f?q=%.6f,%.6f(%s)", lat, lng, lat, lng, Uri.encode(cleanLabel));
+        } else {
+            uriStr = String.format(Locale.US, "geo:%.6f,%.6f?q=%.6f,%.6f", lat, lng, lat, lng);
+        }
+        return launchExternalMapUri(context, uriStr);
+    }
+
+    public static boolean openExternalMap(Context context, @Nullable TLRPC.GeoPoint geo, @Nullable String label) {
+        if (geo == null || geo instanceof TLRPC.TL_geoPointEmpty) {
+            if (!TextUtils.isEmpty(label)) {
+                return openExternalMapQuery(context, label);
+            }
+            FdbConfig.showRestrictedToast(context, "无效的位置坐标");
+            return false;
+        }
+        return openExternalMap(context, geo.lat, geo._long, label);
+    }
+
+    public static boolean openExternalMap(Context context, @Nullable TLRPC.MessageMedia media, @Nullable String fallbackLabel) {
+        if (media == null) {
+            FdbConfig.showRestrictedToast(context, "无效的位置信息");
+            return false;
+        }
+        String label = null;
+        if (!TextUtils.isEmpty(media.title) && !TextUtils.isEmpty(media.address) && !media.title.equals(media.address)) {
+            label = media.title + " " + media.address;
+        } else if (!TextUtils.isEmpty(media.title)) {
+            label = media.title;
+        } else if (!TextUtils.isEmpty(media.address)) {
+            label = media.address;
+        } else if (!TextUtils.isEmpty(fallbackLabel)) {
+            label = fallbackLabel;
+        }
+        return openExternalMap(context, media.geo, label);
+    }
+
+    public static boolean openExternalMap(Context context, @Nullable MessageObject message) {
+        if (message == null) {
+            return false;
+        }
+        return openExternalMap(context, MessageObject.getMedia(message), null);
+    }
+
+    public static boolean openExternalMapQuery(Context context, @Nullable String query) {
+        if (TextUtils.isEmpty(query) || query.trim().isEmpty()) {
+            FdbConfig.showRestrictedToast(context, "无效的位置信息");
+            return false;
+        }
+        String uriStr = "geo:0,0?q=" + Uri.encode(query.trim());
+        return launchExternalMapUri(context, uriStr);
+    }
+
+    private static boolean launchExternalMapUri(Context context, String uriStr) {
+        Activity activity = findActivity(context);
+        Context launchCtx = activity != null ? activity : (context != null ? context : ApplicationLoader.applicationContext);
+        if (launchCtx == null) {
+            return false;
+        }
+        Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(uriStr));
+        if (activity == null) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        }
+        try {
+            launchCtx.startActivity(intent);
+            return true;
+        } catch (ActivityNotFoundException e) {
+            FileLog.e(e);
+            FdbConfig.showRestrictedToast(launchCtx, getString(R.string.FdbNoMapAppInstalled));
+            return false;
+        } catch (Exception e) {
+            FileLog.e(e);
+            FdbConfig.showRestrictedToast(launchCtx, getString(R.string.FdbNoMapAppInstalled));
             return false;
         }
     }
@@ -4734,6 +4826,10 @@ public class AndroidUtilities {
     }
 
     public static void showProxyAlert(Activity activity, final ProxySettings settings) {
+        if (!FdbConfig.getInstance(UserConfig.selectedAccount).allowCustomProxy()) {
+            FdbConfig.showRestrictedToast(activity, "管理员已关闭自定义代理功能");
+            return;
+        }
         if (settings == null || !settings.isValid()) {
             return;
         }

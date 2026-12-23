@@ -118,7 +118,7 @@ public class SearchEngine {
     public static SearchEngine getCurrent() {
         final ArrayList<SearchEngine> searchEngines = getSearchEngines();
         if (searchEngines.isEmpty())
-            return new SearchEngine("Google", "https://www.google.com/search?q=", "https://suggestqueries.google.com/complete/search?client=chrome&amp;q=", "https://policies.google.com/privacy");
+            return new SearchEngine("必应", "https://cn.bing.com/search?q=", "https://api.bing.com/osjson.aspx?query=", "https://privacy.microsoft.com/zh-cn/privacystatement");
         final int index = Utilities.clamp(SharedConfig.searchEngineType, searchEngines.size() - 1, 0);
         return searchEngines.get(index);
     }

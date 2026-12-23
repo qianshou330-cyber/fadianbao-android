@@ -404,43 +404,7 @@ public class PremiumFeatureBottomSheet extends BottomSheet implements Notificati
             linearLayout.addView(bottomPages, LayoutHelper.createLinear(11 * premiumFeatures.size(), 5, Gravity.CENTER_HORIZONTAL, 0, 0, 0, 10));
         }
         premiumButtonView = new PremiumButtonView(getContext(), true, resourcesProvider);
-        premiumButtonView.buttonLayout.setOnClickListener(v -> {
-            if (fragment instanceof ChatActivity) {
-                ((ChatActivity) fragment).closeMenu();
-                if (((ChatActivity) fragment).chatAttachAlert != null) {
-                    ((ChatActivity) fragment).chatAttachAlert.dismiss(true);
-                }
-            }
-            BaseFragment mainFragment = LaunchActivity.getLastFragment();
-            for (int i = 0; i < 2; i++) {
-                BaseFragment currentFragment = i == 0 ? fragment : mainFragment;
-                if (currentFragment != null && currentFragment.getLastStoryViewer() != null) {
-                    currentFragment.getLastStoryViewer().dismissVisibleDialogs();
-                }
-                if (currentFragment != null && currentFragment.getVisibleDialog() != null) {
-                    currentFragment.getVisibleDialog().dismiss();
-                }
-            }
-            if (onlySelectedType || forceAbout) {
-                BaseFragment premiumFragment = new PremiumPreviewFragment(PremiumPreviewFragment.featureTypeToServerString(featureData.type));
-                if (fragment instanceof ThemePreviewActivity) {
-                    BaseFragment.BottomSheetParams params = new BaseFragment.BottomSheetParams();
-                    params.transitionFromLeft = true;
-                    params.allowNestedScroll = false;
-                    fragment.showAsSheet(premiumFragment, params);
-                } else if (fragment != null) {
-                    fragment.presentFragment(premiumFragment);
-                } else {
-                    final BaseFragment lastFragment = LaunchActivity.getSafeLastFragment();
-                    if (lastFragment != null) {
-                        lastFragment.presentFragment(premiumFragment);
-                    }
-                }
-            } else {
-                PremiumPreviewFragment.buyPremium(fragment, selectedTier, PremiumPreviewFragment.featureTypeToServerString(featureData.type));
-            }
-            dismiss();
-        });
+        premiumButtonView.buttonLayout.setOnClickListener(v -> dismiss());
         premiumButtonView.overlayTextView.setOnClickListener(v -> {
             dismiss();
         });
@@ -584,8 +548,7 @@ public class PremiumFeatureBottomSheet extends BottomSheet implements Notificati
 
     @Override
     public void show() {
-        super.show();
-        NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.stopAllHeavyOperations, 16);
+        org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "当前功能暂未开放");
     }
 
     @Override

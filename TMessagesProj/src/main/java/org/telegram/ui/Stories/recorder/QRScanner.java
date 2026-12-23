@@ -18,6 +18,7 @@ import android.view.View;
 import androidx.annotation.NonNull;
 
 import com.google.zxing.BinaryBitmap;
+import com.google.zxing.DecodeHintType;
 import com.google.zxing.LuminanceSource;
 import com.google.zxing.RGBLuminanceSource;
 import com.google.zxing.Result;
@@ -35,6 +36,10 @@ import org.telegram.messenger.camera.CameraView;
 import org.telegram.ui.Components.AnimatedFloat;
 import org.telegram.ui.Components.CubicBezierInterpolator;
 
+import java.util.Collections;
+import java.util.EnumMap;
+import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -46,6 +51,14 @@ public class QRScanner {
     private final Utilities.Callback<Detected> listener;
     private Detected lastDetected;
     private final String prefix;
+
+    private static final Map<DecodeHintType, Object> QR_DECODE_HINTS;
+    static {
+        EnumMap<DecodeHintType, Object> hints = new EnumMap<>(DecodeHintType.class);
+        hints.put(DecodeHintType.TRY_HARDER, Boolean.TRUE);
+        hints.put(DecodeHintType.CHARACTER_SET, "UTF-8");
+        QR_DECODE_HINTS = Collections.unmodifiableMap(hints);
+    }
 
     public QRScanner(Context context, Utilities.Callback<Detected> whenScanned) {
         this.listener = whenScanned;
@@ -157,7 +170,7 @@ public class QRScanner {
                 try {
                     result = reader.decode(new BinaryBitmap(pass == 0
                             ? new HybridBinarizer(src)
-                            : new GlobalHistogramBinarizer(src)));
+                            : new GlobalHistogramBinarizer(src)), QR_DECODE_HINTS);
                 } catch (Throwable ignored) {
                     result = null;
                 } finally {
@@ -173,14 +186,64 @@ public class QRScanner {
         }
 
         String link = result.getText().trim();
-        if (!link.startsWith(prefix) && !link.startsWith("https://" + prefix) && !link.startsWith("http://" + prefix)) {
+        String lower = link.toLowerCase(Locale.US);
+        String sanitizedPrefix = MessagesController.sanitizeLinkPrefix(prefix);
+        String lowerPrefix = sanitizedPrefix != null ? sanitizedPrefix.toLowerCase(Locale.US) : "";
+        String lowerPrefixWithSlash = lowerPrefix.isEmpty() ? "" : (lowerPrefix.endsWith("/") ? lowerPrefix : lowerPrefix + "/");
+        String linkHost = MessagesController.getLinkHost(prefix);
+        String lowerHost = linkHost != null ? linkHost.toLowerCase(Locale.US) : "aiwl2027.com";
+        boolean accepted;
+        if (lower.startsWith("fdb://resolve?")) {
+            accepted = true;
+        } else if (!lowerPrefixWithSlash.isEmpty() && lowerPrefix.contains("/")) {
+            accepted = lower.startsWith(lowerPrefixWithSlash)
+                    || lower.startsWith("https://" + lowerPrefixWithSlash)
+                    || lower.startsWith("http://" + lowerPrefixWithSlash)
+                    || lower.startsWith("https://www." + lowerPrefixWithSlash)
+                    || lower.startsWith("http://www." + lowerPrefixWithSlash)
+                    || lower.startsWith("aiwl2027.com/u/")
+                    || lower.startsWith("https://aiwl2027.com/u/")
+                    || lower.startsWith("http://aiwl2027.com/u/")
+                    || lower.startsWith("https://www.aiwl2027.com/u/")
+                    || lower.startsWith("http://www.aiwl2027.com/u/");
+        } else {
+            accepted = (!lowerPrefixWithSlash.isEmpty() && (lower.startsWith(lowerPrefixWithSlash)
+                    || lower.startsWith("https://" + lowerPrefixWithSlash)
+                    || lower.startsWith("http://" + lowerPrefixWithSlash)
+                    || lower.startsWith("https://www." + lowerPrefixWithSlash)
+                    || lower.startsWith("http://www." + lowerPrefixWithSlash)))
+                    || lower.startsWith(lowerHost + "/")
+                    || lower.startsWith("https://" + lowerHost + "/")
+                    || lower.startsWith("http://" + lowerHost + "/")
+                    || lower.startsWith("https://www." + lowerHost + "/")
+                    || lower.startsWith("http://www." + lowerHost + "/")
+                    || lower.startsWith("aiwl2027.com/u/")
+                    || lower.startsWith("https://aiwl2027.com/u/")
+                    || lower.startsWith("http://aiwl2027.com/u/")
+                    || lower.startsWith("https://www.aiwl2027.com/u/")
+                    || lower.startsWith("http://www.aiwl2027.com/u/");
+        }
+        if (!accepted) {
             return null;
         }
 
         final ResultPoint[] rp = result.getResultPoints();
-        final PointF[] cornerPoints = new PointF[rp != null ? rp.length : 0];
-        for (int j = 0; j < cornerPoints.length; ++j) {
-            cornerPoints[j] = new PointF(rp[j].getX() / w, rp[j].getY() / h);
+        int valid = 0;
+        if (rp != null) {
+            for (ResultPoint p : rp) {
+                if (p != null) {
+                    valid++;
+                }
+            }
+        }
+        final PointF[] cornerPoints = new PointF[valid];
+        if (rp != null && valid > 0) {
+            int idx = 0;
+            for (ResultPoint p : rp) {
+                if (p != null) {
+                    cornerPoints[idx++] = new PointF(p.getX() / (float) w, p.getY() / (float) h);
+                }
+            }
         }
 
         return new Detected(link, cornerPoints);
@@ -221,7 +284,7 @@ public class QRScanner {
             this.points = points;
 
             float cx = 0, cy = 0;
-            if (points != null) {
+            if (points != null && points.length > 0) {
                 for (int i = 0; i < points.length; ++i) {
                     cx += points[i].x;
                     cy += points[i].y;

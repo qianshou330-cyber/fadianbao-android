@@ -2423,8 +2423,7 @@ public class ContactsController extends BaseController {
         // contact's remark/note, or any admin/staff action, must always go through.
         // Do not trust user.contact here because ContactAddActivity sets it optimistically before calling addContact().
         final boolean fdbExistingContact = contactsDict.get(user.id) != null;
-        if (!fdbExistingContact && !FdbConfig.getInstance(currentAccount).isAdmin()
-                && !FdbConfig.getInstance(currentAccount).allowAddContact()) {
+        if (!fdbExistingContact && !FdbConfig.getInstance(currentAccount).allowAddContact()) {
             user.contact = false;
             user.mutual_contact = false;
             getMessagesController().putUser(user, false);

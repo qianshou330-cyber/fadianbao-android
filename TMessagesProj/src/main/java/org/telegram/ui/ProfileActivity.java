@@ -2582,6 +2582,10 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     args.putBoolean("addContact", true);
                     openAddToContact(user, args);
                 } else if (id == share_contact) {
+                    if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowContactShare()) {
+                        org.telegram.messenger.FdbConfig.showRestrictedToast(getParentActivity(), "管理员已关闭发送联系人名片功能");
+                        return;
+                    }
                     Bundle args = new Bundle();
                     args.putBoolean("onlySelect", true);
                     args.putInt("dialogsType", DialogsActivity.DIALOGS_TYPE_FORWARD);
@@ -4466,9 +4470,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 }
             } else if (position == locationRow) {
                 if (chatInfo.location instanceof TLRPC.TL_channelLocation) {
-                    LocationActivity fragment = new LocationActivity(LocationActivity.LOCATION_TYPE_GROUP_VIEW);
-                    fragment.setChatLocation(chatId, (TLRPC.TL_channelLocation) chatInfo.location);
-                    presentFragment(fragment);
+                    TLRPC.TL_channelLocation loc = (TLRPC.TL_channelLocation) chatInfo.location;
+                    AndroidUtilities.openExternalMap(getParentActivity(), loc.geo_point, loc.address);
                 }
             } else if (position == joinRow) {
                 onJoinClicked(false);
@@ -12432,7 +12435,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                         } else {
                             otherItem.addSubItem(add_contact, R.drawable.msg_addcontact, LocaleController.getString(R.string.AddContact));
                         }
-                        if (!TextUtils.isEmpty(user.phone)) {
+                        if (!TextUtils.isEmpty(user.phone) && org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowContactShare()) {
                             otherItem.addSubItem(share_contact, R.drawable.msg_share, LocaleController.getString(R.string.ShareContact));
                         }
                         if (isBot) {
@@ -12456,7 +12459,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     if (currentEncryptedChat == null) {
                         createAutoDeleteItem(context);
                     }
-                    if (!TextUtils.isEmpty(user.phone)) {
+                    if (!TextUtils.isEmpty(user.phone) && org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowContactShare()) {
                         otherItem.addSubItem(share_contact, R.drawable.msg_share, LocaleController.getString(R.string.ShareContact));
                     }
                     otherItem.addSubItem(block_contact, !userBlocked ? R.drawable.msg_block : R.drawable.msg_block, !userBlocked ? LocaleController.getString(R.string.BlockContact) : LocaleController.getString(R.string.Unblock));
@@ -12739,6 +12742,10 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public boolean didSelectDialogs(DialogsActivity fragment, ArrayList<MessagesStorage.TopicKey> dids, CharSequence message, boolean param, boolean notify, int scheduleDate, int scheduleRepeatPeriod, TopicsFragment topicsFragment) {
+        if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowContactShare()) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(getParentActivity(), "管理员已关闭发送联系人名片功能");
+            return false;
+        }
         long did = dids.get(0).dialogId;
         Bundle args = new Bundle();
         args.putBoolean("scrollToTopOnResume", true);
@@ -15111,7 +15118,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     return false;
                 }
             }
-            if (guid == 220 && !org.telegram.messenger.FdbConfig.getInstance(currentAccount).isAdmin()) {
+            if (guid == 220 && !org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowCustomProxy()) {
                 return false;
             }
             return true;
@@ -16454,48 +16461,11 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
     private void openLocation(boolean inMapsApp) {
         if (userInfo == null || userInfo.business_location == null) return;
-        if (userInfo.business_location.geo_point != null && !inMapsApp) {
-            LocationActivity fragment = new LocationActivity(3) {
-                @Override
-                protected boolean disablePermissionCheck() {
-                    return true;
-                }
-            };
-            fragment.setResourceProvider(resourcesProvider);
-            TLRPC.TL_message message = new TLRPC.TL_message();
-            message.local_id = -1;
-            message.peer_id = getMessagesController().getPeer(getDialogId());
-            TLRPC.TL_messageMediaGeo media = new TLRPC.TL_messageMediaGeo();
-            media.geo = userInfo.business_location.geo_point;
-            media.address = userInfo.business_location.address;
-            message.media = media;
-            fragment.setSharingAllowed(false);
-            fragment.setMessageObject(new MessageObject(UserConfig.selectedAccount, message, false, false));
-            presentFragment(fragment);
+        if (userInfo.business_location.geo_point != null) {
+            AndroidUtilities.openExternalMap(getParentActivity(), userInfo.business_location.geo_point, userInfo.business_location.address);
         } else {
-            String domain;
-            if (BuildVars.isHuaweiStoreApp()) {
-                domain = "mapapp://navigation";
-            } else {
-                domain = "http://maps.google.com/maps";
-            }
-//                    if (myLocation != null) {
-//                        try {
-//                            Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(String.format(Locale.US, domain + "?saddr=%f,%f&daddr=%f,%f", myLocation.getLatitude(), myLocation.getLongitude(), daddrLat, daddrLong)));
-//                            getParentActivity().startActivity(intent);
-//                        } catch (Exception e) {
-//                            FileLog.e(e);
-//                        }
-//                    } else {
-            try {
-                Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(String.format(Locale.US, domain + "?q=" + userInfo.business_location.address)));
-                getParentActivity().startActivity(intent);
-            } catch (Exception e) {
-                FileLog.e(e);
-            }
-//                    }
+            AndroidUtilities.openExternalMapQuery(getParentActivity(), userInfo.business_location.address);
         }
-
     }
 
     private boolean editNotes(View view, int position) {

@@ -170,6 +170,11 @@ public class CreateGroupCallSheet extends BottomSheetWithRecyclerListView {
 
     private boolean creatingCall;
     private void createCall(boolean video) {
+        if (true) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "请在群聊中发起多人通话");
+            dismiss();
+            return;
+        }
         if (creatingCall) return;
         creatingCall = true;
 

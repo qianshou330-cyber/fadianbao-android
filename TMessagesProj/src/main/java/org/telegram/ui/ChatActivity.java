@@ -2136,14 +2136,7 @@ public class ChatActivity extends BaseFragment implements
                 chatActivityEnterView.getEmojiView().onMessageSend();
             }
 
-            if (!getMessagesController().premiumFeaturesBlocked() && getMessagesController().transcribeAudioTrialWeeklyNumber <= 0 && !getMessagesController().didPressTranscribeButtonEnough() && !getUserConfig().isPremium() && !TextUtils.isEmpty(message) && messages != null) {
-                for (int i = 1; i < Math.min(5, messages.size()); ++i) {
-                    MessageObject msg = messages.get(i);
-                    if (msg != null && !msg.isOutOwner() && (msg.isVoice() || msg.isRoundVideo()) && msg.isContentUnread()) {
-                        TranscribeButton.showOffTranscribe(msg);
-                    }
-                }
-            }
+            // FaDianBao Round 27: do not show locked transcribe tease animations.
         }
 
         @Override
@@ -3174,7 +3167,7 @@ public class ChatActivity extends BaseFragment implements
                 getSecretChatHelper().sendNotifyLayerMessage(currentEncryptedChat, null);
             }
         }
-        if (chatInfo != null && chatInfo.linked_chat_id != 0) {
+        if (chatInfo != null && chatInfo.linked_chat_id != 0 && FdbConfig.getInstance(currentAccount).allowChannelComments()) {
             TLRPC.Chat chat = getMessagesController().getChat(chatInfo.linked_chat_id);
             if (chat != null && chat.megagroup) {
                 getMessagesController().startShortPoll(chat, classGuid, false, null);
@@ -7495,8 +7488,8 @@ public class ChatActivity extends BaseFragment implements
                 return;
             }
             if (object instanceof QuickRepliesController.QuickReply) {
-                if (!getUserConfig().isPremium()) {
-                    showDialog(new PremiumFeatureBottomSheet(this, getContext(), currentAccount, true, PremiumPreviewFragment.PREMIUM_FEATURE_BUSINESS_QUICK_REPLIES, false, null));
+                if (!FdbConfig.getInstance(currentAccount).allowQuickReplies()) {
+                    FdbConfig.showRestrictedToast(getParentActivity(), "管理员已关闭快捷回复功能");
                     return;
                 }
                 AlertsCreator.ensurePaidMessageConfirmation(currentAccount, dialog_id, Math.max(1, ((QuickRepliesController.QuickReply) object).getMessagesCount()), payStars -> {
@@ -8697,7 +8690,7 @@ public class ChatActivity extends BaseFragment implements
         bottomOverlayChatText = new UnreadCounterTextView(context) {
             @Override
             protected void updateCounter() {
-                if (ChatObject.isChannel(currentChat) && !currentChat.megagroup && chatInfo != null && chatInfo.linked_chat_id != 0) {
+                if (ChatObject.isChannel(currentChat) && !currentChat.megagroup && chatInfo != null && chatInfo.linked_chat_id != 0 && FdbConfig.getInstance(currentAccount).allowChannelComments()) {
                     TLRPC.Dialog dialog = getMessagesController().dialogs_dict.get(-chatInfo.linked_chat_id);
                     if (dialog != null) {
                         setCounter(dialog.unread_count);
@@ -9115,7 +9108,7 @@ public class ChatActivity extends BaseFragment implements
             savedMessagesSearchHint.setGlass(glassBackgroundDrawableFactory);
 			contentView.addView(savedMessagesSearchHint, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 120, Gravity.TOP | Gravity.FILL_HORIZONTAL, 16, -8, 16, 0));
 
-            if (getUserConfig().isPremium()) {
+            if (FdbConfig.getInstance(currentAccount).allowSavedMessages()) {
                 savedMessagesTagHint = new HintView2(context, HintView2.DIRECTION_BOTTOM)
                         .setMultilineText(true)
                         .setTextAlign(Layout.Alignment.ALIGN_CENTER)
@@ -10108,11 +10101,10 @@ public class ChatActivity extends BaseFragment implements
         translateButton = new TranslateButton(getContext(), this, themeDelegate) {
             @Override
             protected void onButtonClick() {
-                if (getUserConfig().isPremium() || currentChat != null && currentChat.autotranslation) {
+                if (FdbConfig.getInstance(currentAccount).allowMessageTranslate()) {
                     getMessagesController().getTranslateController().toggleTranslatingDialog(getDialogId());
                 } else {
-                    MessagesController.getNotificationsSettings(currentAccount).edit().putInt("dialog_show_translate_count" + getDialogId(), 14).commit();
-                    showDialog(new PremiumFeatureBottomSheet(ChatActivity.this, PremiumPreviewFragment.PREMIUM_FEATURE_TRANSLATIONS, false));
+                    FdbConfig.showRestrictedToast(getParentActivity(), "管理员已关闭消息翻译功能");
                 }
                 updateTopPanel(true);
             }
@@ -11034,7 +11026,7 @@ public class ChatActivity extends BaseFragment implements
         actionMode.setItemVisibility(copy, !isPeerNoForwards() && selectedMessagesCanCopyIds[0].size() + selectedMessagesCanCopyIds[1].size() != 0 ? View.VISIBLE : View.GONE);
         actionMode.setItemVisibility(star, selectedMessagesCanStarIds[0].size() + selectedMessagesCanStarIds[1].size() != 0 ? View.VISIBLE : View.GONE);
         actionMode.setItemVisibility(delete, cantDeleteMessagesCount == 0 ? View.VISIBLE : View.GONE);
-        actionMode.setItemVisibility(tag_message, getUserConfig().isPremium() ? View.VISIBLE : View.GONE);
+        actionMode.setItemVisibility(tag_message, FdbConfig.getInstance(currentAccount).allowSavedMessages() ? View.VISIBLE : View.GONE);
         actionMode.setItemVisibility(share, View.GONE);
     }
 
@@ -11053,7 +11045,7 @@ public class ChatActivity extends BaseFragment implements
 
     private ReactionsContainerLayout tagSelector;
     private void showTagSelector() {
-        if (getDialogId() != getUserConfig().getClientUserId() || !getUserConfig().isPremium()) return;
+        if (getDialogId() != getUserConfig().getClientUserId() || !FdbConfig.getInstance(currentAccount).allowSavedMessages()) return;
         if (tagSelector != null) return;
         tagSelector = new ReactionsContainerLayout(ReactionsContainerLayout.TYPE_TAGS, this, getContext(), currentAccount, themeDelegate) {
 
@@ -11106,8 +11098,8 @@ public class ChatActivity extends BaseFragment implements
             @Override
             public void onReactionClicked(View view, ReactionsLayoutInBubble.VisibleReaction visibleReaction, boolean longpress, boolean addToRecent) {
                 if (tagSelector == null) return;
-                if (getDialogId() == getUserConfig().getClientUserId() && !getUserConfig().isPremium()) {
-                    new PremiumFeatureBottomSheet(ChatActivity.this, PremiumPreviewFragment.PREMIUM_FEATURE_SAVED_TAGS, true).show();
+                if (getDialogId() == getUserConfig().getClientUserId() && !FdbConfig.getInstance(currentAccount).allowSavedMessages()) {
+                    FdbConfig.showRestrictedToast(getParentActivity(), "管理员已关闭收藏夹（我的收藏）功能");
                     clearSelectionMode(false);
                     return;
                 }
@@ -20627,7 +20619,7 @@ public class ChatActivity extends BaseFragment implements
                 }
 
                 if (tagItem != null) {
-                    tagItem.setVisibility(getUserConfig().isPremium() && (
+                    tagItem.setVisibility(FdbConfig.getInstance(currentAccount).allowSavedMessages() && (
                         (editItem != null && editItem.getVisibility() == View.VISIBLE ? 1 : 0) +
                         (forwardItem != null && forwardItem.getVisibility() == View.VISIBLE ? 1 : 0) +
                         (saveItem != null && saveItem.getVisibility() == View.VISIBLE ? 1 : 0) +
@@ -24062,7 +24054,7 @@ public class ChatActivity extends BaseFragment implements
                         TLRPC.Chat chat = getMessagesController().getChat(prevLinkedChatId);
                         getMessagesController().startShortPoll(chat, classGuid, true);
                     }
-                    if (chatInfo.linked_chat_id != 0) {
+                    if (chatInfo.linked_chat_id != 0 && FdbConfig.getInstance(currentAccount).allowChannelComments()) {
                         TLRPC.Chat chat = getMessagesController().getChat(chatInfo.linked_chat_id);
                         if (chat != null && chat.megagroup) {
                             getMessagesController().startShortPoll(chat, classGuid, false);
@@ -28814,14 +28806,7 @@ public class ChatActivity extends BaseFragment implements
     @Override
     public void onBecomeFullyHidden() {
         hideTagSelector();
-        if (!getMessagesController().premiumFeaturesBlocked() && getMessagesController().transcribeAudioTrialWeeklyNumber <= 0 && !getMessagesController().didPressTranscribeButtonEnough() && !getUserConfig().isPremium() && messages != null) {
-            for (int i = 0; i < messages.size(); ++i) {
-                MessageObject msg = messages.get(i);
-                if (msg != null && !msg.isOutOwner() && (msg.isVoice() || msg.isRoundVideo()) && !msg.isUnread() && (msg.isContentUnread() || ChatObject.isChannelAndNotMegaGroup(currentChat))) {
-                    TranscribeButton.showOffTranscribe(msg, false);
-                }
-            }
-        }
+        // FaDianBao Round 27: do not show locked transcribe tease animations.
         isFullyVisible = false;
         hideUndoViews();
         TranscribeButton.resetVideoTranscriptionsOpen();
@@ -30796,9 +30781,7 @@ public class ChatActivity extends BaseFragment implements
         boolean showRestartTopic = !isInPreviewMode() && forumTopic != null && forumTopic.closed && !forumTopic.hidden && ChatObject.canManageTopic(currentAccount, currentChat, forumTopic);
         boolean isServiceDialog = did == 777000 || UserObject.isService(did);
         boolean showTranslate = !isServiceDialog && FdbConfig.getInstance(currentAccount).allowMessageTranslate() && ((
-            getUserConfig().isPremium() || currentChat != null && currentChat.autotranslation ?
-                getMessagesController().getTranslateController().isDialogTranslatable(getDialogId()) && !getMessagesController().getTranslateController().isTranslateDialogHidden(getDialogId()) :
-                !getMessagesController().premiumFeaturesBlocked() && preferences.getInt("dialog_show_translate_count" + did, 5) <= 0
+            getMessagesController().getTranslateController().isDialogTranslatable(getDialogId()) && !getMessagesController().getTranslateController().isTranslateDialogHidden(getDialogId())
         ) || DEBUG_TOP_PANELS);
         boolean showAddProfilePicture = UserObject.isBot(currentUser) && currentUser.bot_can_edit && currentUser.photo == null;
         boolean showBizBot = currentEncryptedChat == null && preferences.getLong("dialog_botid" + did, 0) != 0 || DEBUG_TOP_PANELS;
@@ -32906,6 +32889,9 @@ public class ChatActivity extends BaseFragment implements
                         case OPTION_ADD_TO_TODO:
                             remove = !fdb.allowTodoLists();
                             break;
+                        case OPTION_VIEW_REPLIES_OR_THREAD:
+                            remove = ChatObject.isChannelAndNotMegaGroup(currentChat) && !fdb.allowChannelComments();
+                            break;
                     }
                     if (remove) {
                         options.remove(i);
@@ -33487,7 +33473,7 @@ public class ChatActivity extends BaseFragment implements
                     popupLayout.addView(messagePrivateSeenView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 36));
                     addGap = true;
                 }
-                boolean showRateTranscription = selectedObject != null && selectedObject.isVoice() && selectedObject.messageOwner != null && getUserConfig().isPremium() && !TextUtils.isEmpty(selectedObject.messageOwner.voiceTranscription) && selectedObject.messageOwner != null && !selectedObject.messageOwner.voiceTranscriptionRated && selectedObject.messageOwner.voiceTranscriptionId != 0 && selectedObject.messageOwner.voiceTranscriptionOpen;
+                boolean showRateTranscription = selectedObject != null && selectedObject.isVoice() && selectedObject.messageOwner != null && FdbConfig.getInstance(currentAccount).allowVoiceTranscription() && !TextUtils.isEmpty(selectedObject.messageOwner.voiceTranscription) && selectedObject.messageOwner != null && !selectedObject.messageOwner.voiceTranscriptionRated && selectedObject.messageOwner.voiceTranscriptionId != 0 && selectedObject.messageOwner.voiceTranscriptionOpen;
 
                 if (!showRateTranscription && message.probablyRingtone() && currentEncryptedChat == null) {
                     ActionBarMenuSubItem cell = new ActionBarMenuSubItem(getParentActivity(), !showPrivateMessageSeen && !showPrivateMessageEdit && !showPrivateMessageFwdOriginal, false, themeDelegate);
@@ -34092,7 +34078,7 @@ public class ChatActivity extends BaseFragment implements
                 scrimPopupContainerLayout.addView(optionsView);
             } else {
                 final boolean tags = getUserConfig().getClientUserId() == getDialogId();
-                if (isReactionsAvailable && (!tags || !getMessagesController().premiumFeaturesBlocked())) {
+                if (isReactionsAvailable && (!tags || FdbConfig.getInstance(currentAccount).allowSavedMessages())) {
                     reactionsLayout = new ReactionsContainerLayout(tags ? ReactionsContainerLayout.TYPE_TAGS : ReactionsContainerLayout.TYPE_DEFAULT, ChatActivity.this, contentView.getContext(), currentAccount, getResourceProvider());
                     reactionsLayout.setBackgroundFactory(scrimBlur3Factory, BlurredBackgroundProviderImpl.messageMenuReactionsBackground(resourceProvider));
                     if (tags) {
@@ -34850,8 +34836,8 @@ public class ChatActivity extends BaseFragment implements
             return;
         }
 
-        if (getDialogId() == getUserConfig().getClientUserId() && !getUserConfig().isPremium() && primaryMessage.messageOwner != null && (primaryMessage.messageOwner.reactions == null || (primaryMessage.messageOwner.reactions.reactions_as_tags || primaryMessage.messageOwner.reactions.results.isEmpty()))) {
-            new PremiumFeatureBottomSheet(ChatActivity.this, PremiumPreviewFragment.PREMIUM_FEATURE_SAVED_TAGS, true).show();
+        if (getDialogId() == getUserConfig().getClientUserId() && !FdbConfig.getInstance(currentAccount).allowSavedMessages() && primaryMessage.messageOwner != null && (primaryMessage.messageOwner.reactions == null || (primaryMessage.messageOwner.reactions.reactions_as_tags || primaryMessage.messageOwner.reactions.results.isEmpty()))) {
+            FdbConfig.showRestrictedToast(getParentActivity(), "管理员已关闭收藏夹（我的收藏）功能");
             return;
         }
 
@@ -36078,8 +36064,8 @@ public class ChatActivity extends BaseFragment implements
             }
             case OPTION_EDIT_TODO:
             case OPTION_ADD_TO_TODO: {
-                if (!getUserConfig().isPremium()) {
-                    showDialog(new PremiumFeatureBottomSheet(ChatActivity.this, PremiumPreviewFragment.PREMIUM_FEATURE_TODO, false));
+                if (!FdbConfig.getInstance(currentAccount).allowTodoLists()) {
+                    FdbConfig.showRestrictedToast(getParentActivity(), "管理员已关闭待办事项功能");
                 } else {
                     final MessageObject object = selectedObject;
                     final boolean adding = option == OPTION_ADD_TO_TODO;
@@ -36889,7 +36875,7 @@ public class ChatActivity extends BaseFragment implements
         }
         int count = chatListView.getChildCount();
         MessageObject editingMessageObject = chatActivityEnterView != null ? chatActivityEnterView.getEditingMessageObject() : null;
-        long linkedChatId = chatInfo != null ? chatInfo.linked_chat_id : 0;
+        long linkedChatId = chatInfo != null && FdbConfig.getInstance(currentAccount).allowChannelComments() ? chatInfo.linked_chat_id : 0;
         for (int a = 0; a < count; a++) {
             View view = chatListView.getChildAt(a);
             if (view instanceof ChatMessageCell) {
@@ -36922,7 +36908,7 @@ public class ChatActivity extends BaseFragment implements
 
                 if (messageObject != null && (!messageObject.deleted || cell.linkedChatId != linkedChatId) && !suppressUpdateMessageObject) {
                     cell.setIsUpdating(true);
-                    cell.linkedChatId = chatInfo != null ? chatInfo.linked_chat_id : 0;
+                    cell.linkedChatId = chatInfo != null && FdbConfig.getInstance(currentAccount).allowChannelComments() ? chatInfo.linked_chat_id : 0;
                     cell.setMessageObject(messageObject, cell.getCurrentMessagesGroup(), cell.isPinnedBottom(), cell.isPinnedTop(), cell.isFirstInChat(), cell.isLastInChatList());
                     cell.setIsUpdating(false);
                 }
@@ -36990,7 +36976,7 @@ public class ChatActivity extends BaseFragment implements
         }
         int count = chatListView.getChildCount();
         MessageObject editingMessageObject = chatActivityEnterView != null ? chatActivityEnterView.getEditingMessageObject() : null;
-        long linkedChatId = chatInfo != null ? chatInfo.linked_chat_id : 0;
+        long linkedChatId = chatInfo != null && FdbConfig.getInstance(currentAccount).allowChannelComments() ? chatInfo.linked_chat_id : 0;
         for (int a = 0; a < count; a++) {
             View view = chatListView.getChildAt(a);
             if (view instanceof ChatMessageCell) {
@@ -37550,6 +37536,10 @@ public class ChatActivity extends BaseFragment implements
     }
 
     public void sendContact(TLRPC.User user, boolean notify, int scheduleDate, long effectId, boolean invertMedia, long payStars) {
+        if (!FdbConfig.getInstance(currentAccount).allowContactShare()) {
+            FdbConfig.showRestrictedToast(getParentActivity(), "管理员已关闭发送联系人名片功能");
+            return;
+        }
         if (checkSlowModeAlert()) {
             SendMessagesHelper.SendMessageParams params = SendMessagesHelper.SendMessageParams.of(user, dialog_id, replyingMessageObject, getThreadMessage(), null, null, notify, scheduleDate, 0);
             params.sendMessageChatArguments = getMessageChatSendParams();
@@ -37564,6 +37554,10 @@ public class ChatActivity extends BaseFragment implements
     }
 
     public void sendContacts(ArrayList<TLRPC.User> users, String caption, boolean notify, int scheduleDate, long effectId, boolean invertMedia, long payStars) {
+        if (!FdbConfig.getInstance(currentAccount).allowContactShare()) {
+            FdbConfig.showRestrictedToast(getParentActivity(), "管理员已关闭发送联系人名片功能");
+            return;
+        }
         if (checkSlowModeAlert()) {
             if (!TextUtils.isEmpty(caption)) {
                 SendMessagesHelper.SendMessageParams params = SendMessagesHelper.SendMessageParams.of(caption, dialog_id, null, null, null, true, null, null, null, true, 0, 0, null, false);
@@ -37882,6 +37876,10 @@ public class ChatActivity extends BaseFragment implements
     }
 
     private void openDiscussionMessageChat(long chatId, MessageObject originalMessage, int messageId, long linkedChatId, int maxReadId, int highlightMsgId, MessageObject fallbackMessage) {
+        if (!FdbConfig.getInstance(currentAccount).allowChannelComments()) {
+            FdbConfig.showRestrictedToast(getParentActivity(), "管理员已关闭频道评论区功能");
+            return;
+        }
         TLRPC.Chat chat = getMessagesController().getChat(chatId);
         TLRPC.TL_messages_getDiscussionMessage req = new TLRPC.TL_messages_getDiscussionMessage();
         req.peer = MessagesController.getInputPeer(chat);
@@ -39587,9 +39585,9 @@ public class ChatActivity extends BaseFragment implements
                     messageCell.isMonoForum = ChatObject.isMonoForum(currentChat);
                     messageCell.isForumGeneral = ChatObject.isForum(currentChat) && isTopic && getTopicId() == 1;
                     messageCell.isThreadChat = (threadMessageId != 0 || messageCell.isForum && isTopic) && !messageCell.isMonoForum;
-                    messageCell.hasDiscussion = chatMode != MODE_SCHEDULED && chatMode != MODE_WELCOME_MESSAGES && ChatObject.isChannel(currentChat) && currentChat.has_link && !currentChat.megagroup;
+                    messageCell.hasDiscussion = chatMode != MODE_SCHEDULED && chatMode != MODE_WELCOME_MESSAGES && ChatObject.isChannel(currentChat) && currentChat.has_link && !currentChat.megagroup && FdbConfig.getInstance(currentAccount).allowChannelComments();
                     messageCell.isPinned = chatMode == 0 && (pinnedMessageObjects.containsKey(message.getId()) || groupedMessages != null && !groupedMessages.messages.isEmpty() && pinnedMessageObjects.containsKey(groupedMessages.messages.get(0).getId()));
-                    messageCell.linkedChatId = chatMode != MODE_SCHEDULED && chatMode != MODE_WELCOME_MESSAGES && chatInfo != null ? chatInfo.linked_chat_id : 0;
+                    messageCell.linkedChatId = chatMode != MODE_SCHEDULED && chatMode != MODE_WELCOME_MESSAGES && chatInfo != null && FdbConfig.getInstance(currentAccount).allowChannelComments() ? chatInfo.linked_chat_id : 0;
                     if (chatMode == MODE_SEARCH && searchType == SEARCH_MY_MESSAGES) {
                         messageCell.isRepliesChat = UserObject.isReplyUser(message.getDialogId());
                     } else {
@@ -40895,7 +40893,7 @@ public class ChatActivity extends BaseFragment implements
     }
 
 	private boolean isSupportedTags() {
-		return getUserConfig().getClientUserId() == getDialogId() && !getMessagesController().getSavedMessagesController().unsupported && getUserConfig().isPremium();
+		return getUserConfig().getClientUserId() == getDialogId() && !getMessagesController().getSavedMessagesController().unsupported && FdbConfig.getInstance(currentAccount).allowSavedMessages();
 	}
 
     private ChatMessageCellDelegate chatMessageCellDelegate;
@@ -42221,50 +42219,8 @@ public class ChatActivity extends BaseFragment implements
 
         @Override
         public void needShowPremiumBulletin(int type) {
-            if (type == 0) {
-                checkTopUndoView();
-                if (topUndoView == null) {
-                    return;
-                }
-                topUndoView.showWithAction(0, UndoView.ACTION_PREMIUM_TRANSCRIPTION, null, () -> {
-                    new PremiumFeatureBottomSheet(ChatActivity.this, PremiumPreviewFragment.PREMIUM_FEATURE_VOICE_TO_TEXT, true).show();
-                    getMessagesController().pressTranscribeButton();
-                });
-                try {
-                    topUndoView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
-                } catch (Exception ignored) {}
-            } else if (type == 1) {
-                String until = LocaleController.formatDateTime(getMessagesController().transcribeAudioTrialCooldownUntil, true);
-                CharSequence text = getMessagesController().transcribeAudioTrialCooldownUntil > 0 ?
-                    AndroidUtilities.replaceTags(LocaleController.formatPluralString("TranscriptionTrialLeftUntil", TranscribeButton.getTranscribeTrialCount(currentAccount), until)) :
-                    AndroidUtilities.replaceTags(LocaleController.formatPluralString("TranscriptionTrialLeft", TranscribeButton.getTranscribeTrialCount(currentAccount)));
-                BulletinFactory.of(ChatActivity.this).createSimpleBulletin(R.raw.transcribe, text, 6).show(true);
-                try {
-                    fragmentView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
-                } catch (Exception ignored) {}
-            } else if (type == 2 || type == 3) {
-                String until = LocaleController.formatDateTime(getMessagesController().transcribeAudioTrialCooldownUntil, true);
-                BulletinFactory.of(ChatActivity.this).createSimpleBulletin(
-                    R.raw.transcribe,
-                    new SpannableStringBuilder().append(
-                        AndroidUtilities.replaceTags(LocaleController.formatPluralString("TranscriptionTrialEnd", getMessagesController().transcribeAudioTrialWeeklyNumber))
-                    ).append(" ").append(
-                        type == 2 ?
-                        AndroidUtilities.replaceSingleTag(LocaleController.getString(R.string.TranscriptionTrialEndBuy), () -> {
-                            new PremiumFeatureBottomSheet(ChatActivity.this, PremiumPreviewFragment.PREMIUM_FEATURE_VOICE_TO_TEXT, true).show();
-                            getMessagesController().pressTranscribeButton();
-                        }) :
-                        getMessagesController().transcribeAudioTrialCooldownUntil <= 0 ? "" :
-                        AndroidUtilities.replaceSingleTag(LocaleController.formatString(R.string.TranscriptionTrialEndWaitOrBuy, until), () -> {
-                            new PremiumFeatureBottomSheet(ChatActivity.this, PremiumPreviewFragment.PREMIUM_FEATURE_VOICE_TO_TEXT, true).show();
-                            getMessagesController().pressTranscribeButton();
-                        })
-                    ),
-                    6,
-                    7000
-                ).show(true);
-                BotWebViewVibrationEffect.APP_ERROR.vibrate();
-            }
+            // FaDianBao Round 27: voice transcription trial upsell bulletin disabled.
+            return;
         }
 
         @Override
@@ -42711,12 +42667,8 @@ public class ChatActivity extends BaseFragment implements
                     .createSimpleBulletin(R.raw.passcode_lock_close, AndroidUtilities.replaceTags(formatString(R.string.TodoCompleteForbidden, DialogObject.getName(currentAccount, fromId))))
                     .show(true);
                 return false;
-            } else if (!getUserConfig().isPremium()) {
-                BulletinFactory.of(ChatActivity.this)
-                    .createSimpleBulletin(R.raw.star_premium_2, AndroidUtilities.premiumText(getString(R.string.TodoPremiumRequired), () -> {
-                        showDialog(new PremiumFeatureBottomSheet(ChatActivity.this, PremiumPreviewFragment.PREMIUM_FEATURE_TODO, false));
-                    }))
-                    .show(true);
+            } else if (!FdbConfig.getInstance(currentAccount).allowTodoLists()) {
+                FdbConfig.showRestrictedToast(getParentActivity(), "管理员已关闭待办事项功能");
                 return false;
             } else {
                 long send_as = ChatObject.getSendAsPeerId(currentChat, chatInfo, true);
@@ -43265,27 +43217,8 @@ public class ChatActivity extends BaseFragment implements
             if (media.webpage != null) {
                 didPressWebPage(cell, media.webpage, media.webpage.url, media.safe);
             } else if (media.geo != null) {
-                if (!AndroidUtilities.isMapsInstalled(ChatActivity.this)) {
-                    return;
-                }
-
-                LocationActivity fragment = new LocationActivity(3) {
-                    @Override
-                    protected boolean disablePermissionCheck() {
-                        return true;
-                    }
-                };
-                fragment.setResourceProvider(resourceProvider);
-                TLRPC.TL_message message = new TLRPC.TL_message();
-                message.local_id = -1;
-                message.peer_id = getMessagesController().getPeer(getDialogId());
-                TLRPC.TL_messageMediaGeo media1 = new TLRPC.TL_messageMediaGeo();
-                media1.geo = media.geo;
-                media1.address = media.address != null ? media.address : (answer != null && answer.text != null ? answer.text.text : "");
-                message.media = media1;
-                fragment.setSharingAllowed(false);
-                fragment.setMessageObject(new MessageObject(UserConfig.selectedAccount, message, false, false));
-                presentFragment(fragment);
+                String fallbackLabel = answer != null && answer.text != null ? answer.text.text : null;
+                AndroidUtilities.openExternalMap(getParentActivity(), media, fallbackLabel);
             } else if (MessageObject.isAnyKindOfStickerOrEmoji(media.document)) {
                 ContentPreviewViewer.getInstance().setParentActivity(getParentActivity());
                 ContentPreviewViewer.getInstance().setDelegate(new ContentPreviewViewer.ContentPreviewViewerDelegate() {
@@ -43670,20 +43603,7 @@ public class ChatActivity extends BaseFragment implements
                     alertUserOpenError(message);
                 }
             } else if (message.type == MessageObject.TYPE_GEO) {
-                if (!AndroidUtilities.isMapsInstalled(ChatActivity.this)) {
-                    return;
-                }
-                if (message.isLiveLocation()) {
-                    LocationActivity fragment = new LocationActivity(currentChat == null || ChatObject.canSendMessages(currentChat) || currentChat.megagroup ? 2 : LocationActivity.LOCATION_TYPE_LIVE_VIEW);
-                    fragment.setDelegate(ChatActivity.this);
-                    fragment.setMessageObject(message);
-                    presentFragment(fragment);
-                } else {
-                    LocationActivity fragment = new LocationActivity(currentEncryptedChat == null ? 3 : 0);
-                    fragment.setDelegate(ChatActivity.this);
-                    fragment.setMessageObject(message);
-                    presentFragment(fragment);
-                }
+                AndroidUtilities.openExternalMap(getParentActivity(), message);
             } else if (message.type == MessageObject.TYPE_FILE || message.type == MessageObject.TYPE_TEXT) {
                 if (message.getDocumentName().toLowerCase().endsWith("attheme")) {
                     File locFile = null;
@@ -47082,9 +47002,9 @@ public class ChatActivity extends BaseFragment implements
             return;
         }
         if (messageObject == null) return;
-        if (getUserConfig().getClientUserId() == getDialogId() && messageObject.areTags() && !getUserConfig().isPremium()) {
+        if (getUserConfig().getClientUserId() == getDialogId() && messageObject.areTags() && !FdbConfig.getInstance(currentAccount).allowSavedMessages()) {
             if (longpress) return;
-            new PremiumFeatureBottomSheet(ChatActivity.this, PremiumPreviewFragment.PREMIUM_FEATURE_SAVED_TAGS, true).show();
+            FdbConfig.showRestrictedToast(getParentActivity(), "管理员已关闭收藏夹（我的收藏）功能");
             return;
         }
         if (longpress && reaction.reaction instanceof TLRPC.TL_reactionPaid) {
@@ -47154,7 +47074,7 @@ public class ChatActivity extends BaseFragment implements
                 MessagesController.getGlobalMainSettings().edit().putInt("savedsearchtaghint", 1).apply();
 
                 ActionBarPopupWindow.ActionBarPopupWindowLayout popupLayout = new ActionBarPopupWindow.ActionBarPopupWindowLayout(getParentActivity(), 0, getResourceProvider(), 0);
-                if (getUserConfig().isPremium()) {
+                if (FdbConfig.getInstance(currentAccount).allowSavedMessages()) {
                     ActionBarMenuSubItem editTag = new ActionBarMenuSubItem(getParentActivity(), false, false);
                     editTag.setTextAndIcon(LocaleController.getString(TextUtils.isEmpty(getMessagesController().getSavedTagName(reaction.reaction)) ? R.string.SavedTagLabelTag : R.string.SavedTagRenameTag), R.drawable.menu_tag_rename);
                     editTag.setMinimumWidth(160);

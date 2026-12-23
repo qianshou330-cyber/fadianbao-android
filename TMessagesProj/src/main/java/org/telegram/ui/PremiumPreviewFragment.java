@@ -1130,12 +1130,9 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
     }
 
     public static void buyPremium(BaseFragment fragment, SubscriptionTier tier, String source, boolean forcePremium, Object updateParams) {
-        if (BuildVars.IS_BILLING_UNAVAILABLE) {
-            if (fragment == null) {
-                new PremiumNotAvailableBottomSheet(fragment).show();
-            } else {
-                fragment.showDialog(new PremiumNotAvailableBottomSheet(fragment));
-            }
+        if (true) {
+            Context ctx = fragment != null ? fragment.getParentActivity() : LaunchActivity.instance;
+            org.telegram.messenger.FdbConfig.showRestrictedToast(ctx, "当前版本暂不支持此操作");
             return;
         }
         final int account = fragment == null ? UserConfig.selectedAccount : fragment.getCurrentAccount();
@@ -1324,7 +1321,7 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
 
     @Override
     public boolean onFragmentCreate() {
-        if (getMessagesController().premiumFeaturesBlocked()) {
+        if (true) {
             return false;
         }
         NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.billingProductDetailsUpdated);

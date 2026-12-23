@@ -113,8 +113,7 @@ public class TranslateButton extends FrameLayout implements Theme.Colorable {
         menuView.setScaleType(ImageView.ScaleType.CENTER);
         menuView.setImageResource(R.drawable.msg_mini_customize);
         menuView.setOnClickListener(e -> {
-            final TLRPC.Chat chat = MessagesController.getInstance(currentAccount).getChat(-dialogId);
-            if (UserConfig.getInstance(currentAccount).isPremium() || chat != null && chat.autotranslation) {
+            if (org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowMessageTranslate()) {
                 onMenuClick();
             } else {
                 onCloseClick();
@@ -315,7 +314,7 @@ public class TranslateButton extends FrameLayout implements Theme.Colorable {
             popupLayout.getSwipeBack().openForeground(swipeBackIndex);
         });
 
-        if (UserConfig.getInstance(currentAccount).isPremium() && detectedLanguageNameAccusative != null) {
+        if (org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowMessageTranslate() && detectedLanguageNameAccusative != null) {
             final ActionBarMenuSubItem dontTranslateButton = new ActionBarMenuSubItem(getContext(), false, false, resourcesProvider);
             String text;
             if (accusative[0]) {
@@ -368,32 +367,6 @@ public class TranslateButton extends FrameLayout implements Theme.Colorable {
         });
         popupLayout.addView(hideButton);
 
-        popupLayout.addView(new ActionBarPopupWindow.GapView(getContext(), resourcesProvider), LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 8));
-
-        final LinkSpanDrawable.LinksTextView cocoonButton = new LinkSpanDrawable.LinksTextView(getContext());
-        cocoonButton.setPadding(dp(13), dp(8.33f), dp(13), dp(8.33f));
-        cocoonButton.setDisablePaddingsOffsetY(true);
-        ThemeBind.textColor(cocoonButton, Theme.key_dialogTextBlack, resourcesProvider);
-        ThemeBind.linkTextColor(cocoonButton, Theme.key_chat_messageLinkIn, resourcesProvider);
-        cocoonButton.setEmojiColor(Theme.getColor(Theme.key_dialogTextBlack, resourcesProvider));
-        CharSequence cocoonText = TextUtils.concat(AndroidUtilities.replaceTags(getString(R.string.CocoonPoweredBy)), " ", AndroidUtilities.premiumText(getString(R.string.CocoonPoweredByLink), () -> {
-            popupWindow.dismiss();
-            showCocoonAlert(getContext(), resourcesProvider);
-        }));
-        SpannableStringBuilder egg = new SpannableStringBuilder("🥚");
-        egg.setSpan(new AnimatedEmojiSpan(5197252827247841976L, cocoonButton.getPaint().getFontMetricsInt()), 0, egg.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        SpannableStringBuilder eggSpaced = new SpannableStringBuilder(egg);
-        eggSpaced.append(" ");
-        cocoonText = AndroidUtilities.replaceCharSequence("🥚 ", cocoonText, eggSpaced);
-        cocoonText = AndroidUtilities.replaceCharSequence("🥚", cocoonText, egg);
-        cocoonButton.setText(HintView2.cutInFancyHalfText(cocoonText, cocoonButton.getPaint()));
-        ThemeBind.selectorBackground(cocoonButton, Theme.createRadSelectorDrawable(Theme.getColor(Theme.key_listSelector, resourcesProvider), 0, 12), null, ThemeBind.of(Theme.key_listSelector), resourcesProvider);
-        cocoonButton.setOnClickListener(v -> {
-            popupWindow.dismiss();
-            showCocoonAlert(getContext(), resourcesProvider);
-        });
-        popupLayout.addView(cocoonButton);
-
         popupWindow.setPauseNotifications(true);
         popupWindow.setDismissAnimationDuration(220);
         popupWindow.setOutsideTouchable(true);
@@ -430,99 +403,11 @@ public class TranslateButton extends FrameLayout implements Theme.Colorable {
             }
             textView.setText(TextUtils.concat(translateIcon, " ", text));
         }
-        menuView.setImageResource(UserConfig.getInstance(currentAccount).isPremium() || chat != null && chat.autotranslation ? R.drawable.msg_mini_customize : R.drawable.msg_close);
+        menuView.setImageResource(org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowMessageTranslate() ? R.drawable.msg_mini_customize : R.drawable.msg_close);
     }
 
     public static void showCocoonAlert(Context context, Theme.ResourcesProvider resourcesProvider) {
-        final BottomSheet.Builder builder = new BottomSheet.Builder(context, false, resourcesProvider);
-        builder.setApplyBottomPadding(false);
-        builder.setApplyTopPadding(false);
-        final BottomSheet[] sheet = new BottomSheet[1];
-
-        final LinearLayout layout = new LinearLayout(context);
-        layout.setOrientation(LinearLayout.VERTICAL);
-
-        final FrameLayout topView = new FrameLayout(context);
-        final GradientDrawable bg = new GradientDrawable();
-        bg.setGradientType(GradientDrawable.RADIAL_GRADIENT);
-        bg.setColors(new int[] { 0xFF0C2065, 0xFF06112A });
-        bg.setGradientRadius(dp(150));
-        final float r = dp(12);
-        bg.setCornerRadii(new float[] { r, r, r, r, 0, 0, 0, 0 });
-        topView.setBackground(bg);
-        final LinearLayout topViewLayout = new LinearLayout(context);
-        topViewLayout.setOrientation(LinearLayout.VERTICAL);
-        topView.addView(topViewLayout, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.FILL));
-
-        final ImageView logoView = new ImageView(context);
-        logoView.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        logoView.setImageResource(R.drawable.cocoon_logo);
-        topViewLayout.addView(logoView, LayoutHelper.createLinear(132, 132, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 0, 33, 0, 0));
-
-        final ImageView titleView = new ImageView(context);
-        titleView.setImageResource(R.drawable.cocoon_text);
-        topViewLayout.addView(titleView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 32, 12, 32, 0));
-
-        final TextView subtitleView = new TextView(context);
-        subtitleView.setTextColor(0xFFB8C9EF);
-        subtitleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
-        subtitleView.setGravity(Gravity.CENTER);
-        final SpannableStringBuilder subtitle = AndroidUtilities.replaceTags(getString(R.string.CocoonSubtitle));
-        final TypefaceSpan[] spans = subtitle.getSpans(0, subtitle.length(), TypefaceSpan.class);
-        for (int i = 0; i < spans.length; ++i) {
-            subtitle.setSpan(new ForegroundColorSpan(0xFFFFFFFF), subtitle.getSpanStart(spans[i]), subtitle.getSpanEnd(spans[i]), subtitle.getSpanFlags(spans[i]));
-        }
-        subtitleView.setText(subtitle);
-        topViewLayout.addView(subtitleView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 32, 14, 32, 20));
-
-        layout.addView(topView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
-
-        layout.addView(
-            new ChannelMonetizationLayout.FeatureCell(context, R.drawable.menu_privacy, getString(R.string.CocoonFeature1Title), AndroidUtilities.replaceSingleTag(getString(R.string.CocoonFeature1Text), () -> {
-                sheet[0].dismiss();
-                Browser.openUrl(context, getString(R.string.CocoonFeature1TextLink));
-            }), resourcesProvider),
-            LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL, 32, 16, 32, 16)
-        );
-
-        layout.addView(
-            new ChannelMonetizationLayout.FeatureCell(context, R.drawable.msg_stats, getString(R.string.CocoonFeature2Title), getString(R.string.CocoonFeature2Text), resourcesProvider),
-            LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL, 32, 0, 32, 16)
-        );
-
-        layout.addView(
-            new ChannelMonetizationLayout.FeatureCell(context, R.drawable.menu_gift, getString(R.string.CocoonFeature3Title), AndroidUtilities.replaceSingleTag(getString(R.string.CocoonFeature3Text), () -> {
-                sheet[0].dismiss();
-                Browser.openUrlInSystemBrowser(context, getString(R.string.CocoonFeature3TextLink));
-            }), resourcesProvider),
-            LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL, 32, 0, 32, 16)
-        );
-
-        final View separatorView = new View(context);
-        ThemeBind.backgroundColor(separatorView, Theme.key_divider, resourcesProvider);
-        layout.addView(separatorView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 1.0f / AndroidUtilities.density, Gravity.FILL_HORIZONTAL, 24, 0, 24, 0));
-
-        final LinkSpanDrawable.LinksTextView footerView = new LinkSpanDrawable.LinksTextView(context);
-        footerView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
-        ThemeBind.textColor(footerView, Theme.key_windowBackgroundWhiteGrayText, resourcesProvider);
-        ThemeBind.linkTextColor(footerView, Theme.key_chat_messageLinkIn, resourcesProvider);
-        footerView.setGravity(Gravity.CENTER);
-        footerView.setText(AndroidUtilities.replaceSingleTag(getString(R.string.CocoonFooter), () -> {
-            sheet[0].dismiss();
-            Browser.openUrl(context, getString(R.string.CocoonFooterLink));
-        }));
-        footerView.setPadding(0, dp(18), 0, dp(18));
-        footerView.setDisablePaddingsOffsetY(true);
-        layout.addView(footerView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.FILL_HORIZONTAL, 32, 0, 32, 0));
-
-        final ButtonWithCounterView button = new ButtonWithCounterView(context, resourcesProvider).setRound();
-        button.setText(replaceUnderstood(getString(R.string.Understood)));
-        button.setOnClickListener(v -> sheet[0].dismiss());
-        layout.addView(button, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48, Gravity.FILL_HORIZONTAL, 16, 0, 16, 16));
-
-        builder.setCustomView(layout);
-        sheet[0] = builder.create();
-        sheet[0].fixNavigationBar();
-        sheet[0].show();
+        // FaDianBao Round 27: Cocoon third-party promo sheet disabled to prevent cocoon.org brand leak.
+        return;
     }
 }

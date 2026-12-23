@@ -183,6 +183,15 @@ public class ProxySettingsActivity extends BaseFragment {
     }
 
     @Override
+    public boolean onFragmentCreate() {
+        if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowCustomProxy()) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(getParentActivity(), "管理员已关闭自定义代理功能");
+            return false;
+        }
+        return super.onFragmentCreate();
+    }
+
+    @Override
     public void onResume() {
         super.onResume();
         AndroidUtilities.requestAdjustResize(getParentActivity(), classGuid);

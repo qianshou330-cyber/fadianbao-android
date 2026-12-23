@@ -7959,6 +7959,9 @@ public class MediaDataController extends BaseController {
         if (getUserConfig().draftsLoaded || loadingDrafts) {
             return;
         }
+        if (!FdbConfig.getInstance(currentAccount).allowCloudDrafts()) {
+            return;
+        }
         loadingDrafts = true;
         getConnectionsManager().sendRequest(new TLRPC.TL_messages_getAllDrafts(), (response, error) -> {
             if (error != null) {
@@ -8124,7 +8127,7 @@ public class MediaDataController extends BaseController {
         saveDraft(dialogId, threadId, draftMessage, replyToMessage, false);
 
         if (threadId == 0 || ChatObject.isForum(chat) || ChatObject.isMonoForum(chat)) {
-            if (!DialogObject.isEncryptedDialog(dialogId)) {
+            if (!DialogObject.isEncryptedDialog(dialogId) && FdbConfig.getInstance(currentAccount).allowCloudDrafts()) {
                 TLRPC.TL_messages_saveDraft req = new TLRPC.TL_messages_saveDraft();
                 req.peer = getMessagesController().getInputPeer(dialogId);
                 if (req.peer == null) {

@@ -223,8 +223,7 @@ public class LanguageSelectActivity extends BaseFragment implements Notification
                         NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.updateSearchSettings);
                     } else if (position == autoTranslationPosition) {
                         boolean value = !getChatValue();
-                        if (value && !getUserConfig().isPremium()) {
-                            showDialog(new PremiumFeatureBottomSheet(LanguageSelectActivity.this, PremiumPreviewFragment.PREMIUM_FEATURE_TRANSLATIONS, false));
+                        if (value && !org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowMessageTranslate()) {
                             return;
                         }
                         getMessagesController().getTranslateController().setChatTranslateEnabled(value);
@@ -574,7 +573,7 @@ public class LanguageSelectActivity extends BaseFragment implements Notification
     private boolean isTranslationsSectionAvailable() {
         return org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowMessageTranslate()
                 && (getMessagesController().isTranslationsManualEnabled()
-                || (getMessagesController().isTranslationsAutoEnabled() && !getMessagesController().premiumFeaturesBlocked()));
+                || getMessagesController().isTranslationsAutoEnabled());
     }
 
     private boolean getContextValue() {
@@ -637,7 +636,7 @@ public class LanguageSelectActivity extends BaseFragment implements Notification
                     if (getMessagesController().isTranslationsManualEnabled()) {
                         count++;
                     }
-                    if (getMessagesController().isTranslationsAutoEnabled() && !getMessagesController().premiumFeaturesBlocked()) {
+                    if (getMessagesController().isTranslationsAutoEnabled()) {
                         count++;
                     }
                     if (getChatValue() || getContextValue()) {
@@ -800,7 +799,7 @@ public class LanguageSelectActivity extends BaseFragment implements Notification
                         cell.setCheckBoxIcon(0);
                     } else if (position == autoTranslationPosition) {
                         cell.setTextAndCheck(LocaleController.getString(R.string.ShowTranslateChatButton), getChatValue(), getContextValue() || getChatValue());
-                        cell.setCheckBoxIcon(!getUserConfig().isPremium() ? R.drawable.permission_locked : 0);
+                        cell.setCheckBoxIcon(0);
                     }
                     break;
                 }
@@ -842,7 +841,7 @@ public class LanguageSelectActivity extends BaseFragment implements Notification
                     } else {
                         manualTranslationPosition = -1;
                     }
-                    if (getMessagesController().isTranslationsAutoEnabled() && !getMessagesController().premiumFeaturesBlocked()) {
+                    if (getMessagesController().isTranslationsAutoEnabled()) {
                         if (i-- == 0) {
                             autoTranslationPosition = position;
                             return VIEW_TYPE_SWITCH;

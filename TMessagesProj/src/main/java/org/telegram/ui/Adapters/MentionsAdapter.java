@@ -680,7 +680,37 @@ public class MentionsAdapter extends RecyclerListView.SelectionAdapter implement
 //        }, 600);
 //    }
 
+    private boolean isGifSearchBotUsername(String username) {
+        if (TextUtils.isEmpty(username)) {
+            return false;
+        }
+        String gifBot = MessagesController.getInstance(currentAccount).gifSearchBot;
+        return "gif".equalsIgnoreCase(username) || (!TextUtils.isEmpty(gifBot) && gifBot.equalsIgnoreCase(username));
+    }
+
     private void searchForContextBot(final String username, final String query) {
+        if (isGifSearchBotUsername(username) && !org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowGifSearch()) {
+            if (contextQueryRunnable != null) {
+                AndroidUtilities.cancelRunOnUIThread(contextQueryRunnable);
+                contextQueryRunnable = null;
+            }
+            if (contextUsernameReqid != 0) {
+                ConnectionsManager.getInstance(currentAccount).cancelRequest(contextUsernameReqid, true);
+                contextUsernameReqid = 0;
+            }
+            if (contextQueryReqid != 0) {
+                ConnectionsManager.getInstance(currentAccount).cancelRequest(contextQueryReqid, true);
+                contextQueryReqid = 0;
+            }
+            foundContextBot = null;
+            searchingContextUsername = null;
+            searchingContextQuery = null;
+            if (delegate != null) {
+                delegate.onContextSearch(false);
+                delegate.needChangePanelVisibility(false);
+            }
+            return;
+        }
         if (foundContextBot != null && foundContextBot.username != null && foundContextBot.username.equals(username) && searchingContextQuery != null && searchingContextQuery.equals(query)) {
             return;
         }
@@ -837,6 +867,12 @@ public class MentionsAdapter extends RecyclerListView.SelectionAdapter implement
         }
         if (query == null || user == null) {
             searchingContextQuery = null;
+            return;
+        }
+        if (isGifSearchBotUsername(UserObject.getPublicUsername(user)) && !org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowGifSearch()) {
+            if (delegate != null) {
+                delegate.onContextSearch(false);
+            }
             return;
         }
         if (user.bot_inline_geo && lastKnownLocation == null) {
@@ -1283,6 +1319,9 @@ public class MentionsAdapter extends RecyclerListView.SelectionAdapter implement
                         continue;
                     }
                     String username = UserObject.getPublicUsername(user);
+                    if (isGifSearchBotUsername(username) && !org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowGifSearch()) {
+                        continue;
+                    }
                     if (!TextUtils.isEmpty(username) && (usernameString.length() == 0 || username.toLowerCase().startsWith(usernameString))) {
                         newResult.add(user);
                         newResultsHashMap.put(user.id, user);
@@ -1577,7 +1616,7 @@ public class MentionsAdapter extends RecyclerListView.SelectionAdapter implement
                     }
                 }
             }
-            if (parentFragment != null && !DialogObject.isEncryptedDialog(dialog_id) && parentFragment.getChatMode() == 0 && parentFragment.getCurrentUser() != null && !parentFragment.getCurrentUser().bot && !UserObject.isReplyUser(parentFragment.getCurrentUser()) && !UserObject.isService(parentFragment.getCurrentUser().id)) {
+            if (parentFragment != null && org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowQuickReplies() && !DialogObject.isEncryptedDialog(dialog_id) && parentFragment.getChatMode() == 0 && parentFragment.getCurrentUser() != null && !parentFragment.getCurrentUser().bot && !UserObject.isReplyUser(parentFragment.getCurrentUser()) && !UserObject.isService(parentFragment.getCurrentUser().id)) {
                 final QuickRepliesController quickRepliesController = QuickRepliesController.getInstance(currentAccount);
                 quickRepliesController.load();
                 quickRepliesQuery = command;

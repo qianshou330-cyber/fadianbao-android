@@ -412,10 +412,8 @@ public class ChatAttachAlertQuickRepliesLayout extends ChatAttachAlert.AttachAle
                 object = listAdapter.getItem(section, row);
             }
             if (object instanceof QuickRepliesController.QuickReply) {
-                if (!UserConfig.getInstance(parentAlert.currentAccount).isPremium()) {
-                    if (parentAlert.baseFragment != null) {
-                        new PremiumFeatureBottomSheet(parentAlert.baseFragment, getContext(), parentAlert.currentAccount, true, PremiumPreviewFragment.PREMIUM_FEATURE_BUSINESS_QUICK_REPLIES, false, null).show();
-                    }
+                if (!org.telegram.messenger.FdbConfig.getInstance(parentAlert.currentAccount).allowQuickReplies()) {
+                    org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "管理员已关闭快捷回复功能");
                     return;
                 }
                 AlertsCreator.ensurePaidMessageConfirmation(parentAlert.currentAccount, parentAlert.getDialogId(), ((QuickRepliesController.QuickReply) object).getMessagesCount(), payStars -> {

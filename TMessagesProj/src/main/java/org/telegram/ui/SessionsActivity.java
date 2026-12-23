@@ -1325,24 +1325,46 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
                 this.error = null;
                 AndroidUtilities.runOnUIThread(() -> {
                     try {
-                        String prefix = link.startsWith("fdb://login?token=") ? "fdb://login?token=" : "tg://login?token=";
-                        String code = link.substring(prefix.length());
-                        code = code.replaceAll("\\/", "_");
-                        code = code.replaceAll("\\+", "-");
+                        String code;
+                        if (link != null && link.regionMatches(true, 0, "fdb://login?token=", 0, 18)) {
+                            code = link.substring(18);
+                        } else if (link != null && link.regionMatches(true, 0, "tg://login?token=", 0, 17)) {
+                            code = link.substring(17);
+                        } else {
+                            Uri uri = link != null ? Uri.parse(link) : null;
+                            code = uri != null ? uri.getQueryParameter("token") : null;
+                        }
+                        if (code != null) {
+                            int amp = code.indexOf('&');
+                            if (amp >= 0) {
+                                code = code.substring(0, amp);
+                            }
+                        }
+                        if (TextUtils.isEmpty(code)) {
+                            throw new IllegalArgumentException("Missing QR login token");
+                        }
+                        code = code.replace('/', '_').replace('+', '-');
                         byte[] token = Base64.decode(code, Base64.URL_SAFE);
+                        if (token == null || token.length == 0) {
+                            throw new IllegalArgumentException("Empty QR login token");
+                        }
                         TLRPC.TL_auth_acceptLoginToken req = new TLRPC.TL_auth_acceptLoginToken();
                         req.token = token;
                         getConnectionsManager().sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
                             this.response = response;
                             this.error = error;
-                            onLoadEnd.run();
+                            if (onLoadEnd != null) {
+                                onLoadEnd.run();
+                            }
                         }));
                     } catch (Exception e) {
                         FileLog.e("Failed to pass qr code auth", e);
                         AndroidUtilities.runOnUIThread(() -> {
                             AlertsCreator.showSimpleAlert(SessionsActivity.this, getString(R.string.AuthAnotherClient), getString(R.string.ErrorOccurred));
                         });
-                        onLoadEnd.run();
+                        if (onLoadEnd != null) {
+                            onLoadEnd.run();
+                        }
                     }
                 }, 750);
                 return true;

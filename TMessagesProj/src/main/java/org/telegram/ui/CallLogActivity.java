@@ -1755,44 +1755,8 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 					}
 					VoIPHelper.startCall(user, video, userFull != null && userFull.video_calls_available, getParentActivity(), userFull, AccountInstance.getInstance(account));
 				} else {
-					final TL_phone.createConferenceCall req = new TL_phone.createConferenceCall();
-					req.random_id = Utilities.random.nextInt();
-					ConnectionsManager.getInstance(account).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
-						if (res instanceof TLRPC.Updates) {
-							final TLRPC.Updates updates = (TLRPC.Updates) res;
-							MessagesController.getInstance(account).putUsers(updates.users, false);
-							MessagesController.getInstance(account).putChats(updates.chats, false);
-
-							TLRPC.GroupCall groupCall = null;
-							for (TL_update.TL_updateGroupCall u : findUpdatesAndRemove(updates, TL_update.TL_updateGroupCall.class)) {
-								groupCall = u.call;
-							}
-
-							if (LaunchActivity.instance == null) {
-								return;
-							}
-							if (groupCall != null) {
-								final TLRPC.TL_inputGroupCall inputGroupCall = new TLRPC.TL_inputGroupCall();
-								inputGroupCall.id = groupCall.id;
-								inputGroupCall.access_hash = groupCall.access_hash;
-								VoIPHelper.joinConference(LaunchActivity.instance, account, inputGroupCall, video, groupCall, users);
-							}
-						} else if (res instanceof TL_phone.groupCall) {
-							final TL_phone.groupCall r = (TL_phone.groupCall) res;
-							MessagesController.getInstance(account).putUsers(r.users, false);
-							MessagesController.getInstance(account).putChats(r.chats, false);
-							if (LaunchActivity.instance == null) {
-								return;
-							}
-							final TLRPC.TL_inputGroupCall inputGroupCall = new TLRPC.TL_inputGroupCall();
-							inputGroupCall.id = r.call.id;
-							inputGroupCall.access_hash = r.call.access_hash;
-							VoIPHelper.joinConference(LaunchActivity.instance, account, inputGroupCall, video, r.call, users);
-						} else if (err != null) {
-							BulletinFactory.of(parent)
-								.showForError(err);
-						}
-					}));
+					org.telegram.messenger.FdbConfig.showRestrictedToast(parent.getParentActivity(), "请在群聊中发起多人通话");
+					return;
 				}
 				finishFragment();
 			}
@@ -1801,6 +1765,13 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 	}
 
 	public static void createCallLink(Context context, int currentAccount, Theme.ResourcesProvider resourceProvider, Runnable done) {
+		if (true) {
+			org.telegram.messenger.FdbConfig.showRestrictedToast(context, "当前版本暂不支持创建通话链接");
+			if (done != null) {
+				AndroidUtilities.runOnUIThread(done);
+			}
+			return;
+		}
 		final AlertDialog progressDialog = new AlertDialog(context, AlertDialog.ALERT_TYPE_SPINNER);
 		progressDialog.showDelayed(500);
 

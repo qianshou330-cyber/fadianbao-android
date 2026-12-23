@@ -982,6 +982,15 @@ public abstract class BaseFragment {
         if (dialog == null || parentLayout == null || parentLayout.isTransitionAnimationInProgress() || parentLayout.isSwipeInProgress() || !allowInTransition && parentLayout.checkTransitionAnimation()) {
             return null;
         }
+        if (dialog instanceof org.telegram.ui.Components.Premium.PremiumFeatureBottomSheet
+                || dialog instanceof org.telegram.ui.Components.Premium.PremiumNotAvailableBottomSheet) {
+            try {
+                dialog.show();
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+            return null;
+        }
         if (sheetsStack != null) {
             for (int i = sheetsStack.size() - 1; i >= 0; --i) {
                 if (sheetsStack.get(i).isShown()) {

@@ -61,7 +61,7 @@ public class GoogleMapsProvider implements IMapsProvider {
 
     @Override
     public int getInstallMapsString() {
-        return R.string.InstallGoogleMaps;
+        return R.string.OpenInExternalApp;
     }
 
     @Override

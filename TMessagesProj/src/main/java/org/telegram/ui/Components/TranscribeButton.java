@@ -112,7 +112,7 @@ public class TranscribeButton {
 
         this.isOpen = false;
         this.shouldBeOpen = false;
-        premium = parent.getMessageObject() != null && UserConfig.getInstance(parent.getMessageObject().currentAccount).isPremium();
+        premium = parent.getMessageObject() != null && org.telegram.messenger.FdbConfig.isFeatureEnabled(parent.getMessageObject().currentAccount, "allow_voice_transcription");
 
         loadingFloat = new AnimatedFloat(parent, 250, CubicBezierInterpolator.EASE_OUT_QUINT);
         animatedDrawLock = new AnimatedFloat(parent, 250, CubicBezierInterpolator.EASE_OUT_QUINT);
@@ -714,7 +714,7 @@ public class TranscribeButton {
                 transcribeOperationsByDialogPosition.put(cloudKey, messageObject);
                 cloudAbandoned.remove(cloudKey);
                 int flags = 0;
-                if (!UserConfig.getInstance(account).isPremium()) {
+                if (!org.telegram.messenger.FdbConfig.isFeatureEnabled(account, "allow_voice_transcription")) {
                     flags |= ConnectionsManager.RequestFlagDoNotWaitFloodWait;
                 }
                 ConnectionsManager.getInstance(account).sendRequest(req, (res, err) -> {
@@ -735,14 +735,9 @@ public class TranscribeButton {
                         if (TextUtils.isEmpty(text)) {
                             text = !isFinal ? null : "";
                         }
-                        if ((r.flags & 2) != 0) {
+                        if ((r.flags & 2) != 0 && !org.telegram.messenger.FdbConfig.isFeatureEnabled(account, "allow_voice_transcription")) {
                             MessagesController.getInstance(account).updateTranscribeAudioTrialCurrentNumber(r.trial_remains_num);
                             MessagesController.getInstance(account).updateTranscribeAudioTrialCooldownUntil(r.trial_remains_until_date);
-                            AndroidUtilities.runOnUIThread(() -> {
-                                if (delegate != null) {
-                                    delegate.needShowPremiumBulletin(r.trial_remains_num > 0 ? 1 : 2);
-                                }
-                            });
                         }
                         if (transcribeOperationsById == null) {
                             transcribeOperationsById = new HashMap<>();
@@ -752,15 +747,12 @@ public class TranscribeButton {
                     } else {
                         if (err != null && err.text != null) {
                             if (err.text.startsWith("FLOOD_WAIT_")) {
-                                MessagesController.getInstance(account).updateTranscribeAudioTrialCurrentNumber(0);
-                                MessagesController.getInstance(account).updateTranscribeAudioTrialCooldownUntil(ConnectionsManager.getInstance(account).getCurrentTime() + Utilities.parseInt(err.text));
+                                final String fdbErr = err.text;
                                 AndroidUtilities.runOnUIThread(() -> {
                                     if (transcribeOperationsByDialogPosition != null) {
                                         transcribeOperationsByDialogPosition.remove((Integer) reqInfoHash(messageObject));
                                     }
-                                    if (delegate != null) {
-                                        delegate.needShowPremiumBulletin(3);
-                                    }
+                                    org.telegram.messenger.FdbConfig.showRestrictedToast(null, org.telegram.messenger.FdbConfig.mapFdbError(fdbErr));
                                     NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.voiceTranscriptionUpdate, messageObject);
                                     NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.updateTranscriptionLock);
                                 });
@@ -880,7 +872,7 @@ public class TranscribeButton {
             && messageObject.messageOwner.voiceTranscriptionOpen && messageObject.messageOwner.voiceTranscriptionFinal
             && messageObject.messageOwner.voiceTranscription != null
             && messageObject.messageOwner.voiceTranscriptionLocal && !useLocal(messageObject)
-            && (UserConfig.getInstance(messageObject.currentAccount).isPremium() || canTranscribeTrial(messageObject))
+            && (org.telegram.messenger.FdbConfig.isFeatureEnabled(messageObject.currentAccount, "allow_voice_transcription") || canTranscribeTrial(messageObject))
             && !isTranscribing(messageObject);
     }
 
@@ -1200,20 +1192,6 @@ public class TranscribeButton {
     }
 
     public static boolean showTranscribeLock(MessageObject messageObject) {
-        if (messageObject == null || messageObject.messageOwner == null) {
-            return false;
-        }
-        if (isFreeTranscribeInChat(messageObject) || useLocal(messageObject)) {
-            return false;
-        }
-        if (!TextUtils.isEmpty(messageObject.messageOwner.voiceTranscription)) {
-            return false;
-        }
-        ConnectionsManager cc = ConnectionsManager.getInstance(messageObject.currentAccount);
-        MessagesController mc = MessagesController.getInstance(messageObject.currentAccount);
-        if (UserConfig.getInstance(messageObject.currentAccount).isPremium()) {
-            return false;
-        }
-        return mc.transcribeAudioTrialCooldownUntil != 0 && cc.getCurrentTime() <= mc.transcribeAudioTrialCooldownUntil && mc.transcribeAudioTrialCurrentNumber <= 0;
+        return false;
     }
 }

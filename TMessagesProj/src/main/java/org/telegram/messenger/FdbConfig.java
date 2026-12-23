@@ -70,7 +70,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * FaDianBao (发电报) centralized enterprise feature flags (59 flags),
+ * FaDianBao (发电报) centralized enterprise feature flags (64 server flags + 1 local call flag),
  * runtime server override (SharedPreferences + async fdb_server.json),
  * anti-DDoS Ed25519 signed route failover, admin 6-digit invite code,
  * screenshot protection, multi-CDN 60s circuit-breaker failover,
@@ -216,6 +216,12 @@ public class FdbConfig {
         m.put("allow_chat_folders", true);
         m.put("allow_chat_themes", true);
         m.put("allow_qr_login", true);
+        // Round 27 parity capabilities v4.0.26 (5)
+        m.put("allow_location_share", false);
+        m.put("allow_contact_share", false);
+        m.put("allow_custom_proxy", false);
+        m.put("allow_cloud_drafts", true);
+        m.put("allow_channel_comments", true);
         DEFAULT_FLAGS = Collections.unmodifiableMap(m);
     }
 
@@ -1297,7 +1303,7 @@ public class FdbConfig {
         return !isAllowed("allow_media_download") || isGlobalProtectContent();
     }
 
-    // ── Typed Getters for All 48 Enterprise Feature Flags ────────────────────
+    // ── Typed Getters for All 64 Enterprise Feature Flags ────────────────────
 
     // Media sending (8)
     public boolean allowSendImage() { return isAllowed("allow_send_image"); }
@@ -1382,6 +1388,13 @@ public class FdbConfig {
     public boolean allowChatFolders() { return isAllowed("allow_chat_folders"); }
     public boolean allowChatThemes() { return isAllowed("allow_chat_themes"); }
     public boolean allowQrLogin() { return isAllowed("allow_qr_login"); }
+
+    // Round 27 parity capabilities v4.0.26 (5)
+    public boolean allowLocationShare() { return isAllowed("allow_location_share"); }
+    public boolean allowContactShare() { return isAllowed("allow_contact_share"); }
+    public boolean allowCustomProxy() { return isAllowed("allow_custom_proxy"); }
+    public boolean allowCloudDrafts() { return isAllowed("allow_cloud_drafts"); }
+    public boolean allowChannelComments() { return isAllowed("allow_channel_comments"); }
 
     public static void showRestrictedToast(Context context, String message) {
         Context ctx = context != null ? context : ApplicationLoader.applicationContext;

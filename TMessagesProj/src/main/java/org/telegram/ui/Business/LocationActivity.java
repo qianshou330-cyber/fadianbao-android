@@ -452,11 +452,13 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
         items.add(UItem.asTopView(getString(R.string.BusinessLocation), getString(R.string.BusinessLocationInfo), R.raw.biz_map));
         items.add(UItem.asCustom(editTextContainer));
         items.add(UItem.asShadow(null));
-        items.add(UItem.asCheck(BUTTON_MAP, getString(R.string.BusinessLocationMap)).setChecked(geo != null));
-        if (geo != null) {
-            items.add(UItem.asCustom(mapPreviewContainer));
+        if (AndroidUtilities.hasInAppMaps()) {
+            items.add(UItem.asCheck(BUTTON_MAP, getString(R.string.BusinessLocationMap)).setChecked(geo != null));
+            if (geo != null) {
+                items.add(UItem.asCustom(mapPreviewContainer));
+            }
+            items.add(UItem.asShadow(null));
         }
-        items.add(UItem.asShadow(null));
         if (clearVisible = (currentLocation != null && (geo != null || !TextUtils.isEmpty(address)))) {
             items.add(UItem.asButton(BUTTON_CLEAR, LocaleController.getString(R.string.BusinessLocationClear)).red());
             items.add(UItem.asShadow(null));
@@ -501,6 +503,9 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
     }
 
     private void showLocationAlert() {
+        if (!AndroidUtilities.hasInAppMaps()) {
+            return;
+        }
         org.telegram.ui.LocationActivity fragment = new org.telegram.ui.LocationActivity(ChatAttachAlertLocationLayout.LOCATION_TYPE_BIZ);
         if (geo != null) {
             TLRPC.TL_channelLocation initialLocation = new TLRPC.TL_channelLocation();

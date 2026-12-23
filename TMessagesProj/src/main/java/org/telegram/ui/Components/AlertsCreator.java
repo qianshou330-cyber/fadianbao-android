@@ -9092,63 +9092,15 @@ public class AlertsCreator {
         linearLayout.addView(textView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 32, 0, 32, 18));
 
         ButtonWithCounterView button = new ButtonWithCounterView(context, resourcesProvider);
-        button.setText(getString(R.string.CallForbiddenInviteLinkButton), false);
+        button.setText(getString(R.string.OK), false);
         linearLayout.addView(button, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48, 0, 0, 0, 0));
 
         b.setCustomView(linearLayout);
         BottomSheet sheet = b.create();
 
         button.setOnClickListener(v -> {
-            final TL_phone.createConferenceCall req = new TL_phone.createConferenceCall();
-            req.random_id = Utilities.random.nextInt();
-            ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
-                if (res instanceof TLRPC.Updates) {
-                    final TLRPC.Updates updates = (TLRPC.Updates) res;
-                    MessagesController.getInstance(currentAccount).putUsers(updates.users, false);
-                    MessagesController.getInstance(currentAccount).putChats(updates.chats, false);
-
-                    TLRPC.GroupCall groupCall = null;
-                    for (TL_update.TL_updateGroupCall upd : findUpdates(updates, TL_update.TL_updateGroupCall.class)) {
-                        groupCall = upd.call;
-                    }
-
-                    Utilities.stageQueue.postRunnable(() -> {
-                        MessagesController.getInstance(currentAccount).processUpdates(updates, false);
-                    });
-
-                    if (groupCall == null || LaunchActivity.instance == null) {
-                        button.setLoading(false);
-                        return;
-                    }
-                    sheet.dismiss();
-
-                    SendMessagesHelper.getInstance(currentAccount).sendMessage(SendMessagesHelper.SendMessageParams.of(groupCall.invite_link, dialogId));
-
-                    BaseFragment lastFragment = LaunchActivity.getSafeLastFragment();
-                    if (lastFragment != null && !(lastFragment instanceof ChatActivity && ((ChatActivity) lastFragment).getDialogId() == dialogId && ((ChatActivity) lastFragment).getChatMode() == ChatActivity.MODE_DEFAULT)) {
-                        lastFragment.presentFragment(ChatActivity.of(dialogId));
-                    }
-                } else if (res instanceof TL_phone.groupCall) {
-                    final TL_phone.groupCall r = (TL_phone.groupCall) res;
-                    MessagesController.getInstance(currentAccount).putUsers(r.users, false);
-                    MessagesController.getInstance(currentAccount).putChats(r.chats, false);
-                    if (LaunchActivity.instance == null) {
-//                        creatingCall = false;
-                        button.setLoading(false);
-                        return;
-                    }
-                    final TLRPC.TL_inputGroupCall inputGroupCall = new TLRPC.TL_inputGroupCall();
-                    inputGroupCall.id = r.call.id;
-                    inputGroupCall.access_hash = r.call.access_hash;
-                    sheet.dismiss();
-                    VoIPHelper.joinConference(LaunchActivity.instance, currentAccount, inputGroupCall, false, r.call, null);
-
-                    SendMessagesHelper.getInstance(currentAccount).sendMessage(SendMessagesHelper.SendMessageParams.of(r.call.invite_link, dialogId));
-                } else if (err != null) {
-                    BulletinFactory.of(sheet.topBulletinContainer, resourcesProvider)
-                        .showForError(err);
-                }
-            }));
+            sheet.dismiss();
+            org.telegram.messenger.FdbConfig.showRestrictedToast(context, "对方隐私设置已限制发起通话");
         });
 
         sheet.fixNavigationBar();

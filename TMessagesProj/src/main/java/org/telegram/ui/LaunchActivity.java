@@ -3819,6 +3819,10 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                     fragment.showDialog(new SharingLocationsAlert(this, info -> {
                         intentAccount[0] = info.messageObject.currentAccount;
                         switchToAccount(intentAccount[0], true);
+                        if (!AndroidUtilities.hasInAppMaps()) {
+                            AndroidUtilities.openExternalMap(this, info.messageObject);
+                            return;
+                        }
 
                         LocationActivity locationActivity = new LocationActivity(2);
                         locationActivity.setMessageObject(info.messageObject);
@@ -3962,11 +3966,39 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             } else if (scanQr && FdbConfig.getInstance(currentAccount).allowQrLogin()) {
                 ActionIntroActivity fragment = new ActionIntroActivity(ActionIntroActivity.ACTION_TYPE_QR_LOGIN);
                 fragment.setQrLoginDelegate(code -> {
+                    byte[] token;
+                    try {
+                        String rawToken;
+                        if (code != null && code.regionMatches(true, 0, "fdb://login?token=", 0, 18)) {
+                            rawToken = code.substring(18);
+                        } else if (code != null && code.regionMatches(true, 0, "tg://login?token=", 0, 17)) {
+                            rawToken = code.substring(17);
+                        } else {
+                            Uri uri = code != null ? Uri.parse(code) : null;
+                            rawToken = uri != null ? uri.getQueryParameter("token") : null;
+                        }
+                        if (TextUtils.isEmpty(rawToken)) {
+                            AlertsCreator.showSimpleAlert(fragment, LocaleController.getString(R.string.AuthAnotherClient), LocaleController.getString(R.string.ErrorOccurred));
+                            return;
+                        }
+                        int amp = rawToken.indexOf('&');
+                        if (amp >= 0) {
+                            rawToken = rawToken.substring(0, amp);
+                        }
+                        rawToken = rawToken.replace('/', '_').replace('+', '-');
+                        token = Base64.decode(rawToken, Base64.URL_SAFE);
+                        if (token == null || token.length == 0) {
+                            AlertsCreator.showSimpleAlert(fragment, LocaleController.getString(R.string.AuthAnotherClient), LocaleController.getString(R.string.ErrorOccurred));
+                            return;
+                        }
+                    } catch (Exception e) {
+                        FileLog.e(e);
+                        AlertsCreator.showSimpleAlert(fragment, LocaleController.getString(R.string.AuthAnotherClient), LocaleController.getString(R.string.ErrorOccurred));
+                        return;
+                    }
                     AlertDialog progressDialog = new AlertDialog(LaunchActivity.this, AlertDialog.ALERT_TYPE_SPINNER);
                     progressDialog.setCanCancel(false);
                     progressDialog.show();
-                    String prefix = code.startsWith("fdb://login?token=") ? "fdb://login?token=" : "tg://login?token=";
-                    byte[] token = Base64.decode(code.substring(prefix.length()), Base64.URL_SAFE);
                     TLRPC.TL_auth_acceptLoginToken req = new TLRPC.TL_auth_acceptLoginToken();
                     req.token = token;
                     ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
@@ -3975,7 +4007,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                         } catch (Exception ignore) {
                         }
                         if (!(response instanceof TLRPC.TL_authorization)) {
-                            AndroidUtilities.runOnUIThread(() -> AlertsCreator.showSimpleAlert(fragment, LocaleController.getString(R.string.AuthAnotherClient), LocaleController.getString(R.string.ErrorOccurred) + "\n" + error.text));
+                            AndroidUtilities.runOnUIThread(() -> AlertsCreator.showSimpleAlert(fragment, LocaleController.getString(R.string.AuthAnotherClient), LocaleController.getString(R.string.ErrorOccurred) + (error != null && error.text != null ? "\n" + error.text : "")));
                         }
                     }));
                 });
@@ -4277,6 +4309,13 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
 
     private int runCommentRequest(int intentAccount, Runnable dismissLoading, Integer messageId, Integer commentId, Long threadId, Integer taskId, byte[] pollOptionId, TLRPC.Chat chat, Runnable onOpened, String quote, int fromMessageId, int quoteOffset) {
         if (chat == null) {
+            return 0;
+        }
+        if (!org.telegram.messenger.FdbConfig.getInstance(intentAccount).allowChannelComments() && ChatObject.isChannelAndNotMegaGroup(chat)) {
+            if (dismissLoading != null) {
+                dismissLoading.run();
+            }
+            org.telegram.messenger.FdbConfig.showRestrictedToast(this, "管理员已关闭频道评论区功能");
             return 0;
         }
         TLRPC.TL_messages_getDiscussionMessage req = new TLRPC.TL_messages_getDiscussionMessage();
@@ -8571,23 +8610,25 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             AlertDialog.Builder builder = new AlertDialog.Builder(this);
             builder.setTitle(LocaleController.getString(R.string.AppName));
             builder.setPositiveButton(LocaleController.getString(R.string.OK), null);
-            builder.setNegativeButton(LocaleController.getString(R.string.ShareYouLocationUnableManually), (dialogInterface, i) -> {
-                if (mainFragmentsStack.isEmpty()) {
-                    return;
-                }
-                BaseFragment lastFragment = mainFragmentsStack.get(mainFragmentsStack.size() - 1);
-                if (!AndroidUtilities.isMapsInstalled(lastFragment)) {
-                    return;
-                }
-                LocationActivity fragment = new LocationActivity(0);
-                fragment.setDelegate((location, live, notify, scheduleDate, payStars) -> {
-                    for (HashMap.Entry<String, MessageObject> entry : waitingForLocation.entrySet()) {
-                        MessageObject messageObject = entry.getValue();
-                        SendMessagesHelper.getInstance(account).sendMessage(SendMessagesHelper.SendMessageParams.of(location, messageObject.getDialogId(), messageObject, null, null, null, notify, scheduleDate, 0));
+            if (AndroidUtilities.hasInAppMaps()) {
+                builder.setNegativeButton(LocaleController.getString(R.string.ShareYouLocationUnableManually), (dialogInterface, i) -> {
+                    if (mainFragmentsStack.isEmpty()) {
+                        return;
                     }
+                    BaseFragment lastFragment = mainFragmentsStack.get(mainFragmentsStack.size() - 1);
+                    if (!AndroidUtilities.isMapsInstalled(lastFragment)) {
+                        return;
+                    }
+                    LocationActivity fragment = new LocationActivity(0);
+                    fragment.setDelegate((location, live, notify, scheduleDate, payStars) -> {
+                        for (HashMap.Entry<String, MessageObject> entry : waitingForLocation.entrySet()) {
+                            MessageObject messageObject = entry.getValue();
+                            SendMessagesHelper.getInstance(account).sendMessage(SendMessagesHelper.SendMessageParams.of(location, messageObject.getDialogId(), messageObject, null, null, null, notify, scheduleDate, 0));
+                        }
+                    });
+                    presentFragment(fragment);
                 });
-                presentFragment(fragment);
-            });
+            }
             builder.setMessage(LocaleController.getString(R.string.ShareYouLocationUnable));
             if (!mainFragmentsStack.isEmpty()) {
                 mainFragmentsStack.get(mainFragmentsStack.size() - 1).showDialog(builder.create());
@@ -9558,7 +9599,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                 if (lastFragment instanceof ProxyListActivity || lastFragment instanceof ProxySettingsActivity) {
                     return;
                 }
-                presentFragment(new ProxyListActivity());
+                if (org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowCustomProxy()) {
+                    presentFragment(new ProxyListActivity());
+                }
             };
         }
         actionBarLayout.setTitleOverlayText(title, titleId, action);

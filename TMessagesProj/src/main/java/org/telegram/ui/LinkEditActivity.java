@@ -332,7 +332,8 @@ public class LinkEditActivity extends BaseFragment {
 
         TLRPC.Chat chatLocal = getMessagesController().getChat(chatId);
 
-        final boolean approveRestricted = ChatObject.isPublic(chatLocal) && !chatLocal.join_request && !chatLocal.join_to_send;
+        final boolean fdbAllowJoinRequests = org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowGroupJoinRequests();
+        final boolean approveRestricted = !fdbAllowJoinRequests || (ChatObject.isPublic(chatLocal) && !chatLocal.join_request && !chatLocal.join_to_send);
 
         approveCell = new TextCheckCell(context) {
             @Override
@@ -347,7 +348,7 @@ public class LinkEditActivity extends BaseFragment {
         approveCell.setTag(Theme.key_windowBackgroundWhite);
         approveCell.setTextAndCheck(getString(R.string.ApproveNewMembers2), false, false);
         approveCell.setOnClickListener(view -> {
-            if (approveRestricted) {
+            if (approveRestricted || !org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowGroupJoinRequests()) {
                 return;
             }
             if (subCell != null && subCell.isChecked()) {
@@ -380,6 +381,10 @@ public class LinkEditActivity extends BaseFragment {
             approveHintCell.setText(getString(R.string.ApproveNewMembersDescription2));
         }
         linearLayout.addView(approveHintCell);
+        if (!fdbAllowJoinRequests) {
+            approveCell.setVisibility(View.GONE);
+            approveHintCell.setVisibility(View.GONE);
+        }
 
         if (chatLocal == null || chatLocal.username == null) {
             TLRPC.ChatFull chatFull = MessagesController.getInstance(currentAccount).getChatFull(chatId);
@@ -624,7 +629,7 @@ public class LinkEditActivity extends BaseFragment {
                 req.usage_limit = 0;
             }
 
-            req.request_needed = approveCell != null && approveCell.isChecked();
+            req.request_needed = org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowGroupJoinRequests() && approveCell != null && approveCell.isChecked();
             if (req.request_needed) {
                 req.usage_limit = 0;
             }
@@ -699,9 +704,10 @@ public class LinkEditActivity extends BaseFragment {
                 }
             }
 
-            if (inviteToEdit.request_needed != (approveCell != null && approveCell.isChecked())) {
+            final boolean wantRequestNeeded = org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowGroupJoinRequests() && approveCell != null && approveCell.isChecked();
+            if (inviteToEdit.request_needed != wantRequestNeeded) {
                 req.flags |= 8;
-                req.request_needed = (approveCell != null && approveCell.isChecked());
+                req.request_needed = wantRequestNeeded;
                 if (req.request_needed) {
                     req.flags |= 2;
                     req.usage_limit = 0;
@@ -854,11 +860,16 @@ public class LinkEditActivity extends BaseFragment {
                 chooseUses(invite.usage_limit);
                 usesEditText.setText(Integer.toString(invite.usage_limit));
             }
+            final boolean fdbAllowJoinRequests = org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowGroupJoinRequests();
             if (approveCell != null) {
                 ThemeBind.backgroundColor(approveCell, Theme.key_windowBackgroundWhite);
-                approveCell.setChecked(invite.request_needed);
+                approveCell.setChecked(fdbAllowJoinRequests && invite.request_needed);
+                approveCell.setVisibility(fdbAllowJoinRequests ? View.VISIBLE : View.GONE);
             }
-            setUsesVisible(!invite.request_needed);
+            if (approveHintCell != null) {
+                approveHintCell.setVisibility(fdbAllowJoinRequests ? View.VISIBLE : View.GONE);
+            }
+            setUsesVisible(!(fdbAllowJoinRequests && invite.request_needed));
             if (!TextUtils.isEmpty(invite.title)) {
                 SpannableStringBuilder builder = new SpannableStringBuilder(invite.title);
                 Emoji.replaceEmoji(builder, nameEditText.getPaint().getFontMetricsInt(), false);

@@ -3588,7 +3588,7 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
                     super.updateTags(notify);
                     show(searching && (getSelectedTab() == TAB_SAVED_DIALOGS || getSelectedTab() == TAB_SAVED_MESSAGES) && searchTagsList.hasFilters());
                     if (searchItemIcon != null) {
-                        searchItemIcon.setIcon(hasFilters() && profileActivity.getUserConfig().isPremium() ? R.drawable.navbar_search_tag : R.drawable.outline_header_search, notify);
+                        searchItemIcon.setIcon(hasFilters() && org.telegram.messenger.FdbConfig.getInstance(profileActivity.getCurrentAccount()).allowSavedMessages() ? R.drawable.navbar_search_tag : R.drawable.outline_header_search, notify);
                     }
                     if (searchItem != null) {
                         searchItem.setSearchFieldHint(getString(searchTagsList != null && searchTagsList.hasFilters() && getSelectedTab() == TAB_SAVED_DIALOGS ? R.string.SavedTagSearchHint : R.string.Search));
@@ -8716,26 +8716,7 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
                     final TLRPC.TL_messageMediaPoll messageMediaPoll = (TLRPC.TL_messageMediaPoll) messageMedia;
 
                     if (media.geo != null) {
-                        if (!AndroidUtilities.isMapsInstalled(profileActivity)) {
-                            return;
-                        }
-                        LocationActivity fragment = new LocationActivity(3) {
-                            @Override
-                            protected boolean disablePermissionCheck() {
-                                return true;
-                            }
-                        };
-                        fragment.setResourceProvider(resourcesProvider);
-                        TLRPC.TL_message message = new TLRPC.TL_message();
-                        message.local_id = -1;
-                        message.peer_id = MessagesController.getInstance(currentAccount).getPeer(dialog_id);
-                        TLRPC.TL_messageMediaGeo media1 = new TLRPC.TL_messageMediaGeo();
-                        media1.geo = media.geo;
-                        media1.address = media.address != null ? media.address : (answer != null && answer.text != null ? answer.text.text : "");
-                        message.media = media1;
-                        fragment.setSharingAllowed(false);
-                        fragment.setMessageObject(new MessageObject(UserConfig.selectedAccount, message, false, false));
-                        profileActivity.presentFragment(fragment);
+                        AndroidUtilities.openExternalMap(profileActivity != null ? profileActivity.getParentActivity() : getContext(), media, answer != null && answer.text != null ? answer.text.text : null);
                     } else if (MessageObject.isAnyKindOfStickerOrEmoji(media.document)) {
                         ContentPreviewViewer.getInstance().setParentActivity(profileActivity.getParentActivity());
                         ContentPreviewViewer.getInstance().setDelegate(new ContentPreviewViewer.ContentPreviewViewerDelegate() {

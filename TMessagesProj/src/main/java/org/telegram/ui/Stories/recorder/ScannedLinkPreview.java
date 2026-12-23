@@ -278,24 +278,68 @@ public class ScannedLinkPreview extends View {
             this.sourceLink = sourceLink;
         }
 
+        private static final java.util.Set<String> RESERVED_PATH_SEGMENTS = java.util.Collections.unmodifiableSet(new java.util.HashSet<>(java.util.Arrays.asList(
+                "join", "joinchat", "addlist", "addstickers", "addemoji", "call",
+                "s", "c", "proxy", "socks", "login", "confirmphone", "bg",
+                "addtheme", "setlanguage", "share", "u"
+        )));
+
         public static Runnable resolve(int currentAccount, String link, Utilities.Callback<ResolvedLink> whenResolved) {
             if (whenResolved == null) return null;
             try {
+                if (TextUtils.isEmpty(link)) {
+                    whenResolved.run(null);
+                    return null;
+                }
                 final MessagesController mc = MessagesController.getInstance(currentAccount);
-                final String prefix = mc.linkPrefix;
-
-                final Uri uri = Uri.parse(link);
-                if (!TextUtils.equals(uri.getHost(), prefix)) {
+                final String linkHost = MessagesController.getLinkHost(mc.linkPrefix);
+                final String trimmed = link.trim();
+                final String lowerTrimmed = trimmed.toLowerCase(java.util.Locale.US);
+                final String parseTarget = (!trimmed.contains("://") && !lowerTrimmed.startsWith("fdb:"))
+                        ? "https://" + trimmed
+                        : trimmed;
+                final Uri uri = Uri.parse(parseTarget);
+                final String scheme = uri.getScheme();
+                final String host = uri.getHost();
+                final String first;
+                if ("fdb".equalsIgnoreCase(scheme)) {
+                    if ("resolve".equalsIgnoreCase(host)) {
+                        first = uri.getQueryParameter("domain");
+                    } else {
+                        whenResolved.run(null);
+                        return null;
+                    }
+                } else {
+                    if (TextUtils.isEmpty(host) || (!host.equalsIgnoreCase(linkHost)
+                            && !host.equalsIgnoreCase("www." + linkHost)
+                            && !"aiwl2027.com".equalsIgnoreCase(host)
+                            && !"www.aiwl2027.com".equalsIgnoreCase(host))) {
+                        whenResolved.run(null);
+                        return null;
+                    }
+                    final List<String> segments = uri.getPathSegments();
+                    if (segments == null || segments.isEmpty()) {
+                        whenResolved.run(null);
+                        return null;
+                    }
+                    if (segments.size() == 2 && "u".equalsIgnoreCase(segments.get(0))) {
+                        first = segments.get(1);
+                    } else if (segments.size() == 1) {
+                        final String seg0 = segments.get(0);
+                        if (TextUtils.isEmpty(seg0) || RESERVED_PATH_SEGMENTS.contains(seg0.toLowerCase(java.util.Locale.US))) {
+                            whenResolved.run(null);
+                            return null;
+                        }
+                        first = seg0;
+                    } else {
+                        whenResolved.run(null);
+                        return null;
+                    }
+                }
+                if (TextUtils.isEmpty(first)) {
+                    whenResolved.run(null);
                     return null;
                 }
-
-                final List<String> segments = uri.getPathSegments();
-
-                if (segments.isEmpty()) {
-                    return null;
-                }
-
-                final String first = segments.get(0);
                 final String referrer = uri.getQueryParameter("ref");
 
                 if (TextUtils.isEmpty(referrer)) {
@@ -318,6 +362,8 @@ public class ScannedLinkPreview extends View {
                             whenResolved.run(fromUser(link, (TLRPC.User) obj));
                         } else if (obj instanceof TLRPC.Chat) {
                             whenResolved.run(fromChat(link, (TLRPC.Chat) obj));
+                        } else {
+                            whenResolved.run(null);
                         }
                     }
                 });

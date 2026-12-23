@@ -1079,6 +1079,10 @@ public class FragmentContextView extends FrameLayout implements NotificationCent
         }
         LaunchActivity launchActivity = ((LaunchActivity) fragment.getParentActivity());
         launchActivity.switchToAccount(info.messageObject.currentAccount, true);
+        if (!AndroidUtilities.hasInAppMaps()) {
+            AndroidUtilities.openExternalMap(launchActivity, info.messageObject);
+            return;
+        }
 
         LocationActivity locationActivity = new LocationActivity(2);
         locationActivity.setMessageObject(info.messageObject);

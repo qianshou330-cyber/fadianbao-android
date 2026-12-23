@@ -351,6 +351,10 @@ public class ProxyListActivity extends BaseFragment implements NotificationCente
 
     @Override
     public boolean onFragmentCreate() {
+        if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowCustomProxy()) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(getParentActivity(), "管理员已关闭自定义代理功能");
+            return false;
+        }
         super.onFragmentCreate();
 
         SharedConfig.loadProxyList();

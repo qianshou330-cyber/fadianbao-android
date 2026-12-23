@@ -390,16 +390,8 @@ public class SpeechSettingsActivity extends UniversalFragment {
             case ID_TRANSCRIBE_DEVICE:
             case ID_TRANSCRIBE_CLOUD: {
                 final boolean local = item.id == ID_TRANSCRIBE_DEVICE;
-                if (!local && !UserConfig.getInstance(currentAccount).isPremium()) {
-                    // [SPEECH-SETTINGS-WHERE] Premium only: the usual Premium toast, View opens the Premium sheet
-                    final org.telegram.ui.Components.Bulletin bulletin = org.telegram.ui.Components.BulletinFactory.of(this).createSimpleBulletin(R.raw.star_premium_2,
-                        AndroidUtilities.replaceTags(LocaleController.getString(R.string.SpeechToTextTranscriptionCloudPremium)),
-                        LocaleController.getString(R.string.ViewAction), org.telegram.ui.Components.Bulletin.DURATION_LONG,
-                        () -> showDialog(new org.telegram.ui.Components.Premium.PremiumFeatureBottomSheet(this, org.telegram.ui.PremiumPreviewFragment.PREMIUM_FEATURE_VOICE_TO_TEXT, true)));
-                    if (bulletin.getLayout() instanceof org.telegram.ui.Components.Bulletin.LottieLayout) {
-                        ((org.telegram.ui.Components.Bulletin.LottieLayout) bulletin.getLayout()).textView.setMaxLines(5); // beside View the text is narrow: 3 lines cut it
-                    }
-                    bulletin.show();
+                if (!local && !org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowVoiceTranscription()) {
+                    org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "管理员已关闭语音转文字功能");
                     return;
                 }
                 if (local == DictationAsr.isLocalTranscription(currentAccount)) return;

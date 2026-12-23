@@ -116,11 +116,7 @@ public class TranslateAlert3 extends BottomSheetWithRecyclerListView {
                     AndroidUtilities.addToClipboard(translated);
                 }
             } else if (item.id == 2) {
-                if (!UserConfig.getInstance(currentAccount).isPremium()) {
-                    final BaseFragment fragment = LaunchActivity.getSafeLastFragment();
-                    if (fragment == null) return;
-                    new PremiumFeatureBottomSheet(getContext(), PremiumPreviewFragment.PREMIUM_FEATURE_TRANSLATIONS, true, resourcesProvider)
-                        .show();
+                if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowMessageTranslate()) {
                     return;
                 }
                 MessagesController.getInstance(currentAccount).getTranslateController().toggleTranslatingDialog(dialogId);
@@ -345,7 +341,7 @@ public class TranslateAlert3 extends BottomSheetWithRecyclerListView {
         if (!noforwards) {
             items.add(UItem.asButton(1, R.drawable.msg_copy, getString(R.string.TranslateCopy)));
         }
-        if (dialogId != 0 && !MessagesController.getInstance(currentAccount).getTranslateController().isTranslatingDialog(dialogId)) {
+        if (dialogId != 0 && org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowMessageTranslate() && !MessagesController.getInstance(currentAccount).getTranslateController().isTranslatingDialog(dialogId)) {
             items.add(UItem.asButton(2, R.drawable.msg_translate, getString(R.string.TranslateEntireChat)));
         }
         adapter.whiteSectionEnd();

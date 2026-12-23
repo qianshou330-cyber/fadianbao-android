@@ -203,8 +203,7 @@ public class ContactAddActivity extends BaseFragment implements NotificationCent
                     finishFragment();
                 } else if (id == done_button) {
                     if (firstNameField.getText().length() != 0) {
-                        if (addContact && !org.telegram.messenger.FdbConfig.getInstance(currentAccount).isAdmin()
-                                && !org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowAddContact()) {
+                        if (addContact && !org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowAddContact()) {
                             org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "管理员已关闭添加联系人功能");
                             return;
                         }

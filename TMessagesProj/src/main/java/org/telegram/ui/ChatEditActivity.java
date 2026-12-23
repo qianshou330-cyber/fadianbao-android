@@ -387,7 +387,7 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
             forum = currentChat.forum;
             forumTabs = currentChat.forum_tabs;
             forumSidebar = currentChat.forum_sidebar;
-            canForum = userId == 0 && (forum || Math.max(info == null ? 0 : info.participants_count, currentChat.participants_count) >= getMessagesController().config.forumUpgradeParticipantsMin.get()) && (info == null || info.linked_chat_id == 0);
+            canForum = userId == 0 && org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowForumTopics() && (forum || Math.max(info == null ? 0 : info.participants_count, currentChat.participants_count) >= getMessagesController().config.forumUpgradeParticipantsMin.get()) && (info == null || info.linked_chat_id == 0);
             getNotificationCenter().addWeakObserver(this, NotificationCenter.chatInfoDidLoad);
             getNotificationCenter().addWeakObserver(this, NotificationCenter.chatSwitchedForum);
             getNotificationCenter().addWeakObserver(this, NotificationCenter.chatAvailableReactionsUpdated);
@@ -888,7 +888,7 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
         linearLayout1.addView(typeEditContainer, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
         if (currentChat != null) {
-            if (currentChat.megagroup && (info == null || info.can_set_location)) {
+            if (AndroidUtilities.hasInAppMaps() && currentChat.megagroup && (info == null || info.can_set_location)) {
                 locationCell = new TextCell(context);
                 ThemeBind.selectorBackground(locationCell, Theme.getSelectorDrawable(true), ThemeBind.of(Theme.key_windowBackgroundWhite), ThemeBind.of(Theme.key_listSelector));
                 typeEditContainer.addView(locationCell, LayoutHelper.createLinear(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -931,6 +931,10 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
                 ThemeBind.selectorBackground(linkedCell, Theme.getSelectorDrawable(true), ThemeBind.of(Theme.key_windowBackgroundWhite), ThemeBind.of(Theme.key_listSelector));
                 typeEditContainer.addView(linkedCell, LayoutHelper.createLinear(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
                 linkedCell.setOnClickListener(v -> {
+                    if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowChannelComments()) {
+                        org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "管理员已关闭频道评论区功能");
+                        return;
+                    }
                     ChatLinkActivity fragment = new ChatLinkActivity(chatId);
                     fragment.setInfo(info);
                     presentFragment(fragment);
@@ -1110,13 +1114,17 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
 //                    signMessages = !signMessages;
 //                    ((TextCell) v).setChecked(signMessages);
 //                });
-            } else if (currentChat.creator) {
+            } else if (currentChat.creator && org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowForumTopics()) {
                 forumsCell = new TextCell(context, 23, false, true, null);
                 ThemeBind.selectorBackground(forumsCell, Theme.getSelectorDrawable(true), ThemeBind.of(Theme.key_windowBackgroundWhite), ThemeBind.of(Theme.key_listSelector));
                 forumsCell.setTextAndCheckAndIcon((getString(R.string.ChannelTopics)), forum, R.drawable.msg_topics, false);
                 forumsCell.getCheckBox().setIcon(canForum ? 0 : R.drawable.permission_locked);
                 typeEditContainer.addView(forumsCell, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
                 forumsCell.setOnClickListener(v -> {
+                    if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowForumTopics()) {
+                        org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "管理员已关闭群话题功能");
+                        return;
+                    }
                     if (!canForum) {
                         CharSequence text;
                         if (!(info == null || info.linked_chat_id == 0)) {
@@ -1806,8 +1814,10 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
             canForum = false;
             return;
         }
-        canForum = (forum || Math.max(info == null ? 0 : info.participants_count, currentChat.participants_count) >= getMessagesController().config.forumUpgradeParticipantsMin.get()) && (info == null || info.linked_chat_id == 0);
+        boolean allowTopics = org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowForumTopics();
+        canForum = allowTopics && (forum || Math.max(info == null ? 0 : info.participants_count, currentChat.participants_count) >= getMessagesController().config.forumUpgradeParticipantsMin.get()) && (info == null || info.linked_chat_id == 0);
         if (forumsCell != null) {
+            forumsCell.setVisibility(allowTopics ? View.VISIBLE : View.GONE);
             forumsCell.getCheckBox().setIcon(canForum ? 0 : R.drawable.permission_locked);
         }
     }
@@ -2333,7 +2343,7 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
         }
 
         if (linkedCell != null) {
-            if (info == null || !isChannel && info.linked_chat_id == 0) {
+            if (info == null || !org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowChannelComments() || !isChannel && info.linked_chat_id == 0) {
                 linkedCell.setVisibility(View.GONE);
             } else {
                 linkedCell.setVisibility(View.VISIBLE);
@@ -2364,7 +2374,7 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
         }
 
         if (locationCell != null) {
-            if (info != null && info.can_set_location) {
+            if (AndroidUtilities.hasInAppMaps() && info != null && info.can_set_location) {
                 locationCell.setVisibility(View.VISIBLE);
                 if (info.location instanceof TLRPC.TL_channelLocation) {
                     TLRPC.TL_channelLocation location = (TLRPC.TL_channelLocation) info.location;

@@ -441,13 +441,7 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
                 if (id == -1) {
                     finishFragment();
                 } else if (id == open_in) {
-                    try {
-                        double lat = messageObject.messageOwner.media.geo.lat;
-                        double lon = messageObject.messageOwner.media.geo._long;
-                        getParentActivity().startActivity(new Intent(android.content.Intent.ACTION_VIEW, Uri.parse("geo:" + lat + "," + lon + "?q=" + lat + "," + lon)));
-                    } catch (Exception e) {
-                        FileLog.e(e);
-                    }
+                    AndroidUtilities.openExternalMap(getParentActivity(), messageObject);
                 } else if (id == share_live_location) {
                     openShareLiveLocation(false, 0);
                 } else if (id == get_directions) {
@@ -588,13 +582,7 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
             simpleActionBar.addView(openInMapsButton, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, mapButtonSize, Gravity.CENTER_HORIZONTAL));
             openInMapsButton.setText(getString(R.string.OpenInMaps));
             openInMapsButton.setOnClickListener(v -> {
-                try {
-                    double lat = messageObject.messageOwner.media.geo.lat;
-                    double lon = messageObject.messageOwner.media.geo._long;
-                    getParentActivity().startActivity(new Intent(android.content.Intent.ACTION_VIEW, Uri.parse("geo:" + lat + "," + lon + "?q=" + lat + "," + lon)));
-                } catch (Exception e) {
-                    FileLog.e(e);
-                }
+                AndroidUtilities.openExternalMap(getParentActivity(), messageObject);
             });
         }
 
@@ -1667,27 +1655,7 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
             daddrLat = chatLocation.geo_point.lat;
             daddrLong = chatLocation.geo_point._long;
         }
-        String domain;
-        if (BuildVars.isHuaweiStoreApp()) {
-            domain = "mapapp://navigation";
-        } else {
-            domain = "http://maps.google.com/maps";
-        }
-        if (myLocation != null) {
-            try {
-                Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(String.format(Locale.US, domain + "?saddr=%f,%f&daddr=%f,%f", myLocation.getLatitude(), myLocation.getLongitude(), daddrLat, daddrLong)));
-                getParentActivity().startActivity(intent);
-            } catch (Exception e) {
-                FileLog.e(e);
-            }
-        } else {
-            try {
-                Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(String.format(Locale.US, domain + "?saddr=&daddr=%f,%f", daddrLat, daddrLong)));
-                getParentActivity().startActivity(intent);
-            } catch (Exception e) {
-                FileLog.e(e);
-            }
-        }
+        AndroidUtilities.openExternalMap(getParentActivity(), daddrLat, daddrLong, null);
     }
 
     private void updateEmptyView() {

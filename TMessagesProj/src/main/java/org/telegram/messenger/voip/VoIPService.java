@@ -2474,19 +2474,10 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 	private boolean inviteUsersToConferenceVideo;
 	private HashSet<Long> inviteUsersToConference;
 	public void convertToConferenceCall(boolean video, HashSet<Long> inviteUserIds) {
-		convertingFromCallWithUserId = user != null ? user.id : 0;
-		inviteUsersToConferenceVideo = video;
-		inviteUsersToConference = inviteUserIds;
-		stopRinging();
-		detachSignalingTarget();
-		if (tgVoip[CAPTURE_DEVICE_CAMERA] != null) {
-			prevTrafficStats = null;
-			convertingVoip = tgVoip[CAPTURE_DEVICE_CAMERA];
-			tgVoip[CAPTURE_DEVICE_CAMERA] = null;
-		}
-		AndroidUtilities.runOnUIThread(() -> {
-			startConferenceGroupCall(true, 0, null, false);
-		});
+		// FaDianBao [P0-SFU-5]: prevent dropping live 1v1 call via unimplemented createConferenceCall.
+		FileLog.w("FDB: convertToConferenceCall blocked (conference upgrade not supported)");
+		org.telegram.messenger.FdbConfig.showRestrictedToast(this, "当前版本暂不支持通话中邀请多人加入");
+		return;
 	}
 
 	private void startConferenceGroupCall(boolean create, int ssrc, String json, boolean reconnect) {
@@ -2497,6 +2488,10 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 			groupCallPeer = MessagesController.getInputPeer(UserConfig.getInstance(currentAccount).getCurrentUser());
 		}
 		if (create) {
+			if (true) {
+				FileLog.w("FDB: createConferenceCall blocked (conference creation not supported)");
+				return;
+			}
 			final AccountInstance account = AccountInstance.getInstance(currentAccount);
 			conference = new ConferenceCall(currentAccount, account.getUserConfig().getClientUserId()) {
 				@Override
