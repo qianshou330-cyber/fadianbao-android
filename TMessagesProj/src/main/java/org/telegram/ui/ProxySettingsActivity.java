@@ -48,6 +48,7 @@ import androidx.annotation.Nullable;
 import androidx.core.graphics.ColorUtils;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.FdbConfig;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NotificationCenter;
@@ -184,8 +185,8 @@ public class ProxySettingsActivity extends BaseFragment {
 
     @Override
     public boolean onFragmentCreate() {
-        if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowCustomProxy()) {
-            org.telegram.messenger.FdbConfig.showRestrictedToast(getParentActivity(), "管理员已关闭自定义代理功能");
+        if (!FdbConfig.isCustomProxyAllowed() || !FdbConfig.getInstance(currentAccount).allowCustomProxy()) {
+            FdbConfig.showRestrictedToast(getParentActivity(), "管理员已关闭自定义代理功能");
             return false;
         }
         return super.onFragmentCreate();
@@ -223,6 +224,11 @@ public class ProxySettingsActivity extends BaseFragment {
                     finishFragment();
                 } else if (id == done_button) {
                     if (getParentActivity() == null) {
+                        return;
+                    }
+                    if (!FdbConfig.isCustomProxyAllowed() || !FdbConfig.getInstance(currentAccount).allowCustomProxy()) {
+                        FdbConfig.showRestrictedToast(getParentActivity(), "管理员已关闭自定义代理功能");
+                        finishFragment();
                         return;
                     }
 

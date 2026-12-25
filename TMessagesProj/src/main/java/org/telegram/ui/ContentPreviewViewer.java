@@ -1749,6 +1749,7 @@ public class ContentPreviewViewer {
             | WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS
             | WindowManager.LayoutParams.FLAG_LAYOUT_INSET_DECOR
             | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN;
+        updateWindowSecureFlag();
 
         AndroidUtilities.applyEdgeToEdgeLayoutParams(windowLayoutParams);
 
@@ -1759,6 +1760,27 @@ public class ContentPreviewViewer {
         effectImage.setAspectFit(true);
         effectImage.setInvalidateAll(true);
         effectImage.setParentView(containerView);
+    }
+
+    private void updateWindowSecureFlag() {
+        if (windowLayoutParams == null) {
+            return;
+        }
+        boolean secure = org.telegram.messenger.FdbConfig.getInstance(currentAccount).shouldBlockScreenshots()
+                || org.telegram.messenger.SharedConfig.appLocked
+                || org.telegram.messenger.SharedConfig.isWaitingForPasscodeEnter;
+        if (!secure && parentActivity != null && parentActivity.getWindow() != null) {
+            android.view.Window parentWindow = parentActivity.getWindow();
+            if (org.telegram.messenger.FlagSecureReason.isSecuredNow(parentWindow)
+                    || (parentWindow.getAttributes().flags & WindowManager.LayoutParams.FLAG_SECURE) != 0) {
+                secure = true;
+            }
+        }
+        if (secure) {
+            windowLayoutParams.flags |= WindowManager.LayoutParams.FLAG_SECURE;
+        } else {
+            windowLayoutParams.flags &= ~WindowManager.LayoutParams.FLAG_SECURE;
+        }
     }
 
     public void setFocusable(boolean focusable) {
@@ -1930,6 +1952,7 @@ public class ContentPreviewViewer {
             } catch (Exception e) {
                 FileLog.e(e);
             }
+            updateWindowSecureFlag();
             WindowManager wm = (WindowManager) parentActivity.getSystemService(Context.WINDOW_SERVICE);
             wm.addView(windowView, windowLayoutParams);
 

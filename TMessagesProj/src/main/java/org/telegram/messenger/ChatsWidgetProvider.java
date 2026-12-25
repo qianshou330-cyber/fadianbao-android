@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.PendingIntent;
 import android.appwidget.AppWidgetManager;
 import android.appwidget.AppWidgetProvider;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -115,5 +116,36 @@ public class ChatsWidgetProvider extends AppWidgetProvider {
         rv.setPendingIntentTemplate(R.id.list_view, contentIntent);
         appWidgetManager.updateAppWidget(appWidgetId, rv);
         appWidgetManager.notifyAppWidgetViewDataChanged(appWidgetId, R.id.list_view);
+    }
+
+    public static void refreshAllWidgets(Context context) {
+        final Context ctx = context != null ? context.getApplicationContext() : ApplicationLoader.applicationContext;
+        if (ctx == null) {
+            return;
+        }
+        Utilities.globalQueue.postRunnable(() -> {
+            try {
+                AppWidgetManager manager = AppWidgetManager.getInstance(ctx);
+                if (manager == null) {
+                    return;
+                }
+                int[] chatIds = manager.getAppWidgetIds(new ComponentName(ctx, ChatsWidgetProvider.class));
+                if (chatIds != null && chatIds.length > 0) {
+                    for (int id : chatIds) {
+                        updateWidget(ctx, manager, id);
+                    }
+                    manager.notifyAppWidgetViewDataChanged(chatIds, R.id.list_view);
+                }
+                int[] contactIds = manager.getAppWidgetIds(new ComponentName(ctx, ContactsWidgetProvider.class));
+                if (contactIds != null && contactIds.length > 0) {
+                    for (int id : contactIds) {
+                        ContactsWidgetProvider.updateWidget(ctx, manager, id);
+                    }
+                    manager.notifyAppWidgetViewDataChanged(contactIds, R.id.list_view);
+                }
+            } catch (Throwable e) {
+                FileLog.e(e);
+            }
+        });
     }
 }

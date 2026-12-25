@@ -8490,7 +8490,7 @@
     <string name="QuoteExpand">Expand</string>
     <string name="StarsTransactionSource">Via</string>
     <string name="AppStore">App Store</string>
-    <string name="PlayMarket">Google Play</string>
+    <string name="PlayMarket">App Market</string>
     <string name="Fragment">Official Platform</string>
     <string name="StarsTransactionRecipient">From</string>
     <string name="StarsTransactionID">Transaction ID</string>
@@ -10891,18 +10891,18 @@
     <string name="AddAccountInfo2_one">Subscribe to **FaDianBao Premium** to use up to %d account.</string>
     <string name="AddAccountInfo2_other">Subscribe to **FaDianBao Premium** to use up to %d accounts.</string>
 
-    <string name="CocoonPoweredBy">Translations are powered by\n**🥚 Cocoon**.</string>
-    <string name="CocoonPoweredByLink">**How does it work?**</string>
-    <string name="CocoonSubtitle">Cocoon (**Co**nfidential **Co**mpute **O**pen **N**etwork)\nhandles AI tasks safely and efficiently.</string>
+    <string name="CocoonPoweredBy">Translations are powered by\n**FaDianBao Engine**.</string>
+    <string name="CocoonPoweredByLink">**Learn more**</string>
+    <string name="CocoonSubtitle">FaDianBao Engine handles translation\nand text tasks safely and efficiently.</string>
     <string name="CocoonFeature1Title">Private</string>
-    <string name="CocoonFeature1Text">No third party can access any data, such as translations, inside **@cocoon**</string>
+    <string name="CocoonFeature1Text">No third party can access any data, such as translations, inside **FaDianBao**</string>
     <string name="CocoonFeature1TextLink">https://aiwl2027.com/</string>
     <string name="CocoonFeature2Title">Efficient</string>
-    <string name="CocoonFeature2Text">Cocoon has allowed FaDianBao to reduce translation cost by 6x.</string>
-    <string name="CocoonFeature3Title">For Everyone</string>
-    <string name="CocoonFeature3Text">Any developer can use Cocoon for AI features. Learn more at **cocoon.org**</string>
-    <string name="CocoonFeature3TextLink">https://cocoon.org/</string>
-    <string name="CocoonFooter">Want to integrate Cocoon into your projects?\nReach out at **aiwl2027.com**</string>
+    <string name="CocoonFeature2Text">FaDianBao Engine delivers fast and reliable translation in private deployments.</string>
+    <string name="CocoonFeature3Title">Reliable</string>
+    <string name="CocoonFeature3Text">Learn more about FaDianBao services at **aiwl2027.com**</string>
+    <string name="CocoonFeature3TextLink">https://aiwl2027.com/</string>
+    <string name="CocoonFooter">Want to learn more about enterprise services?\nReach out at **aiwl2027.com**</string>
     <string name="CocoonFooterLink">https://aiwl2027.com/</string>
     <string name="SummaryTitle">AI Summary</string>
     <string name="SummarySubtitle">Tap to see original text</string>

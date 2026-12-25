@@ -252,8 +252,16 @@ public class StoryViewer implements NotificationCenter.NotificationCenterDelegat
     }
 
     public static void closeGlobalInstances() {
-        for (int i = 0; i < globalInstances.size(); i++) {
-            globalInstances.get(i).close(false);
+        ArrayList<StoryViewer> snapshot = new ArrayList<>(globalInstances);
+        for (int i = 0; i < snapshot.size(); i++) {
+            StoryViewer viewer = snapshot.get(i);
+            if (viewer != null) {
+                try {
+                    viewer.dismissVisibleDialogs();
+                } catch (Exception ignore) {
+                }
+                viewer.instantClose();
+            }
         }
         globalInstances.clear();
     }
@@ -2477,10 +2485,18 @@ public class StoryViewer implements NotificationCenter.NotificationCenterDelegat
     }
 
     public void instantClose() {
-        if (!isShowing) {
+        if (openCloseAnimator != null) {
+            openCloseAnimator.removeAllListeners();
+            openCloseAnimator.cancel();
+            openCloseAnimator = null;
+        }
+        if (!isShowing && windowView == null) {
+            globalInstances.remove(this);
             return;
         }
-        AndroidUtilities.hideKeyboard(windowView);
+        if (windowView != null) {
+            AndroidUtilities.hideKeyboard(windowView);
+        }
         isClosed = true;
         fullyVisible = false;
         progressToOpen = 0;
@@ -2503,12 +2519,22 @@ public class StoryViewer implements NotificationCenter.NotificationCenterDelegat
             currentPlayerScope.invalidate();
         }
         release();
-        if (ATTACH_TO_FRAGMENT) {
-            AndroidUtilities.removeFromParent(windowView);
-        } else {
-            windowManager.removeView(windowView);
+        if (windowView != null) {
+            if (ATTACH_TO_FRAGMENT) {
+                AndroidUtilities.removeFromParent(windowView);
+            } else if (windowManager != null) {
+                try {
+                    windowManager.removeViewImmediate(windowView);
+                } catch (Exception ignore) {
+                    try {
+                        windowManager.removeView(windowView);
+                    } catch (Exception ignore2) {
+                    }
+                }
+            }
+            windowView = null;
         }
-        windowView = null;
+        globalInstances.remove(this);
         destroyPages();
         isShowing = false;
         foundViewToClose = false;

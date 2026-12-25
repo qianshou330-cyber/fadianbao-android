@@ -193,6 +193,7 @@ public class ChatAttachAlertBotWebViewLayout extends ChatAttachAlert.AttachAlert
 
     public ChatAttachAlertBotWebViewLayout(ChatAttachAlert alert, Context context, Theme.ResourcesProvider resourcesProvider) {
         super(alert, context, resourcesProvider);
+        this.currentAccount = alert != null ? alert.currentAccount : org.telegram.messenger.UserConfig.selectedAccount;
 
         SimpleActionBarMenu menu = parentAlert.getHeaderMenu();
         otherItem = menu.addItem(0, R.drawable.ic_ab_other);
@@ -268,6 +269,7 @@ public class ChatAttachAlertBotWebViewLayout extends ChatAttachAlert.AttachAlert
         });
 
         NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.didSetNewTheme);
+        NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.fdbFlagsUpdated);
     }
 
     public void setNeedCloseConfirmation(boolean needCloseConfirmation) {
@@ -425,6 +427,13 @@ public class ChatAttachAlertBotWebViewLayout extends ChatAttachAlert.AttachAlert
 
     @Override
     public void onShow(ChatAttachAlert.AttachAlertLayout previousLayout) {
+        if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowMiniApps()) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "当前已关闭小程序功能");
+            if (parentAlert != null && !parentAlert.isDismissed()) {
+                parentAlert.dismiss();
+            }
+            return;
+        }
         CharSequence title = UserObject.getUserName(MessagesController.getInstance(currentAccount).getUser(botId));
         try {
             TextPaint tp = new TextPaint();
@@ -498,6 +507,13 @@ public class ChatAttachAlertBotWebViewLayout extends ChatAttachAlert.AttachAlert
 
     public void requestWebView(int currentAccount, long peerId, long botId, boolean silent, int replyToMsgId, String startCommand, long monoforumTopicId) {
         this.currentAccount = currentAccount;
+        if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowMiniApps()) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "当前已关闭小程序功能");
+            if (parentAlert != null && !parentAlert.isDismissed()) {
+                parentAlert.dismiss();
+            }
+            return;
+        }
         this.peerId = peerId;
         this.botId = botId;
         this.silent = silent;
@@ -573,6 +589,7 @@ public class ChatAttachAlertBotWebViewLayout extends ChatAttachAlert.AttachAlert
     public void onDestroy() {
         NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.webViewResultSent);
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.didSetNewTheme);
+        NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.fdbFlagsUpdated);
 
         SimpleActionBarMenu menu = parentAlert.getHeaderMenu();
         otherItem.removeAllSubItems();
@@ -708,6 +725,16 @@ public class ChatAttachAlertBotWebViewLayout extends ChatAttachAlert.AttachAlert
             }
         } else if (id == NotificationCenter.didSetNewTheme) {
             webViewContainer.updateFlickerBackgroundColor(getThemedColor(Theme.key_dialogBackground));
+        } else if (id == NotificationCenter.fdbFlagsUpdated) {
+            int updatedAccount = (args != null && args.length > 0 && args[0] instanceof Integer) ? (Integer) args[0] : account;
+            if (!destroyed && updatedAccount == currentAccount && !org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowMiniApps()) {
+                webViewContainer.destroyWebView();
+                needReload = true;
+                if (parentAlert != null && !parentAlert.isDismissed()) {
+                    parentAlert.dismiss();
+                }
+                org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "当前已关闭小程序功能");
+            }
         }
     }
 

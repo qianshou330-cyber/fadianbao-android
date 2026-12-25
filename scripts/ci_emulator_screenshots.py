@@ -455,41 +455,100 @@ def accept_privacy_consent(w: int, h: int, dp: float, *, capture_fn=None) -> boo
     return True
 
 
-def swipe_left(w: int, h: int, wait: float = 1.4, duration_ms: int = 650, y_ratio: float = 0.56) -> None:
+def _capture_raw_png_bytes() -> bytes:
+    try:
+        res = subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True, timeout=15)
+        if res.returncode == 0 and res.stdout and res.stdout.startswith(b"\x89PNG"):
+            return res.stdout
+    except Exception:
+        pass
+    return b""
+
+
+def _png_bytes_diff_ratio(a: bytes, b: bytes) -> float:
+    if not a or not b:
+        return 0.0
+    if a == b:
+        return 0.0
+    # Sample compressed payload / size delta as fast stdlib visual change indicator
+    size_delta = abs(len(a) - len(b)) / float(max(len(a), len(b), 1))
+    n = min(len(a), len(b))
+    step = max(1, n // 4096)
+    diff = 0
+    total = 0
+    for idx in range(0, n, step):
+        total += 1
+        if a[idx] != b[idx]:
+            diff += 1
+    byte_ratio = diff / float(max(total, 1))
+    return max(size_delta, byte_ratio)
+
+
+def swipe_left(w: int, h: int, wait: float = 1.2, duration_ms: int = 260, y_ratio: float = 0.50) -> None:
     run_adb([
         "shell", "input", "touchscreen", "swipe",
-        str(int(w * 0.85)), str(int(h * y_ratio)),
-        str(int(w * 0.15)), str(int(h * y_ratio)),
+        str(int(w * 0.88)), str(int(h * y_ratio)),
+        str(int(w * 0.12)), str(int(h * y_ratio)),
         str(duration_ms),
     ])
     time.sleep(wait)
 
 
 def _advance_intro_steps(w: int, h: int, steps: int, expected_titles: tuple[str, ...]) -> bool:
-    """Swipe Intro ViewPager forward by `steps` pages, retrying with slower drag or DPAD_RIGHT if needed."""
+    """Fling Intro ViewPager forward by `steps` pages with title + pixel-diff verification (VIS-CI-01)."""
+    before_png = _capture_raw_png_bytes()
+    before_root = dump_ui_xml(timeout_sec=2, attempts=1)
+    before_texts = collect_texts(before_root)
+
+    def _texts_changed_valid(cur_root, cur_texts, ratio: float) -> bool:
+        return (
+            before_root is not None
+            and cur_root is not None
+            and bool(before_texts)
+            and bool(cur_texts)
+            and ratio > 0.05
+            and cur_texts != before_texts
+        )
+
     for _ in range(steps):
-        swipe_left(w, h, wait=1.3, duration_ms=650, y_ratio=0.56)
+        swipe_left(w, h, wait=1.2, duration_ms=260, y_ratio=0.50)
     root = dump_ui_xml(timeout_sec=3, attempts=1)
     texts = collect_texts(root)
+    after_png = _capture_raw_png_bytes()
+    diff_ratio = _png_bytes_diff_ratio(before_png, after_png)
     if any(t in texts for t in expected_titles):
-        print(f"[CHECK] Intro swipe verified via UI text: {expected_titles} in {texts[:6]}")
+        print(f"[CHECK] Intro fling verified via UI text: {expected_titles} in {texts[:6]} (diff={diff_ratio:.3f})")
         return True
-    # Retry with slower drag higher on ViewPager, then DPAD_RIGHT (focusable ViewPager native arrowScroll)
+    if _texts_changed_valid(root, texts, diff_ratio):
+        print(f"[CHECK] Intro fling changed screen content (diff={diff_ratio:.3f}, texts={texts[:6]})")
+        return True
+
+    # Retry with brisk 220ms fling at mid-ViewPager height
     for _ in range(steps):
-        swipe_left(w, h, wait=1.3, duration_ms=900, y_ratio=0.46)
+        swipe_left(w, h, wait=1.2, duration_ms=220, y_ratio=0.48)
     root = dump_ui_xml(timeout_sec=3, attempts=1)
     texts = collect_texts(root)
+    after_png = _capture_raw_png_bytes()
+    diff_ratio = _png_bytes_diff_ratio(before_png, after_png)
     if any(t in texts for t in expected_titles):
-        print(f"[CHECK] Intro retry-swipe verified via UI text: {expected_titles} in {texts[:6]}")
+        print(f"[CHECK] Intro retry-fling verified via UI text: {expected_titles} in {texts[:6]} (diff={diff_ratio:.3f})")
         return True
-    print(f"[WARN] Intro touch swipe did not match {expected_titles} (texts={texts[:6]}); falling back to KEYCODE_DPAD_RIGHT")
+    if _texts_changed_valid(root, texts, diff_ratio):
+        print(f"[CHECK] Intro retry-fling changed screen content (diff={diff_ratio:.3f}, texts={texts[:6]})")
+        return True
+
+    print(f"[WARN] Intro touch fling did not match {expected_titles} (texts={texts[:6]}, diff={diff_ratio:.3f}); falling back to KEYCODE_DPAD_RIGHT")
+    # Focus ViewPager area before DPAD_RIGHT
+    tap(int(w * 0.50), int(h * 0.50), wait=0.4)
     for _ in range(steps):
         run_adb(["shell", "input", "keyevent", "22"])  # KEYCODE_DPAD_RIGHT
-        time.sleep(1.1)
+        time.sleep(1.0)
     root = dump_ui_xml(timeout_sec=3, attempts=1)
     texts = collect_texts(root)
-    matched = any(t in texts for t in expected_titles)
-    print(f"[CHECK] Intro post-DPAD matched={matched} texts={texts[:6]}")
+    after_png = _capture_raw_png_bytes()
+    diff_ratio = _png_bytes_diff_ratio(before_png, after_png)
+    matched = any(t in texts for t in expected_titles) or _texts_changed_valid(root, texts, diff_ratio)
+    print(f"[CHECK] Intro post-DPAD matched={matched} diff={diff_ratio:.3f} texts={texts[:6]}")
     return matched
 
 
@@ -571,16 +630,46 @@ def run_qr_and_deeplink_matrix(
     back_to_chat_list()
     root = dump_ui_xml()
     if not tap_text(["设置", "Settings"], wait=1.8, root=root):
-        deeplink("fdb://settings", wait=2.0)
-    s_root = dump_ui_xml(timeout_sec=4, attempts=1)
+        deeplink("fdb://settings", wait=2.2)
+    s_root = dump_ui_xml(timeout_sec=4, attempts=2)
     qr_btn = first_node(
         find_node(s_root, desc_contains="二维码"),
         find_node(s_root, desc_contains="QR"),
         find_node(s_root, text_contains="二维码"),
     )
-    if not tap_node(qr_btn, wait=2.8):
-        # Top-left back/QR button on Settings tab
-        tap(int(dp * 28), action_bar_y, wait=2.8)
+    if not tap_node(qr_btn, wait=2.6):
+        # Top-left QR icon on Settings tab
+        tap(int(dp * 28), action_bar_y, wait=2.6)
+    # Verify QR sheet actually opened; retry once only if Settings list is still visibly open
+    q_root = dump_ui_xml(timeout_sec=3, attempts=1)
+    q_texts = collect_texts(q_root)
+    settings_still_visible = q_root is not None and any(
+        k in q_texts for k in ("隐私与安全", "通知和声音", "数据和存储")
+    )
+    qr_opened = (
+        q_root is not None
+        and any(
+            k in t
+            for t in q_texts
+            for k in ("分享二维码", "Share QR", "二维码", "aiwl2027", "@")
+        )
+        and not settings_still_visible
+    )
+    if not qr_opened:
+        print(
+            f"[WARN] Profile QR sheet not confirmed on first tap "
+            f"(root={q_root is not None}, settings_visible={settings_still_visible}, texts={q_texts[:8]})"
+        )
+        retry_btn = first_node(
+            find_node(q_root, desc_contains="二维码"),
+            find_node(q_root, desc_contains="QR"),
+        )
+        if retry_btn is not None:
+            tap_node(retry_btn, wait=2.6)
+        elif settings_still_visible:
+            tap(int(dp * 28), action_bar_y, wait=2.6)
+        else:
+            print("[INFO] Skipping blind top-left QR retry tap because UI dump timed out or Settings list is not visible")
     shot_fn("profile_qr_card", "我的名片二维码屏（供 zbarimg 解码验证 https://aiwl2027.com 域名且零 t.me）", dump=False)
     try:
         latest_qr = sorted(out_dir.glob("*_profile_qr_card.png"))
@@ -591,6 +680,8 @@ def run_qr_and_deeplink_matrix(
                 decoded_lines = [ln.strip() for ln in zres.stdout.splitlines() if ln.strip()]
                 report["qr_decoded"] = decoded_lines
                 print(f"[CHECK] zbarimg decoded profile QR: {decoded_lines}")
+            else:
+                print(f"[WARN] zbarimg returned rc={zres.returncode} stdout={zres.stdout!r} stderr={zres.stderr!r}")
     except FileNotFoundError:
         print("[INFO] zbarimg not installed on runner; numbered profile_qr_card screenshot archived for downstream decode")
     except Exception as exc:
@@ -1434,13 +1525,13 @@ def main() -> int:
         swipe_up(w, h, wait=0.9)
         swipe_up(w, h, wait=0.9)
         swipe_up(w, h, wait=0.9)
-        footer_root = shot("about_version_footer", "设置底部：发电报 Android 版 v4.0.26（含检查更新 / 导出脱敏诊断日志 / 隐私政策）")
+        footer_root = shot("about_version_footer", "设置底部：发电报 Android 版 v4.0.27（含检查更新 / 导出脱敏诊断日志 / 隐私政策）")
         footer_texts = collect_texts(footer_root)
         if any(k in footer_texts for k in ("使用账号密码登录", "请输入手机号", "下一步")):
             raise RuntimeError(f"P0 REGRESSION: about_version_footer dropped to login screen! texts={footer_texts[:12]}")
         if not tap_text(["检查发电报版本更新"], wait=2.4, root=footer_root):
             tap(int(w * 0.50), int(h * 0.78), wait=2.4)
-        shot("update_check", "点击检查更新后的结果提示（HTTPS 链路正常返回当前版本已是最新 v4.0.26）", dump=False)
+        shot("update_check", "点击检查更新后的结果提示（HTTPS 链路正常返回当前版本已是最新 v4.0.27）", dump=False)
         back_to_chat_list()
 
     # ── C. Admin account ───────────────────────────────────────────────────

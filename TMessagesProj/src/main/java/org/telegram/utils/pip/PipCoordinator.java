@@ -87,6 +87,27 @@ public final class PipCoordinator {
         }
     }
 
+    /** Dismiss all active floating PiP windows immediately (e.g. on passcode lock). */
+    public void dismissAllFloating() {
+        final ArrayList<PipSession> snapshot = new ArrayList<>(sessions);
+        for (int i = snapshot.size() - 1; i >= 0; i--) {
+            final PipSession session = snapshot.get(i);
+            if (session != null && (session.isFloating() || session.floating != null)) {
+                session.dismissImmediate();
+            }
+        }
+    }
+
+    /** Re-evaluate FLAG_SECURE on all active floating PiP windows (e.g. on fdbFlagsUpdated). */
+    public void refreshFloatingSecureFlags() {
+        for (int i = 0; i < sessions.size(); i++) {
+            final PipSession session = sessions.get(i);
+            if (session != null && session.floating != null) {
+                session.floating.updateSecureFlag();
+            }
+        }
+    }
+
     void onSessionDismissed(PipSession session, int prevState) {
         log("dismissed, prevState=" + prevState);
         sessions.remove(session);

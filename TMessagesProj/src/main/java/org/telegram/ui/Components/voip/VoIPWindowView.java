@@ -172,6 +172,67 @@ public class VoIPWindowView extends FrameLayout {
         lockOnScreen = lock;
     }
 
+    private final NotificationCenter.NotificationCenterDelegate fdbFlagsObserver = (id, account, args) -> {
+        if (id == NotificationCenter.fdbFlagsUpdated) {
+            AndroidUtilities.runOnUIThread(this::updateSecureFlagLive);
+        }
+    };
+
+    private boolean shouldUseSecureFlag() {
+        boolean secure = org.telegram.messenger.FdbConfig.isAnyAccountGlobalProtectContent()
+                || org.telegram.messenger.SharedConfig.appLocked
+                || org.telegram.messenger.SharedConfig.isWaitingForPasscodeEnter;
+        if (!secure && activity != null && activity.getWindow() != null) {
+            android.view.Window parentWindow = activity.getWindow();
+            if (org.telegram.messenger.FlagSecureReason.isSecuredNow(parentWindow)
+                    || (parentWindow.getAttributes().flags & WindowManager.LayoutParams.FLAG_SECURE) != 0) {
+                secure = true;
+            }
+        }
+        return secure;
+    }
+
+    private void updateSecureFlagLive() {
+        if (!isAttachedToWindow() || activity == null) {
+            return;
+        }
+        android.view.ViewGroup.LayoutParams rawLp = getLayoutParams();
+        if (!(rawLp instanceof WindowManager.LayoutParams)) {
+            return;
+        }
+        WindowManager.LayoutParams lp = (WindowManager.LayoutParams) rawLp;
+        boolean secure = shouldUseSecureFlag();
+        boolean currentlySecure = (lp.flags & WindowManager.LayoutParams.FLAG_SECURE) != 0;
+        if (secure == currentlySecure) {
+            return;
+        }
+        if (secure) {
+            lp.flags |= WindowManager.LayoutParams.FLAG_SECURE;
+        } else {
+            lp.flags &= ~WindowManager.LayoutParams.FLAG_SECURE;
+        }
+        try {
+            WindowManager wm = (WindowManager) activity.getSystemService(Context.WINDOW_SERVICE);
+            if (wm != null && isAttachedToWindow()) {
+                wm.updateViewLayout(this, lp);
+            }
+        } catch (Exception ignore) {
+        }
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        NotificationCenter.getGlobalInstance().addObserver(fdbFlagsObserver, NotificationCenter.fdbFlagsUpdated);
+        updateSecureFlagLive();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        NotificationCenter.getGlobalInstance().removeObserver(fdbFlagsObserver, NotificationCenter.fdbFlagsUpdated);
+        super.onDetachedFromWindow();
+    }
+
     public WindowManager.LayoutParams createWindowLayoutParams() {
         WindowManager.LayoutParams windowLayoutParams = new WindowManager.LayoutParams();
         windowLayoutParams.height = WindowManager.LayoutParams.MATCH_PARENT;
@@ -189,6 +250,9 @@ public class VoIPWindowView extends FrameLayout {
                 WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED |
                 WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON |
                 WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
+        if (shouldUseSecureFlag()) {
+            windowLayoutParams.flags |= WindowManager.LayoutParams.FLAG_SECURE;
+        }
         return windowLayoutParams;
     }
 

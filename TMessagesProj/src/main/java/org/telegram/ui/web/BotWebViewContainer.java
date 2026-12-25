@@ -671,15 +671,26 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                 flickerView.setVisibility(GONE);
             }
         }
-        mUrl = url;
+        if (!TextUtils.isEmpty(url) && isAllowedWebViewLoadUrl(url, false) && (webView == null || !webView.errorShown)) {
+            mUrl = url;
+        }
         d("setPageLoaded: isPageLoaded = true!");
         isPageLoaded = true;
+        cancelLoadTimeout();
+        if (webView == null || !webView.errorShown) {
+            hideFdbErrorOverlay();
+        }
         updateKeyboardFocusable();
         delegate.onWebAppReady();
     }
 
     protected void onErrorShown(boolean shown, int errorCode, String description) {
-
+        if (shown) {
+            cancelLoadTimeout();
+            showFdbErrorOverlay(errorCode == WebViewClient.ERROR_TIMEOUT, description);
+        } else {
+            hideFdbErrorOverlay();
+        }
     }
 
     protected void onDangerousTriggered(DangerousWebWarning warning) {
@@ -1029,6 +1040,14 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
     }
 
     public void reload() {
+        cancelLoadTimeout();
+        hideFdbErrorOverlay();
+        fdbPageCommittedVisible = false;
+        if (webView != null && !webView.isDestroyed()) {
+            webView.errorShown = false;
+            webView.errorShownAt = null;
+            onErrorShown(false, 0, null);
+        }
         NotificationCenter.getInstance(currentAccount).doOnIdle(() -> {
             if (isSettingsButtonVisible) {
                 isSettingsButtonVisible = false;
@@ -1038,12 +1057,35 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
             }
 
             checkCreateWebView();
+            cancelLoadTimeout();
+            hideFdbErrorOverlay();
             isPageLoaded = false;
+            fdbPageCommittedVisible = false;
             lastClickMs = 0;
             hasUserPermissions = false;
-            if (webView != null) {
+            if (webView != null && !webView.isDestroyed()) {
+                webView.errorShown = false;
+                webView.errorShownAt = null;
+                onErrorShown(false, 0, null);
                 webView.onResume();
-                webView.reload();
+                scheduleLoadTimeout();
+                String cur = webView.getUrl();
+                String targetUrl = (!TextUtils.isEmpty(cur) && isAllowedWebViewLoadUrl(cur, false)) ? cur : mUrl;
+                boolean hasCommittedHistory = false;
+                try {
+                    android.webkit.WebBackForwardList history = webView.copyBackForwardList();
+                    hasCommittedHistory = history != null && history.getSize() > 0;
+                } catch (Throwable ignored) {
+                }
+                if (hasCommittedHistory && !TextUtils.isEmpty(targetUrl) && TextUtils.equals(cur, targetUrl)) {
+                    webView.reload();
+                } else if (!TextUtils.isEmpty(targetUrl) && isAllowedWebViewLoadUrl(targetUrl, false)) {
+                    try {
+                        CookieManager.getInstance().flush();
+                    } catch (Throwable ignored) {
+                    }
+                    webView.loadUrl(targetUrl);
+                }
             }
             updateKeyboardFocusable();
 
@@ -1054,10 +1096,153 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
     }
 
     private static final long FDB_MINIAPP_FAILOVER_TIMEOUT_MS = 3500L;
+    private static final long FDB_LOAD_TIMEOUT_MS = 10_000L;
     private String fdbEnterpriseFallbackUrl;
     private boolean fdbEnterpriseFailoverUsed;
     private boolean fdbPageCommittedVisible;
     private Runnable fdbEnterpriseFailoverTimeoutRunnable;
+    private Runnable fdbLoadTimeoutRunnable;
+    private LinearLayout fdbErrorOverlay;
+    private TextView fdbErrorTitleView;
+    private TextView fdbErrorSubtitleView;
+
+    public void cancelLoadTimeout() {
+        if (fdbLoadTimeoutRunnable != null) {
+            AndroidUtilities.cancelRunOnUIThread(fdbLoadTimeoutRunnable);
+            fdbLoadTimeoutRunnable = null;
+        }
+    }
+
+    public void scheduleLoadTimeout() {
+        cancelLoadTimeout();
+        if (!bot) {
+            return;
+        }
+        fdbLoadTimeoutRunnable = () -> {
+            fdbLoadTimeoutRunnable = null;
+            if (isPageLoaded || fdbPageCommittedVisible || webView == null || webView.isDestroyed() || webView.errorShown || !isAttachedToWindow()) {
+                return;
+            }
+            try {
+                webView.stopLoading();
+            } catch (Throwable ignored) {
+            }
+            if (flickerView != null) {
+                flickerView.setAlpha(0f);
+                flickerView.setVisibility(GONE);
+            }
+            webView.errorShown = true;
+            webView.errorShownAt = !TextUtils.isEmpty(webView.getUrl()) ? webView.getUrl() : mUrl;
+            onErrorShown(true, WebViewClient.ERROR_TIMEOUT, "加载超时·点击重试");
+        };
+        AndroidUtilities.runOnUIThread(fdbLoadTimeoutRunnable, FDB_LOAD_TIMEOUT_MS);
+    }
+
+    private void onFdbPageStarted() {
+        if (webView != null && webView.errorShown) {
+            return;
+        }
+        isPageLoaded = false;
+        fdbPageCommittedVisible = false;
+        hideFdbErrorOverlay();
+        scheduleLoadTimeout();
+    }
+
+    public void showRestoredErrorOverlay(boolean isTimeout, String detail) {
+        cancelLoadTimeout();
+        if (webView != null) {
+            webView.errorShown = true;
+        }
+        showFdbErrorOverlay(isTimeout, detail);
+    }
+
+    public void reloadFromError() {
+        hideFdbErrorOverlay();
+        cancelLoadTimeout();
+        if (webView != null && !webView.isDestroyed()) {
+            webView.errorShown = false;
+            webView.errorShownAt = null;
+            isPageLoaded = false;
+            fdbPageCommittedVisible = false;
+            onErrorShown(false, 0, null);
+            scheduleLoadTimeout();
+            String cur = webView.getUrl();
+            String targetUrl = (!TextUtils.isEmpty(cur) && isAllowedWebViewLoadUrl(cur, false)) ? cur : mUrl;
+            boolean hasCommittedHistory = false;
+            try {
+                android.webkit.WebBackForwardList history = webView.copyBackForwardList();
+                hasCommittedHistory = history != null && history.getSize() > 0;
+            } catch (Throwable ignored) {
+            }
+            if (hasCommittedHistory && !TextUtils.isEmpty(targetUrl) && TextUtils.equals(cur, targetUrl)) {
+                webView.reload();
+            } else if (!TextUtils.isEmpty(targetUrl) && isAllowedWebViewLoadUrl(targetUrl, false)) {
+                webView.loadUrl(targetUrl);
+            }
+        }
+    }
+
+    private void showFdbErrorOverlay(boolean isTimeout, String detail) {
+        if (flickerView != null) {
+            flickerView.setAlpha(0f);
+            flickerView.setVisibility(GONE);
+        }
+        if (fdbErrorOverlay == null) {
+            Context ctx = getContext();
+            if (ctx == null) {
+                return;
+            }
+            fdbErrorOverlay = new LinearLayout(ctx);
+            fdbErrorOverlay.setOrientation(LinearLayout.VERTICAL);
+            fdbErrorOverlay.setGravity(Gravity.CENTER);
+            fdbErrorOverlay.setPadding(AndroidUtilities.dp(32), AndroidUtilities.dp(24), AndroidUtilities.dp(32), AndroidUtilities.dp(24));
+            fdbErrorOverlay.setClickable(true);
+
+            fdbErrorTitleView = new TextView(ctx);
+            fdbErrorTitleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 17);
+            fdbErrorTitleView.setTypeface(AndroidUtilities.bold());
+            fdbErrorTitleView.setGravity(Gravity.CENTER);
+            fdbErrorOverlay.addView(fdbErrorTitleView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL));
+
+            fdbErrorSubtitleView = new TextView(ctx);
+            fdbErrorSubtitleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+            fdbErrorSubtitleView.setGravity(Gravity.CENTER);
+            fdbErrorOverlay.addView(fdbErrorSubtitleView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 0, 8, 0, 20));
+
+            TextView retryButton = new TextView(ctx);
+            retryButton.setText("点击重试");
+            retryButton.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
+            retryButton.setTypeface(AndroidUtilities.bold());
+            retryButton.setTextColor(Theme.getColor(Theme.key_featuredStickers_buttonText, resourcesProvider));
+            retryButton.setGravity(Gravity.CENTER);
+            retryButton.setPadding(AndroidUtilities.dp(28), AndroidUtilities.dp(11), AndroidUtilities.dp(28), AndroidUtilities.dp(11));
+            retryButton.setBackground(Theme.createSimpleSelectorRoundRectDrawable(
+                    AndroidUtilities.dp(22),
+                    Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider),
+                    Theme.getColor(Theme.key_featuredStickers_addButtonPressed, resourcesProvider)
+            ));
+            retryButton.setOnClickListener(v -> reloadFromError());
+            fdbErrorOverlay.addView(retryButton, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL));
+
+            fdbErrorOverlay.setOnClickListener(v -> reloadFromError());
+            addView(fdbErrorOverlay, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+        }
+        fdbErrorOverlay.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider));
+        fdbErrorTitleView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourcesProvider));
+        fdbErrorSubtitleView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText, resourcesProvider));
+        fdbErrorTitleView.setText(isTimeout ? "加载超时·点击重试" : "页面加载失败·点击重试");
+        fdbErrorSubtitleView.setText(isTimeout
+                ? "页面加载超过 10 秒，请检查网络后点击重试"
+                : (!TextUtils.isEmpty(detail) ? detail : "网络连接异常，请检查网络后点击重试"));
+        fdbErrorOverlay.setVisibility(VISIBLE);
+        fdbErrorOverlay.bringToFront();
+    }
+
+    private void hideFdbErrorOverlay() {
+        if (fdbErrorOverlay != null && fdbErrorOverlay.getVisibility() != GONE) {
+            fdbErrorOverlay.setVisibility(GONE);
+        }
+    }
 
     public void cancelEnterpriseFailoverTimer() {
         if (fdbEnterpriseFailoverTimeoutRunnable != null) {
@@ -1069,6 +1254,8 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
     public void onEnterprisePageCommitVisible() {
         fdbPageCommittedVisible = true;
         cancelEnterpriseFailoverTimer();
+        cancelLoadTimeout();
+        hideFdbErrorOverlay();
     }
 
     public boolean tryEnterpriseMiniAppFailover(String reason) {
@@ -1125,8 +1312,19 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
         }
         this.currentAccount = currentAccount;
         cancelEnterpriseFailoverTimer();
+        cancelLoadTimeout();
+        hideFdbErrorOverlay();
         fdbEnterpriseFailoverUsed = false;
         fdbPageCommittedVisible = false;
+        isPageLoaded = false;
+        if (webView != null && !webView.isDestroyed()) {
+            boolean wasErrorShown = webView.errorShown;
+            webView.errorShown = false;
+            webView.errorShownAt = null;
+            if (wasErrorShown) {
+                onErrorShown(false, 0, null);
+            }
+        }
         fdbEnterpriseFallbackUrl = bot
                 ? FdbConfig.getInstance(currentAccount).getMiniAppEnterpriseFallbackUrl(botUser != null ? botUser.id : 0L, url)
                 : null;
@@ -1140,13 +1338,22 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
         }
         NotificationCenter.getInstance(currentAccount).doOnIdle(() -> {
             isPageLoaded = false;
+            fdbPageCommittedVisible = false;
             lastClickMs = 0;
             hasUserPermissions = false;
             mUrl = url;
+            hideFdbErrorOverlay();
             checkCreateWebView();
-            if (webView != null) {
+            if (webView != null && !webView.isDestroyed()) {
+                boolean wasErrorShown = webView.errorShown;
+                webView.errorShown = false;
+                webView.errorShownAt = null;
+                if (wasErrorShown) {
+                    onErrorShown(false, 0, null);
+                }
                 webView.onResume();
                 webView.resumeTimers();
+                scheduleLoadTimeout();
                 webView.loadUrl(url);
                 if (!TextUtils.isEmpty(fdbEnterpriseFallbackUrl) && !fdbEnterpriseFailoverUsed) {
                     cancelEnterpriseFailoverTimer();
@@ -1189,6 +1396,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
         super.onDetachedFromWindow();
         d("detached");
         cancelEnterpriseFailoverTimer();
+        cancelLoadTimeout();
 
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.didSetNewTheme);
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.onActivityResultReceived);
@@ -1202,6 +1410,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
         d("preserveWebView");
         preserving = true;
         cancelEnterpriseFailoverTimer();
+        cancelLoadTimeout();
         if (bot) {
             notifyEvent("visibility_changed", obj("is_visible", false));
             documentGeneration++;
@@ -1221,6 +1430,8 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
     public void destroyWebView() {
         d("destroyWebView preserving=" + preserving);
         cancelEnterpriseFailoverTimer();
+        cancelLoadTimeout();
+        hideFdbErrorOverlay();
         if (webView != null) {
             if (webView.getParent() != null) {
                 removeView(webView);
@@ -2367,6 +2578,17 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                 break;
             }
             case "web_app_request_phone": {
+                if (!FdbConfig.getInstance(currentAccount).allowContactShare()) {
+                    FdbConfig.showRestrictedToast(getContext(), "管理员已关闭分享联系人名片功能");
+                    try {
+                        JSONObject data = new JSONObject();
+                        data.put("status", "cancelled");
+                        notifyEvent(requestContext, "phone_requested", data);
+                    } catch (Exception e) {
+                        FileLog.e(e);
+                    }
+                    return;
+                }
                 if (ignoreDialog(4)) {
                     try {
                         JSONObject data = new JSONObject();
@@ -2687,8 +2909,8 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                                 if (theight > AndroidUtilities.getPhotoSize()) {
                                     theight = AndroidUtilities.getPhotoSize();
                                 }
-                                File thumb = StoryEntry.makeCacheFile(UserConfig.selectedAccount, "jpg");
-                                AnimatedFileDrawable drawable = new AnimatedFileDrawable(file, true, 0, 0, null, null, null, 0, UserConfig.selectedAccount, true, twidth, theight, null);
+                                File thumb = StoryEntry.makeCacheFile(currentAccount, "jpg");
+                                AnimatedFileDrawable drawable = new AnimatedFileDrawable(file, true, 0, 0, null, null, null, 0, currentAccount, true, twidth, theight, null);
                                 Bitmap thumbBitmap = drawable.getFirstFrame(null);
                                 drawable.recycle();
                                 if (thumbBitmap != null) {
@@ -2728,7 +2950,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                                 }
                                 entry.mediaEntities.add(entity);
                             }
-                            StoryRecorder.getInstance(parentActivity, UserConfig.selectedAccount)
+                            StoryRecorder.getInstance(parentActivity, currentAccount)
                                     .openRepost(null, entry);
                             progressDialog.dismissUnless(500);
                         };
@@ -2966,6 +3188,11 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                 if (isRequestingPageOpen || botUser == null || System.currentTimeMillis() - lastClickMs > 10_000) {
                     return;
                 }
+                if (FdbConfig.getInstance(currentAccount).isMediaDownloadRestricted()) {
+                    FdbConfig.showRestrictedToast(getContext(), "管理员已禁止下载媒体与文件");
+                    notifyEvent(requestContext, "file_download_requested", obj("status", "cancelled"));
+                    return;
+                }
 
                 if (downloads == null) {
                     downloads = BotDownloads.get(getContext(), currentAccount, botUser.id);
@@ -2980,9 +3207,14 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                     notifyEvent(requestContext, "file_download_requested", obj("status", "cancelled"));
                     return;
                 }
+                if (!BotDownloads.isAllowedDownloadUrl(url) || BotDownloads.isBlockedApkFileName(BotDownloads.sanitizeDownloadFileName(file_name))) {
+                    FdbConfig.showRestrictedToast(getContext(), "不支持下载该链接或安装包文件");
+                    notifyEvent(requestContext, "file_download_requested", obj("status", "cancelled"));
+                    return;
+                }
                 if (downloads.getCached(url) != null) {
-                    downloads.download(url, file_name);
-                    notifyEvent(requestContext, "file_download_requested", obj("status", "downloading"));
+                    BotDownloads.FileDownload res = downloads.download(url, file_name);
+                    notifyEvent(requestContext, "file_download_requested", obj("status", res != null ? "downloading" : "cancelled"));
                     return;
                 }
 
@@ -2993,18 +3225,21 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                 req.file_name = file_name;
                 req.url = url;
                 ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
-                    if (!(res instanceof TLRPC.TL_boolTrue)) {
+                    if (!(res instanceof TLRPC.TL_boolTrue) || FdbConfig.getInstance(currentAccount).isMediaDownloadRestricted()) {
+                        if (FdbConfig.getInstance(currentAccount).isMediaDownloadRestricted()) {
+                            FdbConfig.showRestrictedToast(getContext(), "管理员已禁止下载媒体与文件");
+                        }
                         notifyEvent(requestContext, "file_download_requested", obj("status", "cancelled"));
                         return;
                     }
                     BotDownloads.showAlert(getContext(), finalUrl, finalFileName, UserObject.getUserName(botUser), status -> {
-                        if (!status) {
+                        if (!status || FdbConfig.getInstance(currentAccount).isMediaDownloadRestricted()) {
                             notifyEvent(requestContext, "file_download_requested", obj("status", "cancelled"));
                             return;
                         }
 
-                        downloads.download(finalUrl, finalFileName);
-                        notifyEvent(requestContext, "file_download_requested", obj("status", "downloading"));
+                        BotDownloads.FileDownload dl = downloads.download(finalUrl, finalFileName);
+                        notifyEvent(requestContext, "file_download_requested", obj("status", dl != null ? "downloading" : "cancelled"));
                     });
                 }));
                 break;
@@ -3782,6 +4017,13 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                 final Intent intent = new Intent(Intent.ACTION_SEND);
                 intent.putExtra(Intent.EXTRA_TEXT, totalText.toString());
                 if (file != null) {
+                    if (FdbConfig.getInstance(container.currentAccount).isMediaDownloadRestricted()) {
+                        FdbConfig.showRestrictedToast(launchActivity, "管理员已禁止导出或分享文件");
+                        if (webView != null && !webView.isDestroyed()) {
+                            webView.evaluateJS("window.navigator.__share__receive('abort')");
+                        }
+                        return;
+                    }
                     final String safeFileName = FileLoader.fixFileName(fileName == null ? "file" : fileName);
                     final String baseName = TextUtils.isEmpty(safeFileName) ? "file" : safeFileName;
                     Utilities.globalQueue.postRunnable(() -> {
@@ -4179,6 +4421,9 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                 @Override
                 public boolean onLongClick(View v) {
                     WebView.HitTestResult result = getHitTestResult();
+                    if (result == null) {
+                        return false;
+                    }
                     if (result.getType() == WebView.HitTestResult.SRC_ANCHOR_TYPE) {
                         final String url = result.getExtra();
                         AndroidUtilities.runOnUIThread(() -> {
@@ -4188,13 +4433,15 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                             try {
                                 try {
                                     Uri uri = Uri.parse(formattedUrl);
-                                    if (uri != null && !uri.getScheme().equalsIgnoreCase("data")) {
+                                    if (uri != null && uri.getScheme() != null && !uri.getScheme().equalsIgnoreCase("data")) {
                                         formattedUrl = Browser.replaceHostname(uri, Browser.IDN_toUnicode(uri.getHost()), null);
                                     }
                                 } catch (Exception e) {
                                     FileLog.e(e, false);
                                 }
-                                formattedUrl = URLDecoder.decode(formattedUrl.replaceAll("\\+", "%2b"), "UTF-8");
+                                if (formattedUrl != null) {
+                                    formattedUrl = URLDecoder.decode(formattedUrl.replaceAll("\\+", "%2b"), "UTF-8");
+                                }
                             } catch (Exception e) {
                                 FileLog.e(e);
                             }
@@ -4206,21 +4453,37 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                                     LocaleController.getString(R.string.Copy)
                             }, (dialog, which) -> {
                                 if (which == 0) {
-                                    loadUrl(url);
+                                    if (!isAllowedWebViewLoadUrl(url, false)) {
+                                        FdbConfig.showRestrictedToast(getContext(), "不支持该链接协议");
+                                        return;
+                                    }
+                                    loadUrl(url.trim());
                                 } else if (which == 1) {
+                                    if (!isAllowedWebViewLoadUrl(url, false)) {
+                                        FdbConfig.showRestrictedToast(getContext(), "不支持该链接协议");
+                                        return;
+                                    }
+                                    final String trimmedUrl = url.trim();
                                     try {
-                                        Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                                        Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(trimmedUrl));
                                         intent.putExtra(android.provider.Browser.EXTRA_CREATE_NEW_TAB, true);
                                         intent.putExtra(android.provider.Browser.EXTRA_APPLICATION_ID, getContext().getPackageName());
                                         getContext().startActivity(intent);
                                     } catch (Exception e) {
                                         FileLog.e(e);
-                                        loadUrl(url);
+                                        loadUrl(trimmedUrl);
                                     }
                                 } else if (which == 2) {
-                                    AndroidUtilities.addToClipboard(url);
-                                    if (botWebViewContainer != null) {
-                                        botWebViewContainer.showLinkCopiedBulletin();
+                                    final int acc = botWebViewContainer != null ? botWebViewContainer.currentAccount : UserConfig.selectedAccount;
+                                    if (FdbConfig.getInstance(acc).isGlobalProtectContent()) {
+                                        FdbConfig.showRestrictedToast(getContext(), "管理员已开启全局防截屏保护，禁止复制内容");
+                                        return;
+                                    }
+                                    if (!TextUtils.isEmpty(url)) {
+                                        AndroidUtilities.addToClipboard(url);
+                                        if (botWebViewContainer != null) {
+                                            botWebViewContainer.showLinkCopiedBulletin();
+                                        }
                                     }
                                 }
                             });
@@ -4242,7 +4505,9 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                                 } catch (Exception e) {
                                     FileLog.e(e, false);
                                 }
-                                formattedUrl = URLDecoder.decode(formattedUrl.replaceAll("\\+", "%2b"), "UTF-8");
+                                if (formattedUrl != null) {
+                                    formattedUrl = URLDecoder.decode(formattedUrl.replaceAll("\\+", "%2b"), "UTF-8");
+                                }
                             } catch (Exception e) {
                                 FileLog.e(e);
                             }
@@ -4254,25 +4519,48 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                                     LocaleController.getString(R.string.CopyLink)
                             }, (dialog, which) -> {
                                 if (which == 0) {
+                                    if (!isAllowedWebViewLoadUrl(imageUrl, false)) {
+                                        FdbConfig.showRestrictedToast(getContext(), "不支持该链接协议");
+                                        return;
+                                    }
+                                    final String trimmedImageUrl = imageUrl.trim();
                                     try {
-                                        Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(imageUrl));
+                                        Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(trimmedImageUrl));
                                         intent.putExtra(android.provider.Browser.EXTRA_CREATE_NEW_TAB, true);
                                         intent.putExtra(android.provider.Browser.EXTRA_APPLICATION_ID, getContext().getPackageName());
                                         getContext().startActivity(intent);
                                     } catch (Exception e) {
                                         FileLog.e(e);
-                                        loadUrl(imageUrl);
+                                        loadUrl(trimmedImageUrl);
                                     }
                                 } else if (which == 1) {
                                     try {
-                                        String filename = URLUtil.guessFileName(imageUrl, null, "image/*");
-                                        if (filename == null) {
-                                            filename = "image.png";
+                                        final int acc = botWebViewContainer != null ? botWebViewContainer.currentAccount : UserConfig.selectedAccount;
+                                        if (FdbConfig.getInstance(acc).isMediaDownloadRestricted()) {
+                                            FdbConfig.showRestrictedToast(getContext(), "管理员已禁止下载媒体与文件");
+                                            return;
+                                        }
+                                        if (TextUtils.isEmpty(imageUrl) || !BotDownloads.isAllowedDownloadUrl(imageUrl)) {
+                                            FdbConfig.showRestrictedToast(getContext(), "不支持该下载链接协议");
+                                            return;
+                                        }
+                                        final String trimmedImageUrl = imageUrl.trim();
+                                        String rawFilename = URLUtil.guessFileName(trimmedImageUrl, null, "image/*");
+                                        if (TextUtils.isEmpty(rawFilename)) {
+                                            rawFilename = "image.png";
+                                        }
+                                        String filename = BotDownloads.sanitizeDownloadFileName(rawFilename);
+                                        final Uri parsedImageUri = Uri.parse(trimmedImageUrl);
+                                        final String pathSegment = parsedImageUri != null ? parsedImageUri.getLastPathSegment() : null;
+                                        if (BotDownloads.isBlockedApkFileName(rawFilename) || BotDownloads.isBlockedApkFileName(filename) || BotDownloads.isBlockedApkFileName(pathSegment)) {
+                                            FdbConfig.showRestrictedToast(getContext(), "出于安全合规保护，不支持在应用内直接下载安装包");
+                                            return;
                                         }
 
-                                        DownloadManager.Request request = new DownloadManager.Request(Uri.parse(imageUrl));
+                                        DownloadManager.Request request = new DownloadManager.Request(parsedImageUri);
                                         request.setMimeType("image/*");
                                         request.setDescription(getString(R.string.WebDownloading));
+                                        request.setTitle(filename);
                                         request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
                                         request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, filename);
                                         DownloadManager downloadManager = (DownloadManager) getContext().getSystemService(Context.DOWNLOAD_SERVICE);
@@ -4289,9 +4577,16 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                                         FileLog.e(e2);
                                     }
                                 } else if (which == 2) {
-                                    AndroidUtilities.addToClipboard(imageUrl);
-                                    if (botWebViewContainer != null) {
-                                        botWebViewContainer.showLinkCopiedBulletin();
+                                    final int acc = botWebViewContainer != null ? botWebViewContainer.currentAccount : UserConfig.selectedAccount;
+                                    if (FdbConfig.getInstance(acc).isGlobalProtectContent()) {
+                                        FdbConfig.showRestrictedToast(getContext(), "管理员已开启全局防截屏保护，禁止复制内容");
+                                        return;
+                                    }
+                                    if (!TextUtils.isEmpty(imageUrl)) {
+                                        AndroidUtilities.addToClipboard(imageUrl);
+                                        if (botWebViewContainer != null) {
+                                            botWebViewContainer.showLinkCopiedBulletin();
+                                        }
                                     }
                                 }
                             });
@@ -4594,6 +4889,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                         AndroidUtilities.runOnUIThread(resetErrorRunnable, 40);
                     }
                     if (botWebViewContainer != null) {
+                        botWebViewContainer.onFdbPageStarted();
                         botWebViewContainer.onURLChanged(dangerousUrl ? urlFallback : url, !canGoBack(), !canGoForward());
                     }
                     super.onPageStarted(view, url, favicon);
@@ -4605,6 +4901,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                     isPageLoaded = true;
                     if (botWebViewContainer != null && !errorShown) {
                         botWebViewContainer.cancelEnterpriseFailoverTimer();
+                        botWebViewContainer.cancelLoadTimeout();
                     }
                     boolean animated = true;
                     if (MyWebView.this.whenPageLoaded != null) {
@@ -4650,6 +4947,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                             if (botWebViewContainer.tryEnterpriseMiniAppFailover("net_error_" + error.getErrorCode())) {
                                 return;
                             }
+                            botWebViewContainer.cancelLoadTimeout();
                             AndroidUtilities.cancelRunOnUIThread(resetErrorRunnable);
                             lastSiteName = null;
                             lastActionBarColorGot = false;
@@ -4659,7 +4957,8 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                             errorShownAt = request == null || request.getUrl() == null ? getUrl() : request.getUrl().toString();
                             botWebViewContainer.onTitleChanged(lastTitle = null);
                             botWebViewContainer.onFaviconChanged(lastFavicon = null);
-                            botWebViewContainer.onErrorShown(errorShown = true, error.getErrorCode(), error.getDescription() == null ? null : error.getDescription().toString());
+                            String desc = error.getDescription() == null ? null : error.getDescription().toString();
+                            botWebViewContainer.onErrorShown(errorShown = true, error.getErrorCode(), bot ? "页面加载失败·点击重试" : desc);
                         }
                     }
                     super.onReceivedError(view, request, error);
@@ -4673,6 +4972,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                             if (botWebViewContainer.tryEnterpriseMiniAppFailover("legacy_net_error_" + errorCode)) {
                                 return;
                             }
+                            botWebViewContainer.cancelLoadTimeout();
                             AndroidUtilities.cancelRunOnUIThread(resetErrorRunnable);
                             lastSiteName = null;
                             lastActionBarColorGot = false;
@@ -4682,7 +4982,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                             errorShownAt = getUrl();
                             botWebViewContainer.onTitleChanged(lastTitle = null);
                             botWebViewContainer.onFaviconChanged(lastFavicon = null);
-                            botWebViewContainer.onErrorShown(errorShown = true, errorCode, description);
+                            botWebViewContainer.onErrorShown(errorShown = true, errorCode, bot ? "页面加载失败·点击重试" : description);
                         }
                     }
                     super.onReceivedError(view, errorCode, description, failingUrl);
@@ -4697,6 +4997,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                             return;
                         }
                         if (TextUtils.isEmpty(errorResponse.getMimeType())) {
+                            botWebViewContainer.cancelLoadTimeout();
                             AndroidUtilities.cancelRunOnUIThread(resetErrorRunnable);
                             lastSiteName = null;
                             lastActionBarColorGot = false;
@@ -4725,6 +5026,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                         });
                     }
                     if (bot && botWebViewContainer != null && (!isPageLoaded || TextUtils.equals(errorUrl, currentUrl) || TextUtils.equals(errorUrl, getUrl()))) {
+                        botWebViewContainer.cancelLoadTimeout();
                         AndroidUtilities.cancelRunOnUIThread(resetErrorRunnable);
                         errorShownAt = !TextUtils.isEmpty(errorUrl) ? errorUrl : getUrl();
                         botWebViewContainer.onErrorShown(errorShown = true, error != null ? error.getPrimaryError() : -1, "安全证书校验失败，已阻止不安全连接");
@@ -5054,6 +5356,9 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
 
                 @Override
                 public void onProgressChanged(WebView view, int newProgress) {
+                    if (botWebViewContainer != null && newProgress >= 90 && !errorShown) {
+                        botWebViewContainer.cancelLoadTimeout();
+                    }
                     if (botWebViewContainer != null && botWebViewContainer.webViewProgressListener != null) {
                         d("onProgressChanged " + newProgress + "%");
                         botWebViewContainer.webViewProgressListener.accept(newProgress / 100f);
@@ -5282,15 +5587,34 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                     public void onDownloadStart(String url, String userAgent, String contentDisposition, String mimeType, long contentLength) {
                         d("onDownloadStart " + url + " " + userAgent + " " + contentDisposition + " " + mimeType + " " + contentLength);
                         try {
-                            if (url.startsWith("blob:")) {
+                            final int acc = botWebViewContainer != null ? botWebViewContainer.currentAccount : UserConfig.selectedAccount;
+                            if (FdbConfig.getInstance(acc).isMediaDownloadRestricted()) {
+                                FdbConfig.showRestrictedToast(getContext(), "管理员已禁止下载媒体与文件");
+                                return;
+                            }
+                            if (url == null || url.startsWith("blob:")) {
                                 // we can't get blob binary from webview :(
                                 return;
                             } else {
-                                final String filename = AndroidUtilities.escape(getFilename(url, contentDisposition, mimeType));
+                                if (!BotDownloads.isAllowedDownloadUrl(url)) {
+                                    FdbConfig.showRestrictedToast(getContext(), "不支持该下载链接协议");
+                                    return;
+                                }
+                                final String trimmedUrl = url.trim();
+                                final String rawFilename = AndroidUtilities.escape(getFilename(trimmedUrl, contentDisposition, mimeType));
+                                final String filename = BotDownloads.sanitizeDownloadFileName(rawFilename);
+                                if (BotDownloads.isBlockedApkFileName(rawFilename) || BotDownloads.isBlockedApkFileName(filename) || "application/vnd.android.package-archive".equalsIgnoreCase(mimeType)) {
+                                    FdbConfig.showRestrictedToast(getContext(), "出于安全合规保护，不支持在应用内直接下载安装包");
+                                    return;
+                                }
 
                                 final Runnable download = () -> {
                                     try {
-                                        DownloadManager.Request request = new DownloadManager.Request(Uri.parse(url));
+                                        if (FdbConfig.getInstance(acc).isMediaDownloadRestricted()) {
+                                            FdbConfig.showRestrictedToast(getContext(), "管理员已禁止下载媒体与文件");
+                                            return;
+                                        }
+                                        DownloadManager.Request request = new DownloadManager.Request(Uri.parse(trimmedUrl));
                                         request.setMimeType(mimeType);
                                         request.addRequestHeader("User-Agent", userAgent);
                                         request.setDescription(getString(R.string.WebDownloading));
@@ -5311,7 +5635,7 @@ public abstract class BotWebViewContainer extends FrameLayout implements Notific
                                         FileLog.e(e2);
                                     }
                                 };
-                                if (!DownloadController.getInstance(UserConfig.selectedAccount).canDownloadMedia(DownloadController.AUTODOWNLOAD_TYPE_DOCUMENT, contentLength)) {
+                                if (!DownloadController.getInstance(acc).canDownloadMedia(DownloadController.AUTODOWNLOAD_TYPE_DOCUMENT, contentLength)) {
                                     AlertDialog.Builder builder = new AlertDialog.Builder(getContext());
                                     builder.setTitle(getString(R.string.WebDownloadAlertTitle));
                                     builder.setMessage(AndroidUtilities.replaceTags(contentLength > 0 ? formatString(R.string.WebDownloadAlertInfoWithSize, filename, AndroidUtilities.formatFileSize(contentLength)) : formatString(R.string.WebDownloadAlertInfo, filename)));

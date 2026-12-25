@@ -251,16 +251,22 @@ public class StickerEmojiCell extends FrameLayout implements NotificationCenter.
                     imageView.setImage(ImageLocation.getForDocument(document), imageFilter, null, null, parentObject, 1);
                 }
             } else {
-                if (svgThumb != null) {
-                    if (thumb != null) {
-                        imageView.setImage(ImageLocation.getForDocument(thumb, document), imageFilter, svgThumb, "webp", parentObject, 1);
+                ImageLocation docLocation = ImageLocation.getForDocument(document);
+                ImageLocation thumbLocation = thumb != null ? ImageLocation.getForDocument(thumb, document) : null;
+                boolean isStaticSticker = !MessageObject.isAnimatedStickerDocument(document, true)
+                        && !MessageObject.isVideoStickerDocument(document);
+                if (isStaticSticker) {
+                    if (thumbLocation != null) {
+                        imageView.setImage(docLocation, imageFilter, thumbLocation, imageFilter, null, null, svgThumb, 0, "webp", parentObject, 1);
                     } else {
-                        imageView.setImage(ImageLocation.getForDocument(document), imageFilter, svgThumb, "webp", parentObject, 1);
+                        imageView.setImage(docLocation, imageFilter, svgThumb, "webp", parentObject, 1);
                     }
-                } else if (thumb != null) {
-                    imageView.setImage(ImageLocation.getForDocument(thumb, document), imageFilter, null, "webp", parentObject, 1);
                 } else {
-                    imageView.setImage(ImageLocation.getForDocument(document), imageFilter, null, "webp", parentObject, 1);
+                    if (thumbLocation != null) {
+                        imageView.setImage(thumbLocation, imageFilter, svgThumb, "webp", parentObject, 1);
+                    } else {
+                        imageView.setImage(docLocation, imageFilter, svgThumb, "webp", parentObject, 1);
+                    }
                 }
             }
 

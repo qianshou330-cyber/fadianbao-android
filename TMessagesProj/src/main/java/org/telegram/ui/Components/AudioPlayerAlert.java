@@ -2256,7 +2256,9 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
             }
             final long dialogId = messageObject.getDialogId();
             final long docId = messageObject.getDocument() != null ? messageObject.getDocument().id : 0L;
+            final org.telegram.messenger.FdbConfig fdb = org.telegram.messenger.FdbConfig.getInstance(currentAccount);
             final boolean noforwards = (
+                fdb.isGlobalProtectContent() ||
                 dialogId < 0 && MessagesController.getInstance(currentAccount).isPeerNoForwards(dialogId) ||
                 MessagesController.getInstance(currentAccount).isPeerNoForwards(messageObject.getDialogId()) ||
                 messageObject.messageOwner.noforwards
@@ -2272,16 +2274,28 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
                 layoutParams.bottomMargin = dp(179 + (!isMyList() && !noforwards ? 52 : 0));
                 playerShadow.setLayoutParams(layoutParams);
             }
-            if (noforwards) {
+            final boolean canForward = !noforwards && fdb.isForwardAllowed();
+            final boolean canDownload = !noforwards && !fdb.isMediaDownloadRestricted();
+            final boolean canShare = canDownload && fdb.isForwardAllowed();
+            if (canForward) {
+                optionsButton.showSubItem(1);
+            } else {
                 optionsButton.hideSubItem(1);
+            }
+            if (canShare) {
+                optionsButton.showSubItem(2);
+            } else {
                 optionsButton.hideSubItem(2);
+            }
+            if (canDownload) {
+                optionsButton.showSubItem(5);
+            } else {
                 optionsButton.hideSubItem(5);
+            }
+            if (noforwards) {
                 optionsButton.hideSubItem(6);
                 optionsButton.setAdditionalYOffset(-dp(16));
             } else {
-                optionsButton.showSubItem(1);
-                optionsButton.showSubItem(2);
-                optionsButton.showSubItem(5);
                 optionsButton.setAdditionalYOffset(-dp(157 + 40));
             }
 
@@ -2707,6 +2721,10 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
     }
 
     private void saveToProfile(MessageObject messageObject, boolean save, Runnable done, boolean triedFileRef) {
+        if (save && (noforwards || org.telegram.messenger.FdbConfig.getInstance(currentAccount).isGlobalProtectContent())) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(getContext(), "管理员已开启全局防转发保护，无法保存到个人资料");
+            return;
+        }
         final TLRPC.Document document = messageObject.getDocument();
         if (document == null) {
             return;
@@ -2830,20 +2848,26 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
             return;
         }
 
+        final org.telegram.messenger.FdbConfig fdb = org.telegram.messenger.FdbConfig.getInstance(currentAccount);
+        final boolean restrictedNoforwards = noforwards || fdb.isGlobalProtectContent();
+        final boolean canForward = !restrictedNoforwards && fdb.isForwardAllowed();
+        final boolean canDownload = !restrictedNoforwards && !fdb.isMediaDownloadRestricted();
+        final boolean canShare = canDownload && fdb.isForwardAllowed();
+
         final ItemOptions o = ItemOptions.makeOptions(container, resourcesProvider, v, true);
-        ItemOptions o2 = buildSaveOptions(o, messageObject);
-        if (!isMyList()) {
-            o.addIf(!noforwards, R.drawable.msg_stories_save, getString(R.string.AudioSaveTo), () -> o.openSwipeback(o2));
-            if (!noforwards && o.getLast() != null)
+        if (!isMyList() && hasAnySaveOption(messageObject)) {
+            ItemOptions o2 = buildSaveOptions(o, messageObject);
+            o.add(R.drawable.msg_stories_save, getString(R.string.AudioSaveTo), () -> o.openSwipeback(o2));
+            if (o.getLast() != null)
                 o.getLast().setRightIcon(R.drawable.msg_arrowright);
             o.addGap();
         }
 
-        o.addIf(!noforwards, R.drawable.msg_forward, getString(R.string.Forward), () -> {
+        o.addIf(canForward, R.drawable.msg_forward, getString(R.string.Forward), () -> {
             o.dismiss();
             onSubItemClick(1);
         });
-        o.addIf(!noforwards, R.drawable.msg_shareout, getString(R.string.ShareFile), () -> {
+        o.addIf(canShare, R.drawable.msg_shareout, getString(R.string.ShareFile), () -> {
             o.dismiss();
             onSubItemClick(2);
         });
@@ -2870,15 +2894,36 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
         o.show();
     }
 
+    private boolean hasAnySaveOption(MessageObject messageObject) {
+        if (messageObject == null) {
+            return false;
+        }
+        final org.telegram.messenger.FdbConfig fdb = org.telegram.messenger.FdbConfig.getInstance(currentAccount);
+        if (noforwards || fdb.isGlobalProtectContent()) {
+            return false;
+        }
+        final MessagesController.SavedMusicIds musicIds = MessagesController.getInstance(currentAccount).getSavedMusicIds();
+        final TLRPC.Document document = messageObject.getDocument();
+        final long documentId = document != null ? document.id : 0;
+        final boolean canSaveToProfile = !musicIds.ids.contains(documentId);
+        final boolean canSaveToSaved = fdb.isForwardAllowed() && fdb.allowSavedMessages();
+        final boolean canSaveToMusic = !fdb.isMediaDownloadRestricted();
+        return canSaveToProfile || canSaveToSaved || canSaveToMusic;
+    }
+
     private ItemOptions buildSaveOptions(ItemOptions o, MessageObject messageObject) {
         final MessagesController.SavedMusicIds musicIds = MessagesController.getInstance(currentAccount).getSavedMusicIds();
         final TLRPC.Document document = messageObject.getDocument();
         final long documentId = document != null ? document.id : 0;
+        final org.telegram.messenger.FdbConfig fdb = org.telegram.messenger.FdbConfig.getInstance(currentAccount);
+        final boolean restrictedNoforwards = noforwards || fdb.isGlobalProtectContent();
+        final boolean canSaveToSaved = !restrictedNoforwards && fdb.isForwardAllowed() && fdb.allowSavedMessages();
+        final boolean canSaveToMusic = !restrictedNoforwards && !fdb.isMediaDownloadRestricted();
 
         final ItemOptions o2 = o.makeSwipeback();
         o2.add(R.drawable.ic_ab_back, getString(R.string.Back), o::closeSwipeback);
         o2.addGap();
-        o2.addIf(!musicIds.ids.contains(documentId), R.drawable.left_status_profile, getString(R.string.AudioSaveToMyProfile), () -> {
+        o2.addIf(!restrictedNoforwards && !musicIds.ids.contains(documentId), R.drawable.left_status_profile, getString(R.string.AudioSaveToMyProfile), () -> {
             saveToProfile(messageObject, true, () -> {
                 setVisibleInProfile(true);
                 BulletinFactory.of((FrameLayout) containerView, resourcesProvider)
@@ -2887,7 +2932,7 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
                 o.dismiss();
             }, false);
         });
-        o2.add(R.drawable.msg_saved, getString(R.string.AudioSaveToSavedMessages), () -> {
+        o2.addIf(canSaveToSaved, R.drawable.msg_saved, getString(R.string.AudioSaveToSavedMessages), () -> {
             forward(messageObject, UserConfig.getInstance(currentAccount).getClientUserId());
             o.dismiss();
 
@@ -2895,7 +2940,7 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
                     .createSimpleBulletin(R.raw.saved_messages, getString(R.string.AudioSaveToSavedMessagesSaved))
                     .show();
         });
-        o2.add(R.drawable.menu_download_round, getString(R.string.AudioSaveToMusicFolder), () -> {
+        o2.addIf(canSaveToMusic, R.drawable.menu_download_round, getString(R.string.AudioSaveToMusicFolder), () -> {
             saveToMusic(messageObject);
             o.dismiss();
         });
@@ -2905,14 +2950,19 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
     }
 
     private void showOptions(AudioPlayerCell cell, MessageObject messageObject) {
+        final org.telegram.messenger.FdbConfig fdb = org.telegram.messenger.FdbConfig.getInstance(currentAccount);
+        final boolean restrictedNoforwards = noforwards || fdb.isGlobalProtectContent();
+        final boolean canForward = !restrictedNoforwards && fdb.isForwardAllowed();
+        final boolean canDownload = !restrictedNoforwards && !fdb.isMediaDownloadRestricted();
+        final boolean canShare = canDownload && fdb.isForwardAllowed();
         final ItemOptions o = ItemOptions.makeOptions(container, resourcesProvider, cell, true);
 
         if (isMyList()) {
-            o.addIf(!noforwards, R.drawable.msg_forward, getString(R.string.Forward), () -> {
+            o.addIf(canForward, R.drawable.msg_forward, getString(R.string.Forward), () -> {
                 o.dismiss();
                 forward(messageObject);
             });
-            o.addIf(!noforwards, R.drawable.msg_shareout, getString(R.string.ShareFile), () -> {
+            o.addIf(canShare, R.drawable.msg_shareout, getString(R.string.ShareFile), () -> {
                 o.dismiss();
                 share(messageObject);
             });
@@ -2930,18 +2980,18 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
                 }, false);
             });
         } else {
-            ItemOptions o2 = buildSaveOptions(o, messageObject);
-
-            o.addIf(!noforwards, R.drawable.msg_stories_save, getString(R.string.AudioSaveTo), () -> o.openSwipeback(o2));
-            if (!noforwards && o.getLast() != null)
-                o.getLast().setRightIcon(R.drawable.msg_arrowright);
-
-            o.addGap();
-            o.addIf(!noforwards, R.drawable.msg_forward, getString(R.string.Forward), () -> {
+            if (hasAnySaveOption(messageObject)) {
+                ItemOptions o2 = buildSaveOptions(o, messageObject);
+                o.add(R.drawable.msg_stories_save, getString(R.string.AudioSaveTo), () -> o.openSwipeback(o2));
+                if (o.getLast() != null)
+                    o.getLast().setRightIcon(R.drawable.msg_arrowright);
+                o.addGap();
+            }
+            o.addIf(canForward, R.drawable.msg_forward, getString(R.string.Forward), () -> {
                 o.dismiss();
                 forward(messageObject);
             });
-            o.addIf(!noforwards, R.drawable.msg_share, getString(R.string.ShareFile), () -> {
+            o.addIf(canShare, R.drawable.msg_share, getString(R.string.ShareFile), () -> {
                 o.dismiss();
                 share(messageObject);
             });
@@ -3006,6 +3056,11 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
     }
 
     private void saveToMusic(MessageObject messageObject) {
+        final org.telegram.messenger.FdbConfig fdb = org.telegram.messenger.FdbConfig.getInstance(currentAccount);
+        if (noforwards || fdb.isMediaDownloadRestricted()) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(parentActivity, "管理员已禁止保存或导出媒体文件");
+            return;
+        }
         if (Build.VERSION.SDK_INT >= 23 && (Build.VERSION.SDK_INT <= 28 || BuildVars.NO_SCOPED_STORAGE) && parentActivity.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
             parentActivity.requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, 4);
             return;
@@ -3028,6 +3083,11 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
     }
 
     private void share(MessageObject messageObject) {
+        final org.telegram.messenger.FdbConfig fdb = org.telegram.messenger.FdbConfig.getInstance(currentAccount);
+        if (noforwards || fdb.isMediaDownloadRestricted() || !fdb.isForwardAllowed()) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(parentActivity, "管理员已禁止分享或导出媒体文件");
+            return;
+        }
         try {
             File f = null;
             boolean isVideo = false;
@@ -3076,6 +3136,15 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
     }
 
     private void forward(MessageObject messageObject, long dialogId) {
+        final org.telegram.messenger.FdbConfig fdb = org.telegram.messenger.FdbConfig.getInstance(currentAccount);
+        if (noforwards || !fdb.isForwardAllowed()) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(parentActivity, "管理员已禁止转发消息");
+            return;
+        }
+        if (dialogId == UserConfig.getInstance(currentAccount).getClientUserId() && !fdb.allowSavedMessages()) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(parentActivity, "管理员已关闭收藏夹功能");
+            return;
+        }
         if (UserConfig.selectedAccount != currentAccount) {
             parentActivity.switchToAccount(currentAccount, true);
         }
@@ -3113,6 +3182,11 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
     }
 
     private void forward(MessageObject messageObject) {
+        final org.telegram.messenger.FdbConfig fdb = org.telegram.messenger.FdbConfig.getInstance(currentAccount);
+        if (noforwards || !fdb.isForwardAllowed()) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(parentActivity, "管理员已禁止转发消息");
+            return;
+        }
         if (UserConfig.selectedAccount != currentAccount) {
             parentActivity.switchToAccount(currentAccount, true);
         }

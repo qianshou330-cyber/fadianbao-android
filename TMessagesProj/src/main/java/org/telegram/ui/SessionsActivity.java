@@ -1445,6 +1445,10 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
 
     @Override
     public void onInsets(int left, int top, int right, int bottom) {
+        if (listView != null) {
+            listView.setClipToPadding(false);
+            listView.setPadding(0, 0, 0, bottom);
+        }
         if (undoView != null) {
             undoView.setTranslationY(-bottom);
         }

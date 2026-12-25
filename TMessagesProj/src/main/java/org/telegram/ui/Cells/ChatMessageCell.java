@@ -5235,6 +5235,14 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                     durationLayout = new StaticLayout(timeString, Theme.chat_audioTimePaint, timeWidth, Layout.Alignment.ALIGN_NORMAL, 1.0f, 0.0f, false);
                 }
             }
+            if (documentAttachType == DOCUMENT_ATTACH_TYPE_AUDIO || documentAttachType == DOCUMENT_ATTACH_TYPE_MUSIC) {
+                boolean isPlayingNow = MediaController.getInstance().isPlayingMessage(currentMessageObject) && !MediaController.getInstance().isMessagePaused();
+                if (!isPlayingNow && buttonState == 1) {
+                    buttonState = 0;
+                    radialProgress.setIcon(getIconForCurrentState(), false, false);
+                    needInvalidate = true;
+                }
+            }
             if (needInvalidate) {
                 invalidate();
             }
@@ -6153,6 +6161,12 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                 animatedEmojiDescriptionStack = AnimatedEmojiSpan.update(AnimatedEmojiDrawable.CACHE_TYPE_MESSAGES, this, false, animatedEmojiDescriptionStack, descriptionLayout);
                 updateAnimatedEmojis();
             } else {
+                if (documentAttachType == DOCUMENT_ATTACH_TYPE_AUDIO || documentAttachType == DOCUMENT_ATTACH_TYPE_MUSIC) {
+                    if (buttonState == 1 && (currentMessageObject == null || !MediaController.getInstance().isPlayingMessage(currentMessageObject) || MediaController.getInstance().isMessagePaused())) {
+                        buttonState = 0;
+                    }
+                    radialProgress.setIcon(getIconForCurrentState(), false, false);
+                }
                 radialProgress.onDetachedFromWindow();
                 videoRadialProgress.onDetachedFromWindow();
                 if (poll != null && poll.recentVotersDrawable != null) {
@@ -10573,6 +10587,10 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             transcribeButton.setLock(TranscribeButton.showTranscribeLock(currentMessageObject), !messageIdChanged);
         }
         updateWaveform();
+        if (messageIdChanged && (documentAttachType == DOCUMENT_ATTACH_TYPE_AUDIO || documentAttachType == DOCUMENT_ATTACH_TYPE_MUSIC)) {
+            buttonState = -1;
+            radialProgress.setIcon(MediaActionDrawable.ICON_NONE, false, false);
+        }
         updateButtonState(false, !messageIdChanged && !messageObject.cancelEditing, true);
 
         if (!currentMessageObject.loadingCancelled && buttonState == 2 && documentAttachType == DOCUMENT_ATTACH_TYPE_AUDIO && DownloadController.getInstance(currentAccount).canDownloadMedia(messageObject)) {

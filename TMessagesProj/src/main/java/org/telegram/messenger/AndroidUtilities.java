@@ -1904,6 +1904,130 @@ public class AndroidUtilities {
         }
     }
 
+    private static final double CHINA_GEO_PI = 3.1415926535897932384626;
+    private static final double CHINA_GEO_A = 6378245.0;
+    private static final double CHINA_GEO_EE = 0.00669342162296594323;
+    private static final double CHINA_GEO_X_PI = CHINA_GEO_PI * 3000.0 / 180.0;
+
+    private static final String PKG_AMAP = "com.autonavi.minimap";
+    private static final String PKG_BAIDU_MAP = "com.baidu.BaiduMap";
+    private static final String PKG_TENCENT_MAP = "com.tencent.map";
+
+    // Accurate offline Mainland China + Hainan Island geofence polygons (lat, lng)
+    // Excludes Taiwan, Hong Kong, Macau, Singapore, Seoul, Osaka, Tokyo, Bangkok, Hanoi, Manila, New Delhi, etc.
+    private static final double[][] CHINA_MAINLAND_POLYGON = new double[][]{
+            {53.56, 123.27}, {53.10, 125.50}, {51.50, 126.90}, {49.50, 127.80},
+            {47.70, 130.80}, {48.40, 134.80}, {45.30, 133.10}, {45.00, 131.90},
+            {42.42, 130.65}, {42.90, 129.80}, {41.99, 128.08}, {41.40, 128.20},
+            {41.40, 126.20}, {40.10, 124.40}, {39.80, 124.15}, {38.65, 121.55},
+            {38.65, 120.95}, {40.00, 120.00}, {38.90, 117.75}, {37.80, 119.20},
+            {37.50, 122.75}, {36.75, 122.50}, {35.90, 120.60}, {35.00, 119.50},
+            {34.50, 120.30}, {32.00, 122.10}, {31.25, 122.35}, {30.00, 122.60},
+            {28.50, 121.95}, {27.10, 120.80}, {25.95, 119.95}, {24.40, 118.45},
+            {23.30, 117.20}, {22.60, 115.60}, {22.45, 114.65}, {22.45, 114.22},
+            {22.50, 113.95}, {22.24, 113.62}, {22.24, 113.45}, {21.70, 112.50},
+            {21.10, 110.65}, {20.20, 110.45}, {20.20, 109.85}, {21.45, 109.60},
+            {21.45, 108.05}, {22.00, 106.70}, {22.85, 106.75}, {22.95, 105.40},
+            {22.50, 103.95}, {22.40, 102.15}, {21.15, 101.65}, {21.55, 100.15},
+            {22.70, 99.10},  {23.90, 97.60},  {25.40, 98.15},  {27.50, 98.60},
+            {28.20, 97.35},  {27.70, 92.00},  {27.95, 89.00},  {27.80, 88.10},
+            {27.95, 86.92},  {28.40, 85.00},  {29.30, 82.50},  {30.20, 81.00},
+            {31.40, 79.00},  {32.60, 78.60},  {34.50, 78.20},  {35.50, 77.80},
+            {35.90, 76.50},  {37.00, 74.90},  {38.50, 73.90},  {39.40, 73.55},
+            {40.20, 74.80},  {41.20, 76.80},  {42.20, 80.20},  {44.90, 79.90},
+            {45.30, 82.50},  {47.10, 82.90},  {48.40, 85.50},  {49.15, 87.30},
+            {47.80, 89.90},  {46.60, 91.00},  {45.00, 93.50},  {42.80, 96.30},
+            {42.00, 101.00}, {42.50, 105.00}, {43.30, 108.00}, {43.80, 111.90},
+            {45.00, 114.50}, {46.70, 119.90}, {47.70, 118.80}, {49.55, 117.40},
+            {50.20, 119.30}, {53.30, 121.00}
+    };
+
+    private static final double[][] CHINA_HAINAN_POLYGON = new double[][]{
+            {20.16, 110.35}, {20.08, 110.95}, {19.65, 111.10}, {18.75, 110.55},
+            {18.12, 109.55}, {18.30, 108.90}, {19.10, 108.55}, {19.95, 109.10},
+            {20.05, 109.65}
+    };
+
+    private static boolean isPointInPolygon(double lat, double lng, double[][] polygon) {
+        boolean inside = false;
+        int n = polygon.length;
+        for (int i = 0, j = n - 1; i < n; j = i++) {
+            double yi = polygon[i][0], xi = polygon[i][1];
+            double yj = polygon[j][0], xj = polygon[j][1];
+            if (((yi > lat) != (yj > lat)) && (lng < (xj - xi) * (lat - yi) / (yj - yi) + xi)) {
+                inside = !inside;
+            }
+        }
+        return inside;
+    }
+
+    public static boolean isOutOfMainlandChina(double lat, double lng) {
+        if (lat < 18.0 || lat > 53.65 || lng < 73.4 || lng > 135.1) {
+            return true;
+        }
+        return !(isPointInPolygon(lat, lng, CHINA_MAINLAND_POLYGON)
+                || isPointInPolygon(lat, lng, CHINA_HAINAN_POLYGON));
+    }
+
+    private static double transformChinaLat(double x, double y) {
+        double ret = -100.0 + 2.0 * x + 3.0 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * Math.sqrt(Math.abs(x));
+        ret += (20.0 * Math.sin(6.0 * x * CHINA_GEO_PI) + 20.0 * Math.sin(2.0 * x * CHINA_GEO_PI)) * 2.0 / 3.0;
+        ret += (20.0 * Math.sin(y * CHINA_GEO_PI) + 40.0 * Math.sin(y / 3.0 * CHINA_GEO_PI)) * 2.0 / 3.0;
+        ret += (160.0 * Math.sin(y / 12.0 * CHINA_GEO_PI) + 320.0 * Math.sin(y * CHINA_GEO_PI / 30.0)) * 2.0 / 3.0;
+        return ret;
+    }
+
+    private static double transformChinaLng(double x, double y) {
+        double ret = 300.0 + x + 2.0 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * Math.sqrt(Math.abs(x));
+        ret += (20.0 * Math.sin(6.0 * x * CHINA_GEO_PI) + 20.0 * Math.sin(2.0 * x * CHINA_GEO_PI)) * 2.0 / 3.0;
+        ret += (20.0 * Math.sin(x * CHINA_GEO_PI) + 40.0 * Math.sin(x / 3.0 * CHINA_GEO_PI)) * 2.0 / 3.0;
+        ret += (150.0 * Math.sin(x / 12.0 * CHINA_GEO_PI) + 300.0 * Math.sin(x / 30.0 * CHINA_GEO_PI)) * 2.0 / 3.0;
+        return ret;
+    }
+
+    public static double[] wgs84ToGcj02(double wgsLat, double wgsLng) {
+        if (isOutOfMainlandChina(wgsLat, wgsLng)) {
+            return new double[]{wgsLat, wgsLng};
+        }
+        double dLat = transformChinaLat(wgsLng - 105.0, wgsLat - 35.0);
+        double dLng = transformChinaLng(wgsLng - 105.0, wgsLat - 35.0);
+        double radLat = wgsLat / 180.0 * CHINA_GEO_PI;
+        double magic = Math.sin(radLat);
+        magic = 1.0 - CHINA_GEO_EE * magic * magic;
+        double sqrtMagic = Math.sqrt(magic);
+        dLat = (dLat * 180.0) / ((CHINA_GEO_A * (1.0 - CHINA_GEO_EE)) / (magic * sqrtMagic) * CHINA_GEO_PI);
+        dLng = (dLng * 180.0) / (CHINA_GEO_A / sqrtMagic * Math.cos(radLat) * CHINA_GEO_PI);
+        return new double[]{wgsLat + dLat, wgsLng + dLng};
+    }
+
+    public static double[] gcj02ToBd09(double gcjLat, double gcjLng) {
+        double z = Math.sqrt(gcjLng * gcjLng + gcjLat * gcjLat) + 0.00002 * Math.sin(gcjLat * CHINA_GEO_X_PI);
+        double theta = Math.atan2(gcjLat, gcjLng) + 0.000003 * Math.cos(gcjLng * CHINA_GEO_X_PI);
+        double bdLng = z * Math.cos(theta) + 0.0065;
+        double bdLat = z * Math.sin(theta) + 0.006;
+        return new double[]{bdLat, bdLng};
+    }
+
+    public static double[] wgs84ToBd09(double wgsLat, double wgsLng) {
+        if (isOutOfMainlandChina(wgsLat, wgsLng)) {
+            return new double[]{wgsLat, wgsLng};
+        }
+        double[] gcj = wgs84ToGcj02(wgsLat, wgsLng);
+        return gcj02ToBd09(gcj[0], gcj[1]);
+    }
+
+    private static boolean isMapPackageInstalled(PackageManager pm, String packageName) {
+        if (pm == null || TextUtils.isEmpty(packageName)) {
+            return false;
+        }
+        try {
+            pm.getPackageInfo(packageName, 0);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     public static boolean openExternalMap(Context context, double lat, double lng, @Nullable String label) {
         if (Double.isNaN(lat) || Double.isNaN(lng) || Double.isInfinite(lat) || Double.isInfinite(lng)
                 || lat < -90.0 || lat > 90.0 || lng < -180.0 || lng > 180.0) {
@@ -1917,13 +2041,83 @@ public class AndroidUtilities {
                 cleanLabel = null;
             }
         }
-        final String uriStr;
+        final String displayLabel = cleanLabel != null ? cleanLabel : "位置";
+        final boolean inChina = !isOutOfMainlandChina(lat, lng);
+        final double[] gcj = inChina ? wgs84ToGcj02(lat, lng) : new double[]{lat, lng};
+        final double geoLat = gcj[0];
+        final double geoLng = gcj[1];
+        final String geoUriStr;
         if (cleanLabel != null) {
-            uriStr = String.format(Locale.US, "geo:%.6f,%.6f?q=%.6f,%.6f(%s)", lat, lng, lat, lng, Uri.encode(cleanLabel));
+            geoUriStr = String.format(Locale.US, "geo:%.6f,%.6f?q=%.6f,%.6f(%s)", geoLat, geoLng, geoLat, geoLng, Uri.encode(cleanLabel));
         } else {
-            uriStr = String.format(Locale.US, "geo:%.6f,%.6f?q=%.6f,%.6f", lat, lng, lat, lng);
+            geoUriStr = String.format(Locale.US, "geo:%.6f,%.6f?q=%.6f,%.6f", geoLat, geoLng, geoLat, geoLng);
         }
-        return launchExternalMapUri(context, uriStr);
+
+        if (!inChina) {
+            return launchExternalMapUri(context, geoUriStr, null);
+        }
+
+        Activity activity = findActivity(context);
+        Context launchCtx = activity != null ? activity : (context != null ? context : ApplicationLoader.applicationContext);
+        if (launchCtx == null) {
+            return false;
+        }
+        PackageManager pm = launchCtx.getPackageManager();
+        final ArrayList<String> optionTitles = new ArrayList<>(4);
+        final ArrayList<String> optionUris = new ArrayList<>(4);
+        final ArrayList<String> optionPackages = new ArrayList<>(4);
+
+        if (isMapPackageInstalled(pm, PKG_AMAP)) {
+            optionTitles.add("高德地图");
+            optionUris.add(String.format(Locale.US,
+                    "androidamap://viewMap?sourceApplication=FaDianBao&poiname=%s&lat=%.6f&lon=%.6f&dev=0",
+                    Uri.encode(displayLabel), gcj[0], gcj[1]));
+            optionPackages.add(PKG_AMAP);
+        }
+        if (isMapPackageInstalled(pm, PKG_BAIDU_MAP)) {
+            double[] bd = gcj02ToBd09(gcj[0], gcj[1]);
+            optionTitles.add("百度地图");
+            optionUris.add(String.format(Locale.US,
+                    "baidumap://map/marker?location=%.6f,%.6f&title=%s&coord_type=bd09ll&src=com.fadianbao.im",
+                    bd[0], bd[1], Uri.encode(displayLabel)));
+            optionPackages.add(PKG_BAIDU_MAP);
+        }
+        if (isMapPackageInstalled(pm, PKG_TENCENT_MAP)) {
+            optionTitles.add("腾讯地图");
+            optionUris.add(String.format(Locale.US,
+                    "qqmap://map/marker?marker=coord:%.6f,%.6f;title:%s&referer=FaDianBao",
+                    gcj[0], gcj[1], Uri.encode(displayLabel)));
+            optionPackages.add(PKG_TENCENT_MAP);
+        }
+
+        if (optionTitles.isEmpty()) {
+            return launchExternalMapUri(launchCtx, geoUriStr, null);
+        }
+
+        optionTitles.add("其他地图应用");
+        optionUris.add(geoUriStr);
+        optionPackages.add(null);
+
+        if (activity != null && !activity.isFinishing()) {
+            AlertDialog.Builder builder = new AlertDialog.Builder(activity);
+            builder.setTitle("选择地图应用");
+            builder.setItems(optionTitles.toArray(new CharSequence[0]), (dialog, which) -> {
+                if (which >= 0 && which < optionUris.size()) {
+                    String uri = optionUris.get(which);
+                    String pkg = optionPackages.get(which);
+                    if (!launchExternalMapUri(activity, uri, pkg) && pkg != null) {
+                        launchExternalMapUri(activity, geoUriStr, null);
+                    }
+                }
+            });
+            builder.setNegativeButton(LocaleController.getString(R.string.Cancel), null);
+            builder.show();
+            return true;
+        }
+        if (launchExternalMapUri(launchCtx, optionUris.get(0), optionPackages.get(0))) {
+            return true;
+        }
+        return launchExternalMapUri(launchCtx, geoUriStr, null);
     }
 
     public static boolean openExternalMap(Context context, @Nullable TLRPC.GeoPoint geo, @Nullable String label) {
@@ -1968,16 +2162,19 @@ public class AndroidUtilities {
             return false;
         }
         String uriStr = "geo:0,0?q=" + Uri.encode(query.trim());
-        return launchExternalMapUri(context, uriStr);
+        return launchExternalMapUri(context, uriStr, null);
     }
 
-    private static boolean launchExternalMapUri(Context context, String uriStr) {
+    private static boolean launchExternalMapUri(Context context, String uriStr, @Nullable String targetPackage) {
         Activity activity = findActivity(context);
         Context launchCtx = activity != null ? activity : (context != null ? context : ApplicationLoader.applicationContext);
         if (launchCtx == null) {
             return false;
         }
         Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(uriStr));
+        if (!TextUtils.isEmpty(targetPackage)) {
+            intent.setPackage(targetPackage);
+        }
         if (activity == null) {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         }
@@ -1986,11 +2183,15 @@ public class AndroidUtilities {
             return true;
         } catch (ActivityNotFoundException e) {
             FileLog.e(e);
-            FdbConfig.showRestrictedToast(launchCtx, getString(R.string.FdbNoMapAppInstalled));
+            if (TextUtils.isEmpty(targetPackage)) {
+                FdbConfig.showRestrictedToast(launchCtx, getString(R.string.FdbNoMapAppInstalled));
+            }
             return false;
         } catch (Exception e) {
             FileLog.e(e);
-            FdbConfig.showRestrictedToast(launchCtx, getString(R.string.FdbNoMapAppInstalled));
+            if (TextUtils.isEmpty(targetPackage)) {
+                FdbConfig.showRestrictedToast(launchCtx, getString(R.string.FdbNoMapAppInstalled));
+            }
             return false;
         }
     }
@@ -4358,8 +4559,57 @@ public class AndroidUtilities {
         return key_hash;
     }
 
+    private static boolean hasBlockedApkExtension(@Nullable String name) {
+        if (name == null || name.isEmpty()) {
+            return false;
+        }
+        StringBuilder sb = new StringBuilder(name.length());
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            if (c <= 0x1F || c == 0x7F
+                    || c == '\u200B' || c == '\u200C' || c == '\u200D' || c == '\uFEFF'
+                    || Character.getType(c) == Character.FORMAT) {
+                continue;
+            }
+            sb.append(c);
+        }
+        int end = sb.length();
+        while (end > 0) {
+            char c = sb.charAt(end - 1);
+            if (c == '.' || Character.isWhitespace(c) || Character.isSpaceChar(c)) {
+                end--;
+            } else {
+                break;
+            }
+        }
+        String normalized = sb.substring(0, end).toLowerCase(Locale.US);
+        return normalized.endsWith(".apk")
+                || normalized.endsWith(".xapk")
+                || normalized.endsWith(".apks")
+                || normalized.endsWith(".apkm");
+    }
+
+    private static boolean isApkDocument(@Nullable String fileName, @Nullable File file, @Nullable String mimeType, @Nullable String realMimeType) {
+        if ("application/vnd.android.package-archive".equalsIgnoreCase(mimeType)
+                || "application/vnd.android.package-archive".equalsIgnoreCase(realMimeType)) {
+            return true;
+        }
+        if (hasBlockedApkExtension(fileName)) {
+            return true;
+        }
+        if (file != null && hasBlockedApkExtension(file.getName())) {
+            return true;
+        }
+        return false;
+    }
+
     public static void openDocument(MessageObject message, Activity activity, BaseFragment parentFragment) {
         if (message == null) {
+            return;
+        }
+        final int acc = UserConfig.isValidAccount(message.currentAccount) ? message.currentAccount : UserConfig.selectedAccount;
+        if (FdbConfig.getInstance(acc).isMediaDownloadRestricted()) {
+            FdbConfig.showRestrictedToast(activity, "管理员已禁止外部打开或导出媒体与文件");
             return;
         }
         TLRPC.Document document = message.getDocument();
@@ -4368,23 +4618,29 @@ public class AndroidUtilities {
         }
         File f = null;
         String fileName = message.messageOwner.media != null ? FileLoader.getAttachFileName(document) : "";
+        String docName = message.getDocumentName();
         if (message.messageOwner.attachPath != null && message.messageOwner.attachPath.length() != 0) {
             f = new File(message.messageOwner.attachPath);
         }
-        if (f == null || f != null && !f.exists()) {
-            f = FileLoader.getInstance(UserConfig.selectedAccount).getPathToMessage(message.messageOwner);
+        if (f == null || !f.exists()) {
+            f = FileLoader.getInstance(acc).getPathToMessage(message.messageOwner);
+        }
+        if (isApkDocument(fileName, f, document.mime_type, null) || isApkDocument(docName, null, null, null)) {
+            FdbConfig.showRestrictedToast(activity, "出于安全合规保护，不支持在应用内直接安装安装包，请前往官网获取更新");
+            return;
         }
         if (f != null && f.exists()) {
-            if (parentFragment != null && f.getName().toLowerCase().endsWith("attheme")) {
+            if (parentFragment != null && f.getName().toLowerCase(Locale.US).endsWith("attheme")) {
                 Theme.ThemeInfo themeInfo = Theme.applyThemeFile(f, message.getDocumentName(), null, true);
                 if (themeInfo != null) {
                     parentFragment.presentFragment(new ThemePreviewActivity(themeInfo));
                 } else {
                     AlertDialog.Builder builder = new AlertDialog.Builder(activity);
                     Map<String, Integer> colorsReplacement = new HashMap<>();
-                    colorsReplacement.put("info1", parentFragment.getThemedColor(Theme.key_dialogTopBackground));
-                    colorsReplacement.put("info2", parentFragment.getThemedColor(Theme.key_dialogTopBackground));
-                    builder.setTopAnimation(R.raw.not_available, AlertsCreator.NEW_DENY_DIALOG_TOP_ICON_SIZE, false, parentFragment.getThemedColor(Theme.key_dialogTopBackground), colorsReplacement);
+                    int topBgColor = parentFragment.getThemedColor(Theme.key_dialogTopBackground);
+                    colorsReplacement.put("info1", topBgColor);
+                    colorsReplacement.put("info2", topBgColor);
+                    builder.setTopAnimation(R.raw.not_available, AlertsCreator.NEW_DENY_DIALOG_TOP_ICON_SIZE, false, topBgColor, colorsReplacement);
                     builder.setTopAnimationIsNew(true);
                     builder.setMessage(getString(R.string.IncorrectTheme));
                     builder.setPositiveButton(getString(R.string.OK), null);
@@ -4399,13 +4655,17 @@ public class AndroidUtilities {
                     int idx = fileName.lastIndexOf('.');
                     if (idx != -1) {
                         String ext = fileName.substring(idx + 1);
-                        realMimeType = myMime.getMimeTypeFromExtension(ext.toLowerCase());
+                        realMimeType = myMime.getMimeTypeFromExtension(ext.toLowerCase(Locale.US));
                         if (realMimeType == null) {
                             realMimeType = document.mime_type;
                             if (realMimeType == null || realMimeType.length() == 0) {
                                 realMimeType = null;
                             }
                         }
+                    }
+                    if (isApkDocument(fileName, f, document.mime_type, realMimeType)) {
+                        FdbConfig.showRestrictedToast(activity, "出于安全合规保护，不支持在应用内直接安装安装包，请前往官网获取更新");
+                        return;
                     }
                     if (Build.VERSION.SDK_INT >= 24) {
                         intent.setDataAndType(FileProvider.getUriForFile(activity, ApplicationLoader.getApplicationId() + ".provider", f), realMimeType != null ? realMimeType : "text/plain");
@@ -4432,12 +4692,15 @@ public class AndroidUtilities {
                     }
                     AlertDialog.Builder builder = new AlertDialog.Builder(activity);
                     Map<String, Integer> colorsReplacement = new HashMap<>();
-                    colorsReplacement.put("info1", parentFragment.getThemedColor(Theme.key_dialogTopBackground));
-                    colorsReplacement.put("info2", parentFragment.getThemedColor(Theme.key_dialogTopBackground));
-                    builder.setTopAnimation(R.raw.not_available, AlertsCreator.NEW_DENY_DIALOG_TOP_ICON_SIZE, false, parentFragment.getThemedColor(Theme.key_dialogTopBackground), colorsReplacement);
+                    int topBgColor = parentFragment != null
+                            ? parentFragment.getThemedColor(Theme.key_dialogTopBackground)
+                            : Theme.getColor(Theme.key_dialogTopBackground);
+                    colorsReplacement.put("info1", topBgColor);
+                    colorsReplacement.put("info2", topBgColor);
+                    builder.setTopAnimation(R.raw.not_available, AlertsCreator.NEW_DENY_DIALOG_TOP_ICON_SIZE, false, topBgColor, colorsReplacement);
                     builder.setTopAnimationIsNew(true);
                     builder.setPositiveButton(getString(R.string.OK), null);
-                    builder.setMessage(LocaleController.formatString("NoHandleAppInstalled", R.string.NoHandleAppInstalled, message.getDocument().mime_type));
+                    builder.setMessage(LocaleController.formatString("NoHandleAppInstalled", R.string.NoHandleAppInstalled, document.mime_type != null ? document.mime_type : ""));
                     if (parentFragment != null) {
                         parentFragment.showDialog(builder.create());
                     } else {
@@ -4449,7 +4712,12 @@ public class AndroidUtilities {
     }
 
     public static boolean openForView(File f, String fileName, String mimeType, final Activity activity, Theme.ResourcesProvider resourcesProvider, boolean restrict) {
-        if (FdbConfig.getInstance(UserConfig.selectedAccount).isMediaDownloadRestricted()) {
+        return openForView(UserConfig.selectedAccount, f, fileName, mimeType, activity, resourcesProvider, restrict);
+    }
+
+    public static boolean openForView(int account, File f, String fileName, String mimeType, final Activity activity, Theme.ResourcesProvider resourcesProvider, boolean restrict) {
+        final int acc = UserConfig.isValidAccount(account) ? account : UserConfig.selectedAccount;
+        if (FdbConfig.getInstance(acc).isMediaDownloadRestricted()) {
             FdbConfig.showRestrictedToast(activity, "管理员已禁止外部打开或导出媒体与文件");
             return true;
         }
@@ -4464,7 +4732,7 @@ public class AndroidUtilities {
                 if (restrict && MessageObject.isV(ext)) {
                     return true;
                 }
-                realMimeType = myMime.getMimeTypeFromExtension(ext.toLowerCase());
+                realMimeType = myMime.getMimeTypeFromExtension(ext.toLowerCase(Locale.US));
                 if (realMimeType == null) {
                     realMimeType = mimeType;
                     if (realMimeType == null || realMimeType.length() == 0) {
@@ -4472,7 +4740,7 @@ public class AndroidUtilities {
                     }
                 }
             }
-            if (realMimeType != null && realMimeType.equals("application/vnd.android.package-archive")) {
+            if (isApkDocument(fileName, f, mimeType, realMimeType)) {
                 if (restrict) return true;
                 try {
                     android.widget.Toast.makeText(activity, "出于安全合规保护，不支持在应用内直接安装安装包，请前往官网获取更新", android.widget.Toast.LENGTH_LONG).show();
@@ -4505,21 +4773,33 @@ public class AndroidUtilities {
     }
 
     public static boolean openForView(MessageObject message, Activity activity, Theme.ResourcesProvider resourcesProvider, boolean restrict) {
+        if (message == null) {
+            return false;
+        }
+        final int acc = UserConfig.isValidAccount(message.currentAccount) ? message.currentAccount : UserConfig.selectedAccount;
         File f = null;
         if (message.messageOwner.attachPath != null && message.messageOwner.attachPath.length() != 0) {
             f = new File(message.messageOwner.attachPath);
         }
         if (f == null || !f.exists()) {
-            f = FileLoader.getInstance(message.currentAccount).getPathToMessage(message.messageOwner);
+            f = FileLoader.getInstance(acc).getPathToMessage(message.messageOwner);
         }
         String mimeType = message.type == MessageObject.TYPE_FILE || message.type == MessageObject.TYPE_TEXT ? message.getMimeType() : null;
-        return openForView(f, message.getFileName(), mimeType, activity, resourcesProvider, restrict);
+        return openForView(acc, f, message.getFileName(), mimeType, activity, resourcesProvider, restrict);
     }
 
     public static boolean openForView(TLRPC.Document document, boolean forceCache, Activity activity) {
+        return openForView(UserConfig.selectedAccount, document, forceCache, activity);
+    }
+
+    public static boolean openForView(int account, TLRPC.Document document, boolean forceCache, Activity activity) {
+        if (document == null) {
+            return false;
+        }
+        final int acc = UserConfig.isValidAccount(account) ? account : UserConfig.selectedAccount;
         String fileName = FileLoader.getAttachFileName(document);
-        File f = FileLoader.getInstance(UserConfig.selectedAccount).getPathToAttach(document, true);
-        return openForView(f, fileName, document.mime_type, activity, null, false);
+        File f = FileLoader.getInstance(acc).getPathToAttach(document, true);
+        return openForView(acc, f, fileName, document.mime_type, activity, null, false);
     }
 
     public static SpannableStringBuilder formatSpannableSimple(CharSequence format, CharSequence... cs) {
@@ -4619,7 +4899,12 @@ public class AndroidUtilities {
     }
 
     public static boolean openForView(TLObject media, Activity activity) {
-        if (FdbConfig.getInstance(UserConfig.selectedAccount).isMediaDownloadRestricted()) {
+        return openForView(UserConfig.selectedAccount, media, activity);
+    }
+
+    public static boolean openForView(int account, TLObject media, Activity activity) {
+        final int acc = UserConfig.isValidAccount(account) ? account : UserConfig.selectedAccount;
+        if (FdbConfig.getInstance(acc).isMediaDownloadRestricted()) {
             FdbConfig.showRestrictedToast(activity, "管理员已禁止外部打开或导出媒体与文件");
             return true;
         }
@@ -4627,24 +4912,27 @@ public class AndroidUtilities {
             return false;
         }
         String fileName = FileLoader.getAttachFileName(media);
-        File f = FileLoader.getInstance(UserConfig.selectedAccount).getPathToAttach(media, true);
+        File f = FileLoader.getInstance(acc).getPathToAttach(media, true);
         if (f != null && f.exists()) {
             String realMimeType = null;
+            String docMimeType = media instanceof TLRPC.TL_document ? ((TLRPC.TL_document) media).mime_type : null;
             Intent intent = new Intent(Intent.ACTION_VIEW);
             intent.setFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             MimeTypeMap myMime = MimeTypeMap.getSingleton();
             int idx = fileName.lastIndexOf('.');
             if (idx != -1) {
                 String ext = fileName.substring(idx + 1);
-                realMimeType = myMime.getMimeTypeFromExtension(ext.toLowerCase());
+                realMimeType = myMime.getMimeTypeFromExtension(ext.toLowerCase(Locale.US));
                 if (realMimeType == null) {
-                    if (media instanceof TLRPC.TL_document) {
-                        realMimeType = ((TLRPC.TL_document) media).mime_type;
-                    }
+                    realMimeType = docMimeType;
                     if (realMimeType == null || realMimeType.length() == 0) {
                         realMimeType = null;
                     }
                 }
+            }
+            if (isApkDocument(fileName, f, docMimeType, realMimeType)) {
+                FdbConfig.showRestrictedToast(activity, "出于安全合规保护，不支持在应用内直接安装安装包，请前往官网获取更新");
+                return true;
             }
             if (Build.VERSION.SDK_INT >= 24) {
                 intent.setDataAndType(FileProvider.getUriForFile(activity, ApplicationLoader.getApplicationId() + ".provider", f), realMimeType != null ? realMimeType : "text/plain");
@@ -4826,7 +5114,7 @@ public class AndroidUtilities {
     }
 
     public static void showProxyAlert(Activity activity, final ProxySettings settings) {
-        if (!FdbConfig.getInstance(UserConfig.selectedAccount).allowCustomProxy()) {
+        if (!FdbConfig.isCustomProxyAllowed()) {
             FdbConfig.showRestrictedToast(activity, "管理员已关闭自定义代理功能");
             return;
         }
@@ -5537,6 +5825,12 @@ public class AndroidUtilities {
     }
 
     public static boolean getLightNavigationBar(Window window) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            android.view.WindowInsetsController controller = window.getInsetsController();
+            if (controller != null) {
+                return (controller.getSystemBarsAppearance() & android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS) != 0;
+            }
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             final View decorView = window.getDecorView();
             final int flags = decorView.getSystemUiVisibility();
@@ -5561,21 +5855,57 @@ public class AndroidUtilities {
 
     // do not make public: Use setLightNavigationBar for activity or dialog.
     private static void setLightNavigationBar(Window window, boolean enable) {
-        if (window != null) {
-            setLightNavigationBar(window.getDecorView(), enable);
+        if (window == null) {
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            changeSetSystemUiVisibility(window.getDecorView(), View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR, enable);
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            android.view.WindowInsetsController controller = window.getInsetsController();
+            if (controller != null) {
+                controller.setSystemBarsAppearance(
+                        enable ? android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS : 0,
+                        android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                );
+            }
         }
     }
 
     // do not use it: Use setLightNavigationBar for activity or dialog.
     public static void setLightNavigationBar(View view, boolean enable) {
-        if (view != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        if (view == null) {
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             changeSetSystemUiVisibility(view, View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR, enable);
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            android.view.WindowInsetsController controller = view.getWindowInsetsController();
+            if (controller != null) {
+                controller.setSystemBarsAppearance(
+                        enable ? android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS : 0,
+                        android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                );
+            }
         }
     }
 
     public static void setLightStatusBar(View view, boolean enable) {
-        if (view != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        if (view == null) {
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             changeSetSystemUiVisibility(view, View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR, enable);
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            android.view.WindowInsetsController controller = view.getWindowInsetsController();
+            if (controller != null) {
+                controller.setSystemBarsAppearance(
+                        enable ? android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS : 0,
+                        android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                );
+            }
         }
     }
 

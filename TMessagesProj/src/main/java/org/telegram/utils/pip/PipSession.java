@@ -141,6 +141,11 @@ public final class PipSession {
         dismiss(true, false);
     }
 
+    /** Close PiP immediately without animation (e.g. when passcode lock activates). */
+    void dismissImmediate() {
+        dismiss(false, false);
+    }
+
     /** Closed from the floating window itself (close button, dragged away). */
     void dismissByUser(boolean animated) {
         dismiss(animated, true);

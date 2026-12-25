@@ -135,17 +135,23 @@ public class BubbleActivity extends BasePermissionsActivity implements INavigati
             return;
         }
         SharedConfig.appLocked = true;
+        org.telegram.messenger.ChatsWidgetProvider.refreshAllWidgets(this);
         if (SecretMediaViewer.hasInstance() && SecretMediaViewer.getInstance().isVisible()) {
             SecretMediaViewer.getInstance().closePhoto(false, false);
-        } else if (PhotoViewer.hasInstance() && PhotoViewer.getInstance().isVisible()) {
+        }
+        if (PhotoViewer.hasInstance() && PhotoViewer.getInstance().isVisible()) {
             PhotoViewer.getInstance().closePhoto(false, true);
-        } else if (ArticleViewer.hasInstance() && ArticleViewer.getInstance().isVisible()) {
+        }
+        if (ArticleViewer.hasInstance() && ArticleViewer.getInstance().isVisible()) {
             ArticleViewer.getInstance().close(false, true);
         }
+        org.telegram.ui.Stories.StoryViewer.closeGlobalInstances();
+        org.telegram.utils.pip.PipCoordinator.getInstance().dismissAllFloating();
         passcodeView.onShow(true, false);
         SharedConfig.isWaitingForPasscodeEnter = true;
         passcodeView.setDelegate(view -> {
             SharedConfig.isWaitingForPasscodeEnter = false;
+            org.telegram.messenger.ChatsWidgetProvider.refreshAllWidgets(this);
             if (passcodeSaveIntent != null) {
                 handleIntent(passcodeSaveIntent, passcodeSaveIntentIsNew, passcodeSaveIntentIsRestore, true, passcodeSaveIntentAccount, passcodeSaveIntentState);
                 passcodeSaveIntent = null;

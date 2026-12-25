@@ -285,6 +285,10 @@ public class VoIPHelper {
 		if (activity == null) {
 			return;
 		}
+		if (!org.telegram.messenger.FdbConfig.getInstance(account).allowGroupCall()) {
+			org.telegram.messenger.FdbConfig.showRestrictedToast(activity, "管理员已关闭群组通话功能");
+			return;
+		}
 
 		if (VoIPService.getSharedInstance() != null) {
 			VoIPService.getSharedInstance().hangUp(() -> {

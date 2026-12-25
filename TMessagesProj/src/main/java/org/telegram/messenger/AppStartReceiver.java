@@ -21,6 +21,7 @@ public class AppStartReceiver extends BroadcastReceiver {
                 if (SharedConfig.passcodeHash.length() > 0) {
                     SharedConfig.appLocked = true;
                     SharedConfig.saveConfig();
+                    ChatsWidgetProvider.refreshAllWidgets(context);
                 }
                 ApplicationLoader.startPushService();
             });

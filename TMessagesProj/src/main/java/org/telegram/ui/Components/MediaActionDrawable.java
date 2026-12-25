@@ -181,7 +181,7 @@ public class MediaActionDrawable extends Drawable {
             savedTransitionProgress = transitionProgress;
             transitionProgress = 0.0f;
         } else {
-            if (currentIcon == icon) {
+            if (currentIcon == icon && nextIcon == icon && !animatingTransition && transitionProgress == 1.0f) {
                 return false;
             }
             animatingTransition = false;

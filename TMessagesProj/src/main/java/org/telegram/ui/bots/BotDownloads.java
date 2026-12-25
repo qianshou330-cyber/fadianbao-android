@@ -119,8 +119,188 @@ public class BotDownloads {
         return null;
     }
 
+    private static boolean isControlOrZeroWidthChar(char c) {
+        return c <= 0x1F || c == 0x7F
+                || c == '\u200B' || c == '\u200C' || c == '\u200D' || c == '\uFEFF'
+                || Character.getType(c) == Character.FORMAT;
+    }
+
+    private static boolean isValidDownloadHost(String host) {
+        if (TextUtils.isEmpty(host)) {
+            return false;
+        }
+        if (host.startsWith("[") && host.endsWith("]")) {
+            if (host.length() < 4) {
+                return false;
+            }
+            boolean hasColon = false;
+            for (int i = 1; i < host.length() - 1; i++) {
+                char c = host.charAt(i);
+                if (c == ':') {
+                    hasColon = true;
+                } else if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') || c == '.')) {
+                    return false;
+                }
+            }
+            return hasColon;
+        }
+        if (host.startsWith(".") || host.endsWith(".") || host.startsWith("-") || host.endsWith("-") || host.contains("..")) {
+            return false;
+        }
+        for (int i = 0; i < host.length(); i++) {
+            char c = host.charAt(i);
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '.' || c == '-')) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    public static boolean isAllowedDownloadUrl(String url) {
+        if (url == null) {
+            return false;
+        }
+        for (int i = 0; i < url.length(); i++) {
+            char c = url.charAt(i);
+            if (isControlOrZeroWidthChar(c)) {
+                return false;
+            }
+        }
+        String trimmed = url.trim();
+        if (trimmed.isEmpty()) {
+            return false;
+        }
+        for (int i = 0; i < trimmed.length(); i++) {
+            char c = trimmed.charAt(i);
+            if (Character.isWhitespace(c) || Character.isSpaceChar(c)) {
+                return false;
+            }
+        }
+        try {
+            Uri uri = Uri.parse(trimmed);
+            if (uri == null) {
+                return false;
+            }
+            String scheme = uri.getScheme();
+            if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
+                return false;
+            }
+            String host = uri.getHost();
+            return isValidDownloadHost(host);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static String stripFileNameBoundaryNoise(String s) {
+        if (s == null || s.isEmpty()) {
+            return "";
+        }
+        int start = 0;
+        int end = s.length();
+        while (start < end) {
+            char c = s.charAt(start);
+            if (isControlOrZeroWidthChar(c) || Character.isWhitespace(c) || Character.isSpaceChar(c)) {
+                start++;
+            } else {
+                break;
+            }
+        }
+        while (end > start) {
+            char c = s.charAt(end - 1);
+            if (isControlOrZeroWidthChar(c) || Character.isWhitespace(c) || Character.isSpaceChar(c) || c == '.') {
+                end--;
+            } else {
+                break;
+            }
+        }
+        return s.substring(start, end);
+    }
+
+    public static String sanitizeDownloadFileName(String rawName) {
+        if (TextUtils.isEmpty(rawName)) {
+            return "download_file";
+        }
+        StringBuilder cleaned = new StringBuilder(rawName.length());
+        for (int i = 0; i < rawName.length(); i++) {
+            char c = rawName.charAt(i);
+            if (isControlOrZeroWidthChar(c)) {
+                continue;
+            }
+            if ((Character.isWhitespace(c) || Character.isSpaceChar(c)) && c != ' ') {
+                cleaned.append(' ');
+            } else {
+                cleaned.append(c);
+            }
+        }
+        String s = cleaned.toString().replace('\\', '/');
+        int lastSlash = s.lastIndexOf('/');
+        if (lastSlash >= 0) {
+            s = s.substring(lastSlash + 1);
+        }
+        s = s.replaceAll("[<>:\"|?*]", "_");
+        s = stripFileNameBoundaryNoise(s);
+        while (s.startsWith(".")) {
+            s = stripFileNameBoundaryNoise(s.substring(1));
+        }
+        while (s.contains("..")) {
+            s = s.replace("..", "_");
+        }
+        s = stripFileNameBoundaryNoise(s);
+        if (TextUtils.isEmpty(s) || s.replaceAll("[._\\s]+", "").isEmpty()) {
+            s = "download_file";
+        }
+        if (s.length() > 120) {
+            int dot = s.lastIndexOf('.');
+            if (dot > 0 && s.length() - dot <= 16) {
+                String ext = s.substring(dot);
+                s = s.substring(0, 120 - ext.length()) + ext;
+            } else {
+                s = s.substring(0, 120);
+            }
+            s = stripFileNameBoundaryNoise(s);
+            if (TextUtils.isEmpty(s)) {
+                s = "download_file";
+            }
+        }
+        return s;
+    }
+
+    public static boolean isBlockedApkFileName(String fileName) {
+        if (fileName == null) {
+            return false;
+        }
+        StringBuilder sb = new StringBuilder(fileName.length());
+        for (int i = 0; i < fileName.length(); i++) {
+            char c = fileName.charAt(i);
+            if (isControlOrZeroWidthChar(c)) {
+                continue;
+            }
+            sb.append(c);
+        }
+        String normalized = stripFileNameBoundaryNoise(sb.toString()).toLowerCase(java.util.Locale.US);
+        return normalized.endsWith(".apk")
+                || normalized.endsWith(".xapk")
+                || normalized.endsWith(".apks")
+                || normalized.endsWith(".apkm");
+    }
+
     public FileDownload download(String url, String file_name) {
-        final FileDownload cached = getCached(url);
+        if (org.telegram.messenger.FdbConfig.getInstance(currentAccount).isMediaDownloadRestricted()) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(context, "管理员已禁止下载媒体与文件");
+            return null;
+        }
+        if (!isAllowedDownloadUrl(url)) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(context, "不支持该下载链接协议");
+            return null;
+        }
+        final String trimmedUrl = url.trim();
+        final String safeName = sanitizeDownloadFileName(file_name);
+        if (isBlockedApkFileName(file_name) || isBlockedApkFileName(safeName)) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(context, "出于安全合规保护，不支持在小程序内直接下载安装包");
+            return null;
+        }
+        final FileDownload cached = getCached(trimmedUrl);
         if (cached != null) {
             currentFile = cached;
             currentFile.resaved = true;
@@ -128,7 +308,11 @@ public class BotDownloads {
             return cached;
         }
 
-        final FileDownload file = new FileDownload(url, file_name);
+        final FileDownload file = new FileDownload(trimmedUrl, safeName);
+        if (file.cancelled || file.id == null) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(context, "下载启动失败，请稍后重试");
+            return null;
+        }
         currentFile = file;
         file.shown = false;
         files.add(file);
@@ -172,12 +356,15 @@ public class BotDownloads {
     public void save() {
         final SharedPreferences prefs = context.getSharedPreferences(PREF + currentAccount, Activity.MODE_PRIVATE);
         final SharedPreferences.Editor edit = prefs.edit();
-        edit.clear();
         final HashSet<String> set = new HashSet<>();
         for (FileDownload file : files) {
             set.add(file.toJSON().toString());
         }
-        edit.putStringSet("" + botId, set);
+        if (set.isEmpty()) {
+            edit.remove("" + botId);
+        } else {
+            edit.putStringSet("" + botId, set);
+        }
         edit.apply();
     }
 
@@ -203,18 +390,32 @@ public class BotDownloads {
         public boolean shown;
 
         public FileDownload(String url, String file_name) {
-            this.url = url;
-            this.file_name = file_name;
+            final String trimmedUrl = url != null ? url.trim() : null;
+            this.url = trimmedUrl;
+            final String safeName = sanitizeDownloadFileName(file_name);
+            this.file_name = safeName;
 
-            final TLRPC.User bot = MessagesController.getInstance(currentAccount).getUser(botId);
+            if (!isAllowedDownloadUrl(url) || isBlockedApkFileName(file_name) || isBlockedApkFileName(safeName) || downloadManager == null) {
+                this.cancelled = true;
+                this.id = null;
+                return;
+            }
 
-            final DownloadManager.Request request = new DownloadManager.Request(Uri.parse(url));
-            request.setTitle(UserObject.getUserName(bot));
-            request.setDescription(TextUtils.isEmpty(file_name) ? "Downloading file..." : "Downloading " + file_name + "...");
-            request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE);
-            request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, file_name);
+            try {
+                final TLRPC.User bot = MessagesController.getInstance(currentAccount).getUser(botId);
 
-            id = downloadManager.enqueue(request);
+                final DownloadManager.Request request = new DownloadManager.Request(Uri.parse(trimmedUrl));
+                request.setTitle(UserObject.getUserName(bot));
+                request.setDescription(TextUtils.isEmpty(safeName) ? "Downloading file..." : "Downloading " + safeName + "...");
+                request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE);
+                request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, safeName);
+
+                id = downloadManager.enqueue(request);
+            } catch (Exception e) {
+                FileLog.e(e);
+                this.cancelled = true;
+                this.id = null;
+            }
         }
 
         public FileDownload(JSONObject json) {
@@ -303,7 +504,7 @@ public class BotDownloads {
 
         public void open() {
             if (file != null && file.exists()) {
-                AndroidUtilities.openForView(file, file.getName(), null, LaunchActivity.instance, null, true);
+                AndroidUtilities.openForView(currentAccount, file, file.getName(), null, LaunchActivity.instance, null, true);
             }
         }
 

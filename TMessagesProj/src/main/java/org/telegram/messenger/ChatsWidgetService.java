@@ -15,6 +15,7 @@ import android.graphics.RectF;
 import android.graphics.Shader;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.view.View;
@@ -72,8 +73,23 @@ class ChatsRemoteViewsFactory implements RemoteViewsService.RemoteViewsFactory {
 
     }
 
+    private boolean isPasscodeLocked() {
+        if (SharedConfig.passcodeHash == null || SharedConfig.passcodeHash.isEmpty()) {
+            return false;
+        }
+        if (SharedConfig.appLocked || SharedConfig.isWaitingForPasscodeEnter) {
+            return true;
+        }
+        int uptime = (int) (SystemClock.elapsedRealtime() / 1000);
+        if (SharedConfig.lastPauseTime != 0 && uptime + 5 < SharedConfig.lastPauseTime) {
+            return true;
+        }
+        return SharedConfig.autoLockIn != 0 && SharedConfig.lastPauseTime != 0
+                && (SharedConfig.lastPauseTime + SharedConfig.autoLockIn) <= uptime;
+    }
+
     public int getCount() {
-        if (deleted) {
+        if (deleted || isPasscodeLocked()) {
             return 1;
         }
         return dids.size() + 1;
@@ -83,6 +99,12 @@ class ChatsRemoteViewsFactory implements RemoteViewsService.RemoteViewsFactory {
         if (deleted) {
             RemoteViews rv = new RemoteViews(mContext.getPackageName(), R.layout.widget_deleted);
             rv.setTextViewText(R.id.widget_deleted_text, LocaleController.getString(R.string.WidgetLoggedOff));
+            return rv;
+        } else if (isPasscodeLocked()) {
+            RemoteViews rv = new RemoteViews(mContext.getPackageName(), R.layout.widget_deleted);
+            rv.setTextViewText(R.id.widget_deleted_text, "应用已锁定，解锁后查看消息");
+            Intent fillInIntent = new Intent();
+            rv.setOnClickFillInIntent(R.id.widget_deleted_text, fillInIntent);
             return rv;
         } else if (position >= dids.size()) {
             RemoteViews rv = new RemoteViews(mContext.getPackageName(), R.layout.widget_edititem);
@@ -143,7 +165,7 @@ class ChatsRemoteViewsFactory implements RemoteViewsService.RemoteViewsFactory {
         try {
             Bitmap bitmap = null;
             if (photoPath != null) {
-                File path = FileLoader.getInstance(UserConfig.selectedAccount).getPathToAttach(photoPath, true);
+                File path = FileLoader.getInstance(accountInstance.getCurrentAccount()).getPathToAttach(photoPath, true);
                 bitmap = BitmapFactory.decodeFile(path.toString());
             }
 
@@ -325,8 +347,13 @@ class ChatsRemoteViewsFactory implements RemoteViewsService.RemoteViewsFactory {
             }
 
             rv.setTextViewText(R.id.shortcut_widget_item_time, LocaleController.stringForMessageListDate(message.messageOwner.date));
-            rv.setTextViewText(R.id.shortcut_widget_item_message, messageString.toString());
-            rv.setTextColor(R.id.shortcut_widget_item_message, textColor);
+            if (FdbConfig.getInstance(accountInstance.getCurrentAccount()).isGlobalProtectContent()) {
+                rv.setTextViewText(R.id.shortcut_widget_item_message, "内容已受保护");
+                rv.setTextColor(R.id.shortcut_widget_item_message, mContext.getResources().getColor(R.color.widget_action_text));
+            } else {
+                rv.setTextViewText(R.id.shortcut_widget_item_message, messageString.toString());
+                rv.setTextColor(R.id.shortcut_widget_item_message, textColor);
+            }
         } else {
             if (dialog != null && dialog.last_message_date != 0) {
                 rv.setTextViewText(R.id.shortcut_widget_item_time, LocaleController.stringForMessageListDate(dialog.last_message_date));
@@ -370,7 +397,7 @@ class ChatsRemoteViewsFactory implements RemoteViewsService.RemoteViewsFactory {
     }
 
     public int getViewTypeCount() {
-        return 2;
+        return 3;
     }
 
     public long getItemId(int position) {
@@ -384,7 +411,7 @@ class ChatsRemoteViewsFactory implements RemoteViewsService.RemoteViewsFactory {
     public void onDataSetChanged() {
         dids.clear();
         messageObjects.clear();
-        if (accountInstance == null || !accountInstance.getUserConfig().isClientActivated()) {
+        if (deleted || isPasscodeLocked() || accountInstance == null || !accountInstance.getUserConfig().isClientActivated()) {
             return;
         }
         ArrayList<TLRPC.User> users = new ArrayList<>();

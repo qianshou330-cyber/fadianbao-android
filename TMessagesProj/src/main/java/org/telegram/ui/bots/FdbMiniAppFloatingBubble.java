@@ -78,9 +78,10 @@ public class FdbMiniAppFloatingBubble extends FrameLayout implements Notificatio
     private boolean dragging;
     private boolean downInClose;
 
+    private static final int BOTTOM_DOCK_PADDING_DP = 68;
     private boolean positioned = false;
     private boolean snappedRight = true;
-    private float yFraction = 0.68f;
+    private float yFraction = 1.0f;
 
     public FdbMiniAppFloatingBubble(@NonNull Context context) {
         super(context);
@@ -604,7 +605,7 @@ public class FdbMiniAppFloatingBubble extends FrameLayout implements Notificatio
         float marginRight = Math.max(dp(10), safe[2] + dp(8));
         float minY = Math.max(AndroidUtilities.statusBarHeight, safe[1]) + dp(58);
         boolean imeVisible = safe[4] > Math.max(AndroidUtilities.navigationBarHeight, dp(80));
-        float bottomPadding = imeVisible ? dp(14) : dp(72);
+        float bottomPadding = imeVisible ? dp(14) : dp(BOTTOM_DOCK_PADDING_DP);
         float maxY = Math.max(minY, ph - Math.max(AndroidUtilities.navigationBarHeight, safe[3]) - h - bottomPadding);
         float targetX = snappedRight ? Math.max(marginLeft, pw - w - marginRight) : marginLeft;
         float targetY;
@@ -686,7 +687,7 @@ public class FdbMiniAppFloatingBubble extends FrameLayout implements Notificatio
                     float maxX = Math.max(minX, pw - w - Math.max(dp(4), safe[2] + dp(4)));
                     float minY = Math.max(AndroidUtilities.statusBarHeight, safe[1]) + dp(54);
                     boolean imeVisible = safe[4] > Math.max(AndroidUtilities.navigationBarHeight, dp(80));
-                    float bottomPad = imeVisible ? dp(12) : dp(68);
+                    float bottomPad = imeVisible ? dp(12) : dp(BOTTOM_DOCK_PADDING_DP);
                     float maxY = Math.max(minY, ph - Math.max(AndroidUtilities.navigationBarHeight, safe[3]) - h - bottomPad);
                     float nx = Math.max(minX, Math.min(maxX, startTransX + dx));
                     float ny = Math.max(minY, Math.min(maxY, startTransY + dy));
@@ -708,7 +709,7 @@ public class FdbMiniAppFloatingBubble extends FrameLayout implements Notificatio
                         float centerX = getTranslationX() + w / 2f;
                         snappedRight = centerX >= pw / 2f;
                         float minY = Math.max(AndroidUtilities.statusBarHeight, cutout[1]) + dp(58);
-                        float maxY = Math.max(minY, ph - Math.max(AndroidUtilities.navigationBarHeight, cutout[3]) - h - dp(72));
+                        float maxY = Math.max(minY, ph - Math.max(AndroidUtilities.navigationBarHeight, cutout[3]) - h - dp(BOTTOM_DOCK_PADDING_DP));
                         if (maxY > minY) {
                             yFraction = Math.max(0f, Math.min(1f, (getTranslationY() - minY) / (maxY - minY)));
                         }

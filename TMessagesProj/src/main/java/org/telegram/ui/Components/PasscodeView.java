@@ -1141,6 +1141,7 @@ public class PasscodeView extends FrameLayout implements NotificationCenter.Noti
         SharedConfig.saveConfig();
         if (isAppLock()) {
             NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.didSetPasscode);
+            org.telegram.messenger.ChatsWidgetProvider.refreshAllWidgets(getContext());
         }
         setOnTouchListener(null);
         if (delegate != null) {

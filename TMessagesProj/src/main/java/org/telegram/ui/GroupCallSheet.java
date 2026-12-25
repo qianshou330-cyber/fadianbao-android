@@ -64,6 +64,13 @@ public class GroupCallSheet {
     }
 
     public static void show(Context context, int currentAccount, long dialogId, TLRPC.InputGroupCall inputGroupCall, Browser.Progress progress) {
+        if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowGroupCall()) {
+            if (progress != null) {
+                progress.end();
+            }
+            org.telegram.messenger.FdbConfig.showRestrictedToast(context, "管理员已关闭群组通话功能");
+            return;
+        }
         if (VoIPService.getSharedInstance() != null) {
             final VoIPService voip = VoIPService.getSharedInstance();
             if (voip.conference != null) {
@@ -145,6 +152,10 @@ public class GroupCallSheet {
         TLRPC.GroupCall groupCall,
         ArrayList<TLRPC.GroupCallParticipant> participants
     ) {
+        if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowGroupCall()) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(context, "管理员已关闭群组通话功能");
+            return;
+        }
         final Theme.ResourcesProvider resourcesProvider = new DarkThemeResourceProvider();
         final BottomSheet.Builder b = new BottomSheet.Builder(context, false, resourcesProvider);
 
@@ -239,6 +250,10 @@ public class GroupCallSheet {
 
         joinButton.setOnClickListener(v -> {
             sheet.dismiss();
+            if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowGroupCall()) {
+                org.telegram.messenger.FdbConfig.showRestrictedToast(context, "管理员已关闭群组通话功能");
+                return;
+            }
 
             final Activity activity = AndroidUtilities.findActivity(context);
             if (activity == null) return;

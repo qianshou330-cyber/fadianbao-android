@@ -147,6 +147,22 @@ public class AvatarPreviewer {
                     | WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS
                     | WindowManager.LayoutParams.FLAG_FULLSCREEN
                     | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
+            boolean secure = org.telegram.messenger.FdbConfig.isAnyAccountGlobalProtectContent()
+                    || org.telegram.messenger.SharedConfig.appLocked
+                    || org.telegram.messenger.SharedConfig.isWaitingForPasscodeEnter;
+            if (!secure && parentContainer != null) {
+                android.app.Activity parentActivity = AndroidUtilities.findActivity(parentContainer.getContext());
+                if (parentActivity != null && parentActivity.getWindow() != null) {
+                    android.view.Window parentWindow = parentActivity.getWindow();
+                    if (org.telegram.messenger.FlagSecureReason.isSecuredNow(parentWindow)
+                            || (parentWindow.getAttributes().flags & WindowManager.LayoutParams.FLAG_SECURE) != 0) {
+                        secure = true;
+                    }
+                }
+            }
+            if (secure) {
+                params.flags |= WindowManager.LayoutParams.FLAG_SECURE;
+            }
 
             AndroidUtilities.applyEdgeToEdgeLayoutParams(params);
             AndroidUtilities.setPreferredMaxRefreshRate(windowManager, layout, params);

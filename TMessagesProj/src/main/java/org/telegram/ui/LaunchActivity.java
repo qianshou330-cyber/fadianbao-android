@@ -680,7 +680,8 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             .add(NotificationCenter.requestPermissions)
             .add(NotificationCenter.billingConfirmPurchaseError)
             .add(NotificationCenter.tlSchemeParseException)
-            .add(NotificationCenter.memoryLeakFoundException);
+            .add(NotificationCenter.memoryLeakFoundException)
+            .add(NotificationCenter.fdbFlagsUpdated);
 
         LiteMode.addOnPowerSaverAppliedListener(onPowerSaverCallback = this::onPowerSaver);
         if (actionBarLayout.getFragmentStack().isEmpty() && (layersActionBarLayout == null || layersActionBarLayout.getFragmentStack().isEmpty())) {
@@ -1468,7 +1469,10 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                     mode = 0;
                 }
                 setNavigationBarColor(color);
-                AndroidUtilities.setLightNavigationBar(this, mode == 0 && AndroidUtilities.computePerceivedBrightness(color) >= .721f || mode == 1);
+                int effectiveNavColor = android.graphics.Color.alpha(color) < 128
+                        ? Theme.getColor(Theme.key_windowBackgroundWhite, null, true)
+                        : color;
+                AndroidUtilities.setLightNavigationBar(this, mode == 0 && AndroidUtilities.computePerceivedBrightness(effectiveNavColor) >= .721f || mode == 1);
             }
         }
         if (checkStatusBar) {
@@ -1604,6 +1608,48 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         updateMiniAppFloatingBubble();
     }
 
+    private void revokeMiniAppsForAccount(int targetAccount) {
+        boolean closedAny = false;
+        if (!BotWebViewSheet.activeSheets.isEmpty()) {
+            ArrayList<BotWebViewSheet> toDismiss = new ArrayList<>();
+            for (BotWebViewSheet s : new ArrayList<>(BotWebViewSheet.activeSheets)) {
+                if (s != null && s.getCurrentAccount() == targetAccount) {
+                    toDismiss.add(s);
+                }
+            }
+            for (BotWebViewSheet s : toDismiss) {
+                try {
+                    s.dismiss(false, null);
+                    closedAny = true;
+                } catch (Throwable e) {
+                    FileLog.e(e);
+                }
+            }
+        }
+        BottomSheetTabs tabs = getBottomSheetTabs();
+        if (tabs != null) {
+            ArrayList<BottomSheetTabs.WebTabData> accTabs = tabs.getTabs(targetAccount);
+            if (accTabs != null && !accTabs.isEmpty()) {
+                for (BottomSheetTabs.WebTabData tab : new ArrayList<>(accTabs)) {
+                    if (tab != null && org.telegram.ui.bots.FdbMiniAppFloatingBubble.isMiniAppTab(tab)) {
+                        if (tab.webView != null) {
+                            detachMiniAppKeepAlive(tab.webView);
+                        }
+                        tabs.removeTab(targetAccount, tab, true);
+                        closedAny = true;
+                    }
+                }
+            }
+        }
+        if (miniAppFloatingBubble != null) {
+            miniAppFloatingBubble.dismissSwitcherSheet();
+        }
+        updateMiniAppFloatingBubble();
+        if (closedAny) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(this, "管理员已关闭小程序功能");
+        }
+    }
+
     private void switchToAvailableAccountOrLogout() {
         cleanupMiniAppsForAccount(-1);
         int account = -1;
@@ -1695,8 +1741,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             .add(NotificationCenter.currentUserShowLimitReachedDialog)
             .add(NotificationCenter.currentUserPremiumStatusChanged)
             .add(NotificationCenter.chatSwitchedForum)
-            .add(NotificationCenter.guardBotDecisionResult)
-            .add(NotificationCenter.fdbFlagsUpdated);
+            .add(NotificationCenter.guardBotDecisionResult);
     }
 
     private boolean isTabletSplitMode() {
@@ -1830,6 +1875,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             }
             NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.passcodeDismissed, view);
             org.telegram.messenger.MusicPlayerService.refreshNotificationForPasscode();
+            org.telegram.messenger.ChatsWidgetProvider.refreshAllWidgets(this);
             try {
                 NotificationsController.getInstance(UserConfig.selectedAccount).showNotifications();
             } catch (Exception e) {
@@ -1850,6 +1896,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             selectAnimatedEmojiDialog = null;
         }
         SharedConfig.appLocked = true;
+        org.telegram.messenger.ChatsWidgetProvider.refreshAllWidgets(this);
         if (miniAppFloatingBubble != null) {
             miniAppFloatingBubble.dismissSwitcherSheet();
         }
@@ -1857,11 +1904,15 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         org.telegram.messenger.MusicPlayerService.refreshNotificationForPasscode();
         if (SecretMediaViewer.hasInstance() && SecretMediaViewer.getInstance().isVisible()) {
             SecretMediaViewer.getInstance().closePhoto(false, false);
-        } else if (PhotoViewer.hasInstance() && PhotoViewer.getInstance().isVisible()) {
+        }
+        if (PhotoViewer.hasInstance() && PhotoViewer.getInstance().isVisible()) {
             PhotoViewer.getInstance().closePhoto(false, true);
-        } else if (ArticleViewer.hasInstance() && ArticleViewer.getInstance().isVisible()) {
+        }
+        if (ArticleViewer.hasInstance() && ArticleViewer.getInstance().isVisible()) {
             ArticleViewer.getInstance().close(false, true);
         }
+        StoryViewer.closeGlobalInstances();
+        PipCoordinator.getInstance().dismissAllFloating();
         StoryRecorder.destroyInstance();
         MessageObject messageObject = MediaController.getInstance().getPlayingMessageObject();
         if (messageObject != null && messageObject.isRoundVideo()) {
@@ -8498,6 +8549,13 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         if (id == NotificationCenter.fdbFlagsUpdated) {
             if (fdbFlagSecureReason != null) {
                 fdbFlagSecureReason.invalidate();
+            }
+            int flagAcc = (args != null && args.length > 0 && args[0] instanceof Integer) ? (Integer) args[0] : account;
+            if (!UserConfig.isValidAccount(flagAcc)) {
+                flagAcc = currentAccount;
+            }
+            if (!org.telegram.messenger.FdbConfig.getInstance(flagAcc).allowMiniApps()) {
+                revokeMiniAppsForAccount(flagAcc);
             }
             return;
         } else if (id == NotificationCenter.appDidLogout) {

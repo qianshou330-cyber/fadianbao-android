@@ -55,6 +55,21 @@ public class DefaultThemesPreviewCell extends LinearLayout implements Theme.Colo
     int themeIndex;
 
     private Boolean wasPortrait = null;
+    private final NotificationCenter.NotificationCenterDelegate emojiLoadedDelegate = this::onEmojiLoaded;
+
+    private void onEmojiLoaded(int id, int account, Object... args) {
+        if (id == NotificationCenter.emojiLoaded && recyclerView != null) {
+            for (int i = 0, n = recyclerView.getChildCount(); i < n; i++) {
+                View child = recyclerView.getChildAt(i);
+                if (child instanceof ThemeSmallPreviewView) {
+                    ((ThemeSmallPreviewView) child).invalidateEmoji();
+                } else if (child != null) {
+                    child.invalidate();
+                }
+            }
+            recyclerView.invalidate();
+        }
+    }
 
     public DefaultThemesPreviewCell(Context context, BaseFragment parentFragment, int type) {
         super(context);
@@ -306,6 +321,18 @@ public class DefaultThemesPreviewCell extends LinearLayout implements Theme.Colo
             }
         }
         wasPortrait = isPortrait;
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        NotificationCenter.getGlobalInstance().addObserver(emojiLoadedDelegate, NotificationCenter.emojiLoaded);
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        super.onDetachedFromWindow();
+        NotificationCenter.getGlobalInstance().removeObserver(emojiLoadedDelegate, NotificationCenter.emojiLoaded);
     }
 
     @Override

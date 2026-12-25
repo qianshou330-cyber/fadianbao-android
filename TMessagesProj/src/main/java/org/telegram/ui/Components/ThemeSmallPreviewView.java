@@ -200,6 +200,71 @@ public class ThemeSmallPreviewView extends FrameLayout implements NotificationCe
 
     private long themeUserByUserId;
 
+    private Drawable resolveLocalThemeEmojiDrawable(String emoticon) {
+        if (TextUtils.isEmpty(emoticon)) {
+            return null;
+        }
+        Emoji.preloadEmoji(emoticon);
+        Drawable d = Emoji.getEmojiDrawable(emoticon);
+        if (d != null) {
+            return d;
+        }
+        String stripped = emoticon.replace("\uFE0F", "");
+        if (!stripped.equals(emoticon) && !stripped.isEmpty()) {
+            Emoji.preloadEmoji(stripped);
+            d = Emoji.getEmojiDrawable(stripped);
+            if (d != null) {
+                return d;
+            }
+        }
+        String withVs = stripped + "\uFE0F";
+        if (!withVs.equals(emoticon)) {
+            Emoji.preloadEmoji(withVs);
+            d = Emoji.getEmojiDrawable(withVs);
+            if (d != null) {
+                return d;
+            }
+        }
+        return null;
+    }
+
+    private Drawable buildGuaranteedThemeFallbackDrawable(String emoticon) {
+        final String fallbackEmoji = "\uD83C\uDFA8";
+        Drawable paletteEmoji = resolveLocalThemeEmojiDrawable(fallbackEmoji);
+        if (paletteEmoji != null) {
+            return paletteEmoji;
+        }
+        final String glyph = !TextUtils.isEmpty(emoticon) ? emoticon : fallbackEmoji;
+        return new Drawable() {
+            private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            @Override
+            public void draw(Canvas canvas) {
+                android.graphics.Rect bounds = getBounds();
+                if (bounds.isEmpty()) {
+                    return;
+                }
+                paint.setTextAlign(Paint.Align.CENTER);
+                paint.setTextSize(Math.min(bounds.width(), bounds.height()) * 0.78f);
+                Paint.FontMetrics fm = paint.getFontMetrics();
+                float cx = bounds.exactCenterX();
+                float cy = bounds.exactCenterY() - (fm.ascent + fm.descent) * 0.5f;
+                canvas.drawText(glyph, cx, cy, paint);
+            }
+            @Override
+            public void setAlpha(int alpha) {
+                paint.setAlpha(alpha);
+            }
+            @Override
+            public void setColorFilter(android.graphics.ColorFilter colorFilter) {
+                paint.setColorFilter(colorFilter);
+            }
+            @Override
+            public int getOpacity() {
+                return android.graphics.PixelFormat.TRANSLUCENT;
+            }
+        };
+    }
+
     public int lastThemeIndex;
     public void setItem(ChatThemeBottomSheet.ChatThemeItem item, boolean animated) {
         setItem(item, 0, animated);
@@ -238,13 +303,10 @@ public class ThemeSmallPreviewView extends FrameLayout implements NotificationCe
             backupImageView.setScaleY(1f);
         }
         if (itemChanged) {
-            Drawable thumb = null;
-            if (document != null) {
-                thumb = DocumentObject.getSvgThumb(document, Theme.key_emptyListPlaceholder, 0.2f);
-            }
+            final String emoticon = item.chatTheme != null ? item.chatTheme.getEmoticon() : null;
+            Drawable thumb = resolveLocalThemeEmojiDrawable(emoticon);
             if (thumb == null) {
-                Emoji.preloadEmoji(item.chatTheme.getEmoticon());
-                thumb = Emoji.getEmojiDrawable(item.chatTheme.getEmoticon());
+                thumb = buildGuaranteedThemeFallbackDrawable(emoticon);
             }
             backupImageView.setImage(ImageLocation.getForDocument(document), "50_50", thumb, null);
             TLRPC.WallPaper wallPaper = item.chatTheme.wallpaper;
@@ -802,10 +864,17 @@ public class ThemeSmallPreviewView extends FrameLayout implements NotificationCe
         avatarImageReceiver.onDetachedFromWindow();
     }
 
+    public void invalidateEmoji() {
+        if (backupImageView != null) {
+            backupImageView.invalidate();
+        }
+        invalidate();
+    }
+
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
         if (id == NotificationCenter.emojiLoaded) {
-            invalidate();
+            invalidateEmoji();
         }
     }
 

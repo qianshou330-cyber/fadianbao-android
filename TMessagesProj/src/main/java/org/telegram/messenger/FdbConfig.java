@@ -301,6 +301,7 @@ public class FdbConfig {
 
     private static void notifyListeners(int account) {
         AndroidUtilities.runOnUIThread(() -> {
+            enforceCustomProxyPolicy(account);
             if (account >= 0 && account < UserConfig.MAX_ACCOUNT_COUNT) {
                 try {
                     NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.fdbFlagsUpdated);
@@ -309,6 +310,14 @@ public class FdbConfig {
             }
             try {
                 NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.fdbFlagsUpdated, account);
+            } catch (Throwable ignored) {
+            }
+            try {
+                org.telegram.utils.pip.PipCoordinator.getInstance().refreshFloatingSecureFlags();
+            } catch (Throwable ignored) {
+            }
+            try {
+                ChatsWidgetProvider.refreshAllWidgets(ApplicationLoader.applicationContext);
             } catch (Throwable ignored) {
             }
             for (Runnable r : LISTENERS) {
@@ -1278,6 +1287,55 @@ public class FdbConfig {
      */
     public boolean isGlobalProtectContent() {
         return isAllowed("global_protect_content");
+    }
+
+    /**
+     * Returns true if any activated account (or selected account) enforces global_protect_content.
+     * Used by process-global overlays such as FloatingHost PiP windows.
+     */
+    public static boolean isAnyAccountGlobalProtectContent() {
+        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+            if (UserConfig.getInstance(a).isClientActivated() && getInstance(a).isGlobalProtectContent()) {
+                return true;
+            }
+        }
+        return getInstance(UserConfig.selectedAccount).isGlobalProtectContent();
+    }
+
+    /**
+     * Custom proxy settings are process-global in Android; deny if any activated account disables allow_custom_proxy.
+     */
+    public static boolean isCustomProxyAllowed() {
+        boolean hasActivated = false;
+        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+            if (UserConfig.getInstance(a).isClientActivated()) {
+                hasActivated = true;
+                if (!getInstance(a).allowCustomProxy()) {
+                    return false;
+                }
+            }
+        }
+        return hasActivated || getInstance(UserConfig.selectedAccount).allowCustomProxy();
+    }
+
+    /**
+     * Immediately force-disable any active custom proxy back to direct connection when allow_custom_proxy is revoked.
+     */
+    public static void enforceCustomProxyPolicy(int account) {
+        if (getInstance(account).allowCustomProxy() && isCustomProxyAllowed()) {
+            return;
+        }
+        try {
+            SharedPreferences prefs = MessagesController.getGlobalMainSettings();
+            boolean wasEnabled = prefs.getBoolean("proxy_enabled", false) || SharedConfig.isProxyEnabled();
+            if (wasEnabled) {
+                prefs.edit().putBoolean("proxy_enabled", false).apply();
+                ConnectionsManager.setProxySettings(false, null);
+                NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.proxySettingsChanged);
+            }
+        } catch (Throwable e) {
+            FileLog.e(e);
+        }
     }
 
     /**

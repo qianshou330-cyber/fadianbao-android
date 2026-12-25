@@ -564,17 +564,51 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
         AndroidUtilities.requestAdjustResize(getParentActivity(), classGuid);
         if (Build.VERSION.SDK_INT >= 23) {
             try {
-                if ((currentStep == STEP_PAYMENT_INFO || currentStep == STEP_SET_PASSWORD_EMAIL) && !paymentForm.invoice.test) {
-                    getParentActivity().getWindow().setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE);
-                    AndroidUtilities.logFlagSecure();
-                } else if (SharedConfig.passcodeHash.length() == 0 || SharedConfig.allowScreenCapture) {
-                    getParentActivity().getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
-                    AndroidUtilities.logFlagSecure();
+                android.view.Window window = getParentActivity() != null ? getParentActivity().getWindow() : null;
+                if (window != null) {
+                    if ((currentStep == STEP_PAYMENT_INFO || currentStep == STEP_SET_PASSWORD_EMAIL) && !paymentForm.invoice.test) {
+                        window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE);
+                        AndroidUtilities.logFlagSecure();
+                    } else if ((SharedConfig.passcodeHash.length() == 0 || SharedConfig.allowScreenCapture)
+                            && !org.telegram.messenger.FdbConfig.getInstance(currentAccount).isGlobalProtectContent()
+                            && !org.telegram.messenger.FlagSecureReason.isSecuredNow(window)) {
+                        window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+                        AndroidUtilities.logFlagSecure();
+                    }
                 }
             } catch (Throwable e) {
                 FileLog.e(e);
             }
         }
+    }
+
+    private boolean isFdbBrandedHost(String host) {
+        if (TextUtils.isEmpty(host)) {
+            return false;
+        }
+        String h = host.trim().toLowerCase(Locale.US);
+        String prefix = MessagesController.getInstance(currentAccount).linkPrefix;
+        if (!TextUtils.isEmpty(prefix)) {
+            String p = prefix.trim().toLowerCase(Locale.US);
+            if (p.startsWith("https://")) {
+                p = p.substring(8);
+            } else if (p.startsWith("http://")) {
+                p = p.substring(7);
+            }
+            int slash = p.indexOf('/');
+            if (slash > 0) {
+                p = p.substring(0, slash);
+            }
+            int colon = p.indexOf(':');
+            if (colon > 0) {
+                p = p.substring(0, colon);
+            }
+            if (!p.isEmpty() && (h.equals(p) || h.endsWith("." + p))) {
+                return true;
+            }
+        }
+        String shareDomain = org.telegram.messenger.FdbConfig.getShareDomain().toLowerCase(Locale.US);
+        return h.equals(shareDomain) || h.endsWith("." + shareDomain);
     }
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
@@ -1229,7 +1263,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                             }
                             new AlertDialog.Builder(getContext(), resourcesProvider)
                                     .setTitle(getString(R.string.ChromeCrashTitle))
-                                    .setMessage(AndroidUtilities.replaceSingleTag(getString(R.string.ChromeCrashMessage), () -> Browser.openUrl(getContext(), "https://play.google.com/store/apps/details?id=com.google.android.webview")))
+                                    .setMessage("系统 WebView 渲染组件异常，请返回重试或在系统应用商店中更新系统 WebView 组件。")
                                     .setPositiveButton(getString(R.string.OK), null)
                                     .show();
                             return true;
@@ -1250,7 +1284,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                         try {
                             Uri uri = Uri.parse(url);
                             String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(Locale.US) : "";
-                            if ("t.me".equals(uri.getHost())) {
+                            if (isFdbBrandedHost(uri.getHost())) {
                                 goToNextStep();
                                 return true;
                             }
@@ -2511,7 +2545,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                                 }
                                 new AlertDialog.Builder(getContext(), resourcesProvider)
                                     .setTitle(getString(R.string.ChromeCrashTitle))
-                                    .setMessage(AndroidUtilities.replaceSingleTag(getString(R.string.ChromeCrashMessage), () -> Browser.openUrl(getContext(), "https://play.google.com/store/apps/details?id=com.google.android.webview")))
+                                    .setMessage("系统 WebView 渲染组件异常，请返回重试或在系统应用商店中更新系统 WebView 组件。")
                                     .setPositiveButton(getString(R.string.OK), null)
                                     .show();
                                 return true;
@@ -2539,7 +2573,7 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
                             try {
                                 Uri uri = Uri.parse(url);
                                 String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(Locale.US) : "";
-                                if ("t.me".equals(uri.getHost())) {
+                                if (isFdbBrandedHost(uri.getHost())) {
                                     goToNextStep();
                                     return true;
                                 }
@@ -3269,8 +3303,12 @@ public class PaymentFormActivity extends BaseFragment implements NotificationCen
             }
         }
         try {
-            if ((currentStep == STEP_PAYMENT_INFO || currentStep == STEP_SET_PASSWORD_EMAIL) && Build.VERSION.SDK_INT >= 23 && (SharedConfig.passcodeHash.length() == 0 || SharedConfig.allowScreenCapture)) {
-                getParentActivity().getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            android.view.Window window = getParentActivity() != null ? getParentActivity().getWindow() : null;
+            if (window != null && (currentStep == STEP_PAYMENT_INFO || currentStep == STEP_SET_PASSWORD_EMAIL) && Build.VERSION.SDK_INT >= 23
+                    && (SharedConfig.passcodeHash.length() == 0 || SharedConfig.allowScreenCapture)
+                    && !org.telegram.messenger.FdbConfig.getInstance(currentAccount).isGlobalProtectContent()
+                    && !org.telegram.messenger.FlagSecureReason.isSecuredNow(window)) {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
                 AndroidUtilities.logFlagSecure();
             }
         } catch (Throwable e) {

@@ -43,8 +43,12 @@ import androidx.media3.common.C;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.FdbConfig;
 import org.telegram.messenger.FileLog;
+import org.telegram.messenger.FlagSecureReason;
+import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
+import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.Utilities;
 import org.telegram.messenger.utils.ViewOutlineProviderImpl;
 import org.telegram.ui.ActionBar.ActionBar;
@@ -94,6 +98,12 @@ final class FloatingHost {
     private boolean isOverlay;
     private boolean isWindowAdded;
     private boolean isSecure;
+    private boolean fdbFlagsObserverRegistered;
+    private final NotificationCenter.NotificationCenterDelegate fdbFlagsDelegate = (id, account, args) -> {
+        if (id == NotificationCenter.fdbFlagsUpdated) {
+            updateSecureFlag();
+        }
+    };
 
     private ViewGroup contentView;
     private FrameLayout contentFrameLayout;
@@ -499,6 +509,22 @@ final class FloatingHost {
 
     /* Window */
 
+    private boolean shouldBeSecure() {
+        if (content.isSecure() || SharedConfig.appLocked || SharedConfig.isWaitingForPasscodeEnter) {
+            return true;
+        }
+        if (FdbConfig.isAnyAccountGlobalProtectContent()) {
+            return true;
+        }
+        if (activity != null && activity.getWindow() != null) {
+            if (FlagSecureReason.isSecuredNow(activity.getWindow())
+                    || (activity.getWindow().getAttributes().flags & WindowManager.LayoutParams.FLAG_SECURE) != 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private void addWindow() {
         if (isWindowAdded) {
             return;
@@ -517,7 +543,7 @@ final class FloatingHost {
         } else {
             windowLayoutParams.type = WindowManager.LayoutParams.TYPE_APPLICATION;
         }
-        isSecure = content.isSecure();
+        isSecure = shouldBeSecure();
         windowLayoutParams.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS;
         if (isSecure) {
             windowLayoutParams.flags |= WindowManager.LayoutParams.FLAG_SECURE;
@@ -532,6 +558,10 @@ final class FloatingHost {
             AndroidUtilities.setPreferredMaxRefreshRate(windowManager, contentView, windowLayoutParams);
             windowManager.addView(contentView, windowLayoutParams);
             isWindowAdded = true;
+            if (!fdbFlagsObserverRegistered) {
+                NotificationCenter.getGlobalInstance().addObserver(fdbFlagsDelegate, NotificationCenter.fdbFlagsUpdated);
+                fdbFlagsObserverRegistered = true;
+            }
             PipCoordinator.log("floating window added, overlay=" + isOverlay);
         } catch (Exception e) {
             FileLog.e(e);
@@ -539,6 +569,10 @@ final class FloatingHost {
     }
 
     private void removeWindow() {
+        if (fdbFlagsObserverRegistered) {
+            NotificationCenter.getGlobalInstance().removeObserver(fdbFlagsDelegate, NotificationCenter.fdbFlagsUpdated);
+            fdbFlagsObserverRegistered = false;
+        }
         if (!isWindowAdded) {
             return;
         }
@@ -564,11 +598,12 @@ final class FloatingHost {
         }
     }
 
-    private void updateSecureFlag() {
-        if (!isWindowAdded || content.isSecure() == isSecure) {
+    void updateSecureFlag() {
+        final boolean secure = shouldBeSecure();
+        if (!isWindowAdded || secure == isSecure) {
             return;
         }
-        isSecure = !isSecure;
+        isSecure = secure;
         if (isSecure) {
             windowLayoutParams.flags |= WindowManager.LayoutParams.FLAG_SECURE;
         } else {

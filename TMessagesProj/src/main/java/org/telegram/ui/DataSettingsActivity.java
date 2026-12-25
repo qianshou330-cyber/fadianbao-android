@@ -205,8 +205,13 @@ public class DataSettingsActivity extends BaseFragment {
             proxyRow = -1;
             proxySection2Row = -1;
         }
-        clearDraftsRow = rowCount++;
-        clearDraftsSectionRow = rowCount++;
+        if (org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowCloudDrafts()) {
+            clearDraftsRow = rowCount++;
+            clearDraftsSectionRow = rowCount++;
+        } else {
+            clearDraftsRow = -1;
+            clearDraftsSectionRow = -1;
+        }
 
         if (listAdapter != null && fullNotify) {
             listAdapter.notifyDataSetChanged();
@@ -589,10 +594,18 @@ public class DataSettingsActivity extends BaseFragment {
                     ((TextCheckCell) view).setChecked(SharedConfig.isAutoplayVideo());
                 }
             } else if (position == clearDraftsRow) {
+                if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowCloudDrafts()) {
+                    org.telegram.messenger.FdbConfig.showRestrictedToast(getParentActivity(), "管理员已关闭云端草稿功能");
+                    return;
+                }
                 AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
                 builder.setTitle(LocaleController.getString(R.string.AreYouSureClearDraftsTitle));
                 builder.setMessage(LocaleController.getString(R.string.AreYouSureClearDrafts));
                 builder.setPositiveButton(LocaleController.getString(R.string.Delete), (dialogInterface, i) -> {
+                    if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowCloudDrafts()) {
+                        org.telegram.messenger.FdbConfig.showRestrictedToast(getParentActivity(), "管理员已关闭云端草稿功能");
+                        return;
+                    }
                     TLRPC.TL_messages_clearAllDrafts req = new TLRPC.TL_messages_clearAllDrafts();
                     getConnectionsManager().sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> getMediaDataController().clearAllDrafts(true)));
                 });
@@ -983,6 +996,14 @@ public class DataSettingsActivity extends BaseFragment {
     @Override
     public boolean isSupportEdgeToEdge() {
         return true;
+    }
+
+    @Override
+    public void onInsets(int left, int top, int right, int bottom) {
+        if (listView != null) {
+            listView.setClipToPadding(false);
+            listView.setPadding(0, 0, 0, bottom);
+        }
     }
 
 

@@ -441,12 +441,13 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
 
         if (tab.error) {
             errorShown = true;
-            createErrorContainer();
-            errorContainer.set(getWebViewName(), errorCode = tab.errorDescription);
-            errorContainer.setDark(AndroidUtilities.computePerceivedBrightness(backgroundPaint.getColor()) <= .721f, false);
-            errorContainer.setBackgroundColor(backgroundPaint.getColor());
-            errorContainer.setVisibility(View.VISIBLE);
-            errorContainer.setAlpha(1f);
+            errorCode = tab.errorDescription;
+            if (errorContainer != null) {
+                errorContainer.setVisibility(View.GONE);
+            }
+            if (webViewContainer != null) {
+                webViewContainer.showRestoredErrorOverlay("加载超时·点击重试".equals(tab.errorDescription), tab.errorDescription);
+            }
         }
         lockOrientation(tab.orientationLocked);
         return true;
@@ -540,14 +541,17 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
 
             @Override
             protected void onErrorShown(boolean shown, int errorCode, String description) {
+                errorShown = shown;
                 if (shown) {
-                    createErrorContainer();
-                    errorContainer.set(getWebViewName(), description);
-                    errorContainer.setDark(AndroidUtilities.computePerceivedBrightness(backgroundPaint.getColor()) <= .721f, false);
-                    errorContainer.setBackgroundColor(backgroundPaint.getColor());
+                    cancelLoadTimeout();
                     BotWebViewSheet.this.errorCode = description;
+                } else {
+                    BotWebViewSheet.this.errorCode = null;
                 }
-                AndroidUtilities.updateViewVisibilityAnimated(errorContainer, errorShown = shown, 1f, false);
+                if (errorContainer != null) {
+                    AndroidUtilities.updateViewVisibilityAnimated(errorContainer, false, 1f, false);
+                }
+                super.onErrorShown(shown, errorCode, description);
                 invalidate();
             }
         };
@@ -3006,9 +3010,8 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
             swipeContainer.addView(errorContainer = new ArticleViewer.ErrorContainer(getContext()), LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
             errorContainer.setTranslationY(-1);
             errorContainer.buttonView.setOnClickListener(v -> {
-                BotWebViewContainer.MyWebView webView = webViewContainer.getWebView();
-                if (webView != null) {
-                    webView.reload();
+                if (webViewContainer != null) {
+                    webViewContainer.reloadFromError();
                 }
             });
             errorContainer.setBackgroundColor(backgroundPaint.getColor());

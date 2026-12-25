@@ -4451,6 +4451,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 		}
 		stopForeground(true);
 		stopRinging();
+		NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.fdbFlagsUpdated);
 		if (currentAccount >= 0) {
 			if (ApplicationLoader.mainInterfacePaused || !ApplicationLoader.isScreenOn) {
 				MessagesController.getInstance(currentAccount).ignoreSetOnline = false;
@@ -4950,6 +4951,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 	@Override
 	public void onCreate() {
 		super.onCreate();
+		NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.fdbFlagsUpdated);
 		if (BuildVars.LOGS_ENABLED) {
 			FileLog.d("=============== VoIPService STARTING ===============");
 		}
@@ -6050,6 +6052,31 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 	public void didReceivedNotification(int id, int account, Object... args) {
 		if (id == NotificationCenter.appDidLogout) {
 			callEnded();
+		} else if (id == NotificationCenter.fdbFlagsUpdated) {
+			int updatedAccount = (args != null && args.length > 0 && args[0] instanceof Integer) ? (Integer) args[0] : account;
+			if (updatedAccount == currentAccount) {
+				org.telegram.messenger.FdbConfig cfg = org.telegram.messenger.FdbConfig.getInstance(currentAccount);
+				if ((groupCall != null || isConference()) && !cfg.allowGroupCall()) {
+					org.telegram.messenger.FdbConfig.showRestrictedToast(this, "管理员已关闭群组通话功能");
+					hangUp();
+				} else if (!cfg.allowScreenShare()) {
+					if (groupCall != null && videoState[CAPTURE_DEVICE_SCREEN] == Instance.VIDEO_STATE_ACTIVE) {
+						org.telegram.messenger.FdbConfig.showRestrictedToast(this, "管理员已关闭屏幕共享功能");
+						stopScreenCapture();
+					} else if (isPrivateScreencast || videoState[CAPTURE_DEVICE_SCREEN] == Instance.VIDEO_STATE_ACTIVE) {
+						org.telegram.messenger.FdbConfig.showRestrictedToast(this, "管理员已关闭屏幕共享功能");
+						isPrivateScreencast = false;
+						setVideoState(true, Instance.VIDEO_STATE_INACTIVE);
+						clearCamera();
+						ArrayList<StateListener> listeners = new ArrayList<>(stateListeners);
+						for (int a = 0; a < listeners.size(); a++) {
+							StateListener l = listeners.get(a);
+							l.onCameraSwitch(isFrontFaceCamera);
+							l.onMediaStateUpdated(remoteAudioState, remoteVideoState);
+						}
+					}
+				}
+			}
 		}
 	}
 

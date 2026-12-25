@@ -20,6 +20,10 @@ public class ProxyRotationController implements NotificationCenter.NotificationC
 
     private boolean isCurrentlyChecking;
     private Runnable checkProxyAndSwitchRunnable = () -> {
+        if (!FdbConfig.isCustomProxyAllowed()) {
+            isCurrentlyChecking = false;
+            return;
+        }
         isCurrentlyChecking = true;
 
         int currentAccount = UserConfig.selectedAccount;
@@ -59,7 +63,7 @@ public class ProxyRotationController implements NotificationCenter.NotificationC
     private void switchToAvailable() {
         isCurrentlyChecking = false;
 
-        if (!SharedConfig.proxyRotationEnabled) {
+        if (!FdbConfig.isCustomProxyAllowed() || !SharedConfig.proxyRotationEnabled) {
             return;
         }
 
@@ -93,6 +97,11 @@ public class ProxyRotationController implements NotificationCenter.NotificationC
 
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
+        if (!FdbConfig.isCustomProxyAllowed()) {
+            isCurrentlyChecking = false;
+            AndroidUtilities.cancelRunOnUIThread(checkProxyAndSwitchRunnable);
+            return;
+        }
         if (id == NotificationCenter.proxyCheckDone) {
             if (!SharedConfig.isProxyEnabled() || !SharedConfig.proxyRotationEnabled || SharedConfig.proxyList.size() <= 1 || !isCurrentlyChecking) {
                 return;

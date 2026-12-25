@@ -5673,7 +5673,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                                 showDownloadAlert();
                             }
                         } else if (pageBlocksAdapter != null) {
-                            if (AndroidUtilities.openForView(pageBlocksAdapter.getMedia(currentIndex), parentActivity)) {
+                            if (AndroidUtilities.openForView(currentAccount, pageBlocksAdapter.getMedia(currentIndex), parentActivity)) {
                                 closePhoto(false, false);
                             } else {
                                 showDownloadAlert();

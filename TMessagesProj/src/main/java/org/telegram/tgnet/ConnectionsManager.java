@@ -948,14 +948,22 @@ public class ConnectionsManager extends BaseController {
     public void init(int version, int layer, int apiId, String deviceModel, String systemVersion, String appVersion, String langCode, String systemLangCode, String configPath, String logPath, String regId, String cFingerprint, int timezoneOffset, long userId, boolean userPremium, boolean enablePushConnection) {
         final SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", Activity.MODE_PRIVATE);
         final ProxySettings proxySettings = ProxySettings.fromSharedPreferences(preferences);
-        if (preferences.getBoolean("proxy_enabled", false) && proxySettings.isValid()) {
-            if (proxySettings.getType() == ProxySettings.Type.WEB) {
-                int localPort = WebProxyTransport.start(proxySettings.getAddress(), proxySettings.getSecret());
-                native_setProxySettings(currentAccount, "127.0.0.1", localPort != 0 ? localPort : 9, "", "",
-                        proxySettings.getSecret());
-            } else {
-                native_setProxySettings(currentAccount, proxySettings.getAddress(), proxySettings.getPort(),
-                        proxySettings.getUser(), proxySettings.getPassword(), proxySettings.getSecret());
+        if (preferences.getBoolean("proxy_enabled", false)) {
+            if (!FdbConfig.isCustomProxyAllowed()) {
+                preferences.edit().putBoolean("proxy_enabled", false).apply();
+                WebProxyTransport.stop();
+                for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+                    native_setProxySettings(a, "", 1080, "", "", "");
+                }
+            } else if (proxySettings.isValid()) {
+                if (proxySettings.getType() == ProxySettings.Type.WEB) {
+                    int localPort = WebProxyTransport.start(proxySettings.getAddress(), proxySettings.getSecret());
+                    native_setProxySettings(currentAccount, "127.0.0.1", localPort != 0 ? localPort : 9, "", "",
+                            proxySettings.getSecret());
+                } else {
+                    native_setProxySettings(currentAccount, proxySettings.getAddress(), proxySettings.getPort(),
+                            proxySettings.getUser(), proxySettings.getPassword(), proxySettings.getSecret());
+                }
             }
         }
         String installer = "";
@@ -1239,6 +1247,22 @@ public class ConnectionsManager extends BaseController {
     }
 
     public static void setProxySettings(boolean enabled, ProxySettings settings) {
+        boolean shouldNotifyProxyChanged = false;
+        if (!FdbConfig.isCustomProxyAllowed()) {
+            if (enabled) {
+                enabled = false;
+                settings = null;
+                shouldNotifyProxyChanged = true;
+            }
+            try {
+                SharedPreferences prefs = MessagesController.getGlobalMainSettings();
+                if (prefs.getBoolean("proxy_enabled", false)) {
+                    prefs.edit().putBoolean("proxy_enabled", false).apply();
+                    shouldNotifyProxyChanged = true;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
         String address = "";
         int port = 0;
         String username = "";
@@ -1275,6 +1299,9 @@ public class ConnectionsManager extends BaseController {
             if (accountInstance.getUserConfig().isClientActivated()) {
                 accountInstance.getMessagesController().checkPromoInfo(true);
             }
+        }
+        if (shouldNotifyProxyChanged) {
+            AndroidUtilities.runOnUIThread(() -> NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.proxySettingsChanged));
         }
     }
 

@@ -14,6 +14,7 @@ import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.view.View;
 import android.widget.RemoteViews;
 import android.widget.RemoteViewsService;
@@ -68,8 +69,23 @@ class ContactsRemoteViewsFactory implements RemoteViewsService.RemoteViewsFactor
 
     }
 
+    private boolean isPasscodeLocked() {
+        if (SharedConfig.passcodeHash == null || SharedConfig.passcodeHash.isEmpty()) {
+            return false;
+        }
+        if (SharedConfig.appLocked || SharedConfig.isWaitingForPasscodeEnter) {
+            return true;
+        }
+        int uptime = (int) (SystemClock.elapsedRealtime() / 1000);
+        if (SharedConfig.lastPauseTime != 0 && uptime + 5 < SharedConfig.lastPauseTime) {
+            return true;
+        }
+        return SharedConfig.autoLockIn != 0 && SharedConfig.lastPauseTime != 0
+                && (SharedConfig.lastPauseTime + SharedConfig.autoLockIn) <= uptime;
+    }
+
     public int getCount() {
-        if (deleted) {
+        if (deleted || isPasscodeLocked()) {
             return 1;
         }
         int count = (int) Math.ceil(dids.size() / 2.0f);
@@ -80,6 +96,12 @@ class ContactsRemoteViewsFactory implements RemoteViewsService.RemoteViewsFactor
         if (deleted) {
             RemoteViews rv = new RemoteViews(mContext.getPackageName(), R.layout.widget_deleted);
             rv.setTextViewText(R.id.widget_deleted_text, LocaleController.getString(R.string.WidgetLoggedOff));
+            return rv;
+        } else if (isPasscodeLocked()) {
+            RemoteViews rv = new RemoteViews(mContext.getPackageName(), R.layout.widget_deleted);
+            rv.setTextViewText(R.id.widget_deleted_text, "应用已锁定，解锁后查看联系人");
+            Intent fillInIntent = new Intent();
+            rv.setOnClickFillInIntent(R.id.widget_deleted_text, fillInIntent);
             return rv;
         } else if (position >= getCount() - 1) {
             RemoteViews rv = new RemoteViews(mContext.getPackageName(), R.layout.widget_edititem);
@@ -137,7 +159,7 @@ class ContactsRemoteViewsFactory implements RemoteViewsService.RemoteViewsFactor
                 try {
                     Bitmap bitmap = null;
                     if (photoPath != null) {
-                        File path = FileLoader.getInstance(UserConfig.selectedAccount).getPathToAttach(photoPath, true);
+                        File path = FileLoader.getInstance(accountInstance.getCurrentAccount()).getPathToAttach(photoPath, true);
                         bitmap = BitmapFactory.decodeFile(path.toString());
                     }
 
@@ -217,7 +239,7 @@ class ContactsRemoteViewsFactory implements RemoteViewsService.RemoteViewsFactor
     }
 
     public int getViewTypeCount() {
-        return 2;
+        return 3;
     }
 
     public long getItemId(int position) {
@@ -230,7 +252,7 @@ class ContactsRemoteViewsFactory implements RemoteViewsService.RemoteViewsFactor
 
     public void onDataSetChanged() {
         dids.clear();
-        if (accountInstance == null || !accountInstance.getUserConfig().isClientActivated()) {
+        if (deleted || isPasscodeLocked() || accountInstance == null || !accountInstance.getUserConfig().isClientActivated()) {
             return;
         }
         ArrayList<TLRPC.User> users = new ArrayList<>();
