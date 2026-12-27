@@ -23872,7 +23872,7 @@ public class ChatActivity extends BaseFragment implements
                         return;
                 }
                 Long grouped_id;
-                if (args.length >= 4) {
+                if (args.length > 4 && args[4] instanceof Long) {
                     grouped_id = (Long) args[4];
                 } else {
                     grouped_id = 0L;
@@ -23888,13 +23888,16 @@ public class ChatActivity extends BaseFragment implements
                     } catch (Exception e) {
                         FileLog.e(e);
                     }
-                    if (obj.getGroupId() != 0 && newMsgObj.grouped_id != 0) {
+                    if (obj.getGroupId() != 0 && grouped_id != null && grouped_id != 0) {
                         MessageObject.GroupedMessages oldGroup = groupedMessagesMap.get(obj.getGroupId());
-                        if (oldGroup != null) {
-                            groupedMessagesMap.put(newMsgObj.grouped_id, oldGroup);
+                        if (obj.messageOwner.grouped_id != grouped_id) {
+                            obj.localSentGroupId = obj.messageOwner.grouped_id;
                         }
-                        obj.localSentGroupId = obj.messageOwner.grouped_id;
                         obj.messageOwner.grouped_id = grouped_id;
+                        newMsgObj.grouped_id = grouped_id;
+                        if (oldGroup != null) {
+                            groupedMessagesMap.put(grouped_id, oldGroup);
+                        }
                     }
                     TLRPC.MessageFwdHeader fwdHeader = obj.messageOwner.fwd_from;
                     obj.messageOwner = newMsgObj;
@@ -35281,12 +35284,22 @@ public class ChatActivity extends BaseFragment implements
                 final MessageObject.GroupedMessages group = selectedObjectGroup;
                 AlertsCreator.ensurePaidMessageConfirmation(currentAccount, getDialogId(), group != null ? group.messages.size() : 1, payStars -> {
                     if (group != null) {
+                        ArrayList<MessageObject> retryList = new ArrayList<>(group.messages);
+                        Collections.sort(retryList, (a, b) -> {
+                            boolean aFinal = a.messageOwner != null && a.messageOwner.params != null && a.messageOwner.params.containsKey("final");
+                            boolean bFinal = b.messageOwner != null && b.messageOwner.params != null && b.messageOwner.params.containsKey("final");
+                            if (aFinal != bFinal) {
+                                return aFinal ? 1 : -1;
+                            }
+                            return Integer.compare(b.getId(), a.getId());
+                        });
                         boolean success = true;
-                        for (int a = 0; a < group.messages.size(); a++) {
-                            if (!getSendMessagesHelper().retrySendMessage(group.messages.get(a), false, payStars)) {
+                        for (int a = 0; a < retryList.size(); a++) {
+                            if (!getSendMessagesHelper().retrySendMessage(retryList.get(a), false, payStars)) {
                                 success = false;
                             }
                         }
+                        updateVisibleRows();
                         if (success && chatMode == 0) {
                             moveScrollToLastMessage(false);
                         }
@@ -41573,7 +41586,7 @@ public class ChatActivity extends BaseFragment implements
                     VoIPHelper.startCall(currentUser, messageObject.isVideoCall(), userInfo != null && userInfo.video_calls_available, getParentActivity(), getMessagesController().getUserFull(currentUser.id), getAccountInstance());
                 }
             } else {
-                createMenu(cell, true, false, otherX, otherY, messageObject.isMusic(), false);
+                createMenu(cell, true, false, otherX, otherY, true, false);
             }
         }
 

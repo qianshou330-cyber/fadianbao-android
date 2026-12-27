@@ -391,7 +391,7 @@ public class FileUploadOperation {
     public void cancel() {
         final FdbDirectUploader activeDirect;
         synchronized (directUploadLock) {
-            if (state == 3 || state == 2) {
+            if (state == 3 || state == 2 || state == 4) {
                 return;
             }
             state = 2;
@@ -918,7 +918,12 @@ public class FileUploadOperation {
                     startUploadRequests();
                 }
             } else {
-                state = 4;
+                synchronized (directUploadLock) {
+                    if (state != 1) {
+                        return;
+                    }
+                    state = 4;
+                }
                 delegate.didFailedUploadingFile(FileUploadOperation.this);
                 cleanup();
             }

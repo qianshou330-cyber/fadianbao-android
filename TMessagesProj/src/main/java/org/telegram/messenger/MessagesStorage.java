@@ -15107,6 +15107,34 @@ public class MessagesStorage extends BaseController {
         return null;
     }
 
+    public void replaceMessageRandomId(final long newRandomId, final int mid, final long dialogId) {
+        if (mid >= 0) {
+            return;
+        }
+        storageQueue.postRunnable(() -> {
+            if (database == null) {
+                return;
+            }
+            SQLitePreparedStatement state = null;
+            try {
+                database.executeFast(String.format(Locale.US, "DELETE FROM randoms_v2 WHERE mid = %d AND uid = %d", mid, dialogId)).stepThis().dispose();
+                if (newRandomId != 0) {
+                    state = database.executeFast("REPLACE INTO randoms_v2 VALUES(?, ?, ?)");
+                    state.bindLong(1, newRandomId);
+                    state.bindInteger(2, mid);
+                    state.bindLong(3, dialogId);
+                    state.step();
+                }
+            } catch (Exception e) {
+                checkSQLException(e);
+            } finally {
+                if (state != null) {
+                    state.dispose();
+                }
+            }
+        });
+    }
+
     public void updateMessageTopicId(long dialogId, long messageId, int newTopicId) {
         executeInStorageQueue(() -> {
             SQLitePreparedStatement state = null;
