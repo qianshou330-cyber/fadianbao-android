@@ -8,6 +8,7 @@ import org.json.JSONObject;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.BaseController;
 import org.telegram.messenger.DialogObject;
+import org.telegram.messenger.FdbConfig;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.R;
@@ -36,6 +37,9 @@ public class GroupCallMessagesController extends BaseController {
     }
 
     public void processUpdate(TL_update.TL_updateGroupCallMessage update) {
+        if (!FdbConfig.getInstance(currentAccount).allowGroupCallComments()) {
+            return;
+        }
         final long callId = update.call.id;
         final long fromId = DialogObject.getPeerDialogId(update.message.from_id);
         final long id = update.message.id;
@@ -59,6 +63,9 @@ public class GroupCallMessagesController extends BaseController {
     }
 
     public void processUpdate(TL_update.TL_updateGroupCallEncryptedMessage update) {
+        if (!FdbConfig.getInstance(currentAccount).allowGroupCallComments()) {
+            return;
+        }
         final long callId = update.call.id;
         final long fromId = DialogObject.getPeerDialogId(update.from_id);
         final byte[] encrypted = update.encrypted_message;
@@ -94,6 +101,9 @@ public class GroupCallMessagesController extends BaseController {
     }
 
     public boolean sendCallMessage(long sendAsPeerId, TLRPC.TL_textWithEntities message, long callId, TLRPC.InputGroupCall inputGroupCall) {
+        if (!FdbConfig.getInstance(currentAccount).allowGroupCallComments()) {
+            return false;
+        }
         VoIPService service = VoIPService.getSharedInstance();
         if (service == null || service.getAccount() != currentAccount) {
             return false;

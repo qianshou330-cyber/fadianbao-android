@@ -33,6 +33,7 @@ public final class AiTonesController {
     private int requestId = -1;
     private long requestedTime = 0;
     public void request() {
+        if (!FdbConfig.getInstance(currentAccount).isAiComposeEnabled()) return;
         if (requestId >= 0) return;
         if (System.currentTimeMillis() - requestedTime < 30 * 60 * 1000) return;
         final TL_aicompose.getTones req = new TL_aicompose.getTones();
@@ -129,6 +130,7 @@ public final class AiTonesController {
     }
 
     public void unsave(TL_aicompose.AiComposeTone tone) {
+        if (!FdbConfig.getInstance(currentAccount).isAiComposeEnabled()) return;
         remove(tone);
 
         final TL_aicompose.saveTone req = new TL_aicompose.saveTone();

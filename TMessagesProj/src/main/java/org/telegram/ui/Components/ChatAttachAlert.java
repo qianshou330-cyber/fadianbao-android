@@ -95,6 +95,7 @@ import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.Emoji;
+import org.telegram.messenger.FdbConfig;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LiteMode;
 import org.telegram.messenger.LocaleController;
@@ -3057,7 +3058,7 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
         aiButton.setContentDescription(getString(R.string.AIEditor));
         ScaleStateListAnimator.apply(aiButton);
         aiButton.setOnClickListener(v -> {
-            if (commentTextView == null) return;
+            if (commentTextView == null || !FdbConfig.getInstance(currentAccount).isAiComposeEnabled()) return;
             MessagesController.getGlobalMainSettings().edit().putInt("aihintshown", 3).apply();
             new AIEditorAlert(getContext(), resourcesProvider)
                 .setText(commentTextView.getText())
@@ -3495,7 +3496,7 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
         topAiButton.setContentDescription(getString(R.string.AIEditor));
         ScaleStateListAnimator.apply(topAiButton);
         topAiButton.setOnClickListener(v -> {
-            if (topCommentTextView == null) return;
+            if (topCommentTextView == null || !FdbConfig.getInstance(currentAccount).isAiComposeEnabled()) return;
             MessagesController.getGlobalMainSettings().edit().putInt("aihintshown", 3).apply();
             new AIEditorAlert(getContext(), resourcesProvider)
                 .setText(topCommentTextView.getText())
@@ -6774,6 +6775,15 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
             if (buttonsAdapter != null) {
                 buttonsAdapter.notifyDataSetChanged();
             }
+            if (id == NotificationCenter.fdbFlagsUpdated) {
+                if (pollLayout != null) {
+                    pollLayout.onFdbFlagsUpdated();
+                }
+                if (richLayout != null) {
+                    richLayout.onFdbFlagsUpdated();
+                }
+                updateAiButtonVisibility();
+            }
         } else if (id == NotificationCenter.currentUserPremiumStatusChanged) {
             currentLimit = MessagesController.getInstance(UserConfig.selectedAccount).getCaptionMaxLengthLimit();
         }
@@ -8286,9 +8296,24 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
     }
 
 
+    private void updateAiButtonVisibility() {
+        if (!FdbConfig.getInstance(currentAccount).isAiComposeEnabled()) {
+            showAiButton(false);
+            return;
+        }
+        final EditTextEmoji active = captionAbove ? topCommentTextView : commentTextView;
+        final boolean hasEnough = active != null
+            && active.getEditText() != null
+            && active.getEditText().getLineCount() > 2
+            && active.getText() != null
+            && !TextUtils.isEmpty(active.getText().toString().trim());
+        showAiButton(hasEnough);
+    }
+
     private boolean shownAiButton;
     private void showAiButton(boolean show_) {
-        final boolean show = show_ && (baseFragment instanceof ChatActivity && !((ChatActivity) baseFragment).isSecretChat());
+        if (aiButton == null || topAiButton == null) return;
+        final boolean show = show_ && FdbConfig.getInstance(currentAccount).isAiComposeEnabled() && (baseFragment instanceof ChatActivity && !((ChatActivity) baseFragment).isSecretChat());
 
         if (shownAiButton == show) return;
         if (show) {

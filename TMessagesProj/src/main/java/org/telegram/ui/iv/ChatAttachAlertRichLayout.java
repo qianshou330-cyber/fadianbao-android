@@ -28,6 +28,7 @@ import android.widget.LinearLayout;
 
 import org.telegram.messenger.AccountInstance;
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.FdbConfig;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.Emoji;
 import org.telegram.messenger.MessageObject;
@@ -160,6 +161,7 @@ public class ChatAttachAlertRichLayout extends ChatAttachAlert.AttachAlertLayout
         toolbar = new RichEditorToolbar(context, toolbarDelegate);
         toolbar.setBackVisible(false);
         toolbar.setTopGradientVisible(false);
+        toolbar.setAiVisible(FdbConfig.getInstance(currentAccount).isAiComposeEnabled());
         updateSendButtonLocked();
         addView(toolbar, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.FILL));
         // while the keyboard rises the layout is already resized and the toolbar still follows the keyboard below it
@@ -180,6 +182,7 @@ public class ChatAttachAlertRichLayout extends ChatAttachAlert.AttachAlertLayout
         @Override public void onRedo() { listView.redo(); }
         @Override public void onEmoji() { toggleEmojiPopup(); }
         @Override public void onAi() {
+            if (!FdbConfig.getInstance(currentAccount).isAiComposeEnabled()) return;
             new RichAIComposeSheet(getContext(), currentAccount, resourcesProvider, richMessage -> listView.addRichMessage(richMessage)).show();
         }
         @Override public void onAttach() { listView.pendingMediaRow = null; openAttach(DEFAULT_ATTACH_LAYOUTS, 0); }
@@ -193,6 +196,7 @@ public class ChatAttachAlertRichLayout extends ChatAttachAlert.AttachAlertLayout
         @Override public void onMath() { listView.onMathClicked(); }
         @Override public void onQuote() { listView.toggleQuoteOnSelection(); updateFormattingButtons(); }
         @Override public void onAiStyle() {
+            if (!FdbConfig.getInstance(currentAccount).isAiComposeEnabled()) return;
             final RichEditorListView.SelectionEdit edit = listView.beginSelectionEdit();
             if (edit == null) return;
             final TL_iv.RichMessage rich = edit.extractRichMessage();
@@ -203,6 +207,12 @@ public class ChatAttachAlertRichLayout extends ChatAttachAlert.AttachAlertLayout
                 .show();
         }
     };
+
+    public void onFdbFlagsUpdated() {
+        if (toolbar != null) {
+            toolbar.setAiVisible(FdbConfig.getInstance(currentAccount).isAiComposeEnabled());
+        }
+    }
 
     private void updateToolbarTopOffset() {
         if (toolbar == null) return;

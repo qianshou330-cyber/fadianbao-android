@@ -23,6 +23,7 @@ import android.widget.FrameLayout;
 import android.widget.TextView;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.FdbConfig;
 import org.telegram.messenger.FileLog;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.AnimatedEmojiDrawable;
@@ -139,6 +140,7 @@ public class DictationController implements DictationRecognizer.Listener, Dictat
     private DictationTextAnimator textAnimator;
     private DictationRecognizer recognizer;
     private DictationAi ai;
+    private GiftMarketMorphMenu externalStylesMenu;
 
     private int regionStart;
     private String original;      // text before any style was applied (↶ target)
@@ -828,7 +830,7 @@ public class DictationController implements DictationRecognizer.Listener, Dictat
         final BulletinFactory f = BulletinFactory.global();
         if (f == null) return;
         if (error != null && ("AICOMPOSE_FLOOD_PREMIUM".equalsIgnoreCase(error.text) || "SUMMARY_FLOOD_PREMIUM".equalsIgnoreCase(error.text))) {
-            f.createSimpleBulletin(R.raw.star_premium_2, LocaleController.getString(R.string.AIEditorLimitTitle), AndroidUtilities.replaceTags(LocaleController.getString(R.string.AIEditorLimitText))).show();
+            f.createSimpleBulletin(R.raw.error, LocaleController.getString(R.string.AIEditorLimitTitle), AndroidUtilities.replaceTags(LocaleController.getString(R.string.AIEditorLimitText))).show();
         } else if (error != null) {
             f.showForError(error);
         } else {
@@ -1208,13 +1210,14 @@ public class DictationController implements DictationRecognizer.Listener, Dictat
             onStop();
             return;
         }
-        if (state != READY) return;
+        if (state != READY || !FdbConfig.getInstance(host.getCurrentAccount()).isAiComposeEnabled()) return;
         apply(lastStyle);
     }
 
     @Override
     public void onIslandMenu(View anchor) {
         if (state != READY && state != BUSY) return;
+        if (!FdbConfig.getInstance(host.getCurrentAccount()).isAiComposeEnabled()) return;
         final GiftMarketMorphMenu menu = new GiftMarketMorphMenu(context, anchor, rp, c -> {
             final int[] a = new int[2], b = new int[2];
             host.getRoot().getLocationInWindow(a);
@@ -1309,6 +1312,10 @@ public class DictationController implements DictationRecognizer.Listener, Dictat
      *  {@code anchor} inside {@code container}; {@code onPick} gets the chosen style. */
     public void showStylesMenu(ViewGroup container, View anchor, org.telegram.ui.Gifts.GiftMarketMorphMenu.Backdrop backdrop,
                                org.telegram.messenger.Utilities.Callback<DictationAi.Style> onPick, Runnable onClosed) {
+        if (!FdbConfig.getInstance(host.getCurrentAccount()).isAiComposeEnabled()) {
+            if (onClosed != null) onClosed.run();
+            return;
+        }
         ensureViews();
         final GiftMarketMorphMenu menu = new GiftMarketMorphMenu(context, anchor, rp, backdrop);
         final int[] a = new int[2];
@@ -1326,7 +1333,11 @@ public class DictationController implements DictationRecognizer.Listener, Dictat
             if (event.getAction() == android.view.KeyEvent.ACTION_UP) menu.close(null);
             return true;
         });
-        menu.setOnClosed(onClosed);
+        menu.setOnClosed(() -> {
+            if (externalStylesMenu == menu) externalStylesMenu = null;
+            if (onClosed != null) onClosed.run();
+        });
+        externalStylesMenu = menu;
         container.addView(menu, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         menu.requestFocus();
         menu.open();
@@ -1334,18 +1345,41 @@ public class DictationController implements DictationRecognizer.Listener, Dictat
 
     /** [VOICE-LIVE-REVIEW] a style on a free text (the live transcript's review), result on the UI thread (null = failed) */
     public void runStyle(DictationAi.Style style, String src, org.telegram.messenger.Utilities.Callback<String> done) {
+        if (!aiAllowed()) {
+            AndroidUtilities.runOnUIThread(() -> done.run(null));
+            return;
+        }
         ensureViews();
         final long started = SystemClock.uptimeMillis();
         ai.apply(style, src, (text, error) -> {
             if (text == null) showAiError(error);
             final long wait = Math.max(0, started + MIN_THINK - SystemClock.uptimeMillis());
-            AndroidUtilities.runOnUIThread(() -> done.run(text), wait);
+            AndroidUtilities.runOnUIThread(() -> done.run(aiAllowed() ? text : null), wait);
         });
     }
 
     /** Secret chats: no Enhance / AI styles (the text would leave the device for the server). */
     private boolean aiAllowed() {
-        return !org.telegram.messenger.DialogObject.isEncryptedDialog(host.getDialogId());
+        return !org.telegram.messenger.DialogObject.isEncryptedDialog(host.getDialogId())
+            && FdbConfig.getInstance(host.getCurrentAccount()).isAiComposeEnabled();
+    }
+
+    public void onFdbFlagsUpdated() {
+        if (aiAllowed()) return;
+        if (externalStylesMenu != null) {
+            final GiftMarketMorphMenu m = externalStylesMenu;
+            externalStylesMenu = null;
+            m.close(null);
+        }
+        if (overlay != null) {
+            overlay.closeMenu();
+        }
+        if (ai != null) {
+            ai.cancel();
+        }
+        if (isActive() && !isListening()) {
+            finishAll();
+        }
     }
 
     /** The field already holds the text (put there by the live transcript): enter the READY state as after dictation —
@@ -1402,7 +1436,7 @@ public class DictationController implements DictationRecognizer.Listener, Dictat
     }
 
     private void apply(DictationAi.Style style) {
-        if (state != READY) return;
+        if (state != READY || !aiAllowed()) return;
         if (regionStart > host.getEditText().length()) regionStart = 0;
         final boolean hadOriginal = original != null;
         if (original == null) original = regionText();
@@ -1640,6 +1674,11 @@ public class DictationController implements DictationRecognizer.Listener, Dictat
         recognizer = null;
         if (ai != null) ai.cancel();
         if (isListening()) endListening();
+        if (externalStylesMenu != null) {
+            final GiftMarketMorphMenu m = externalStylesMenu;
+            externalStylesMenu = null;
+            m.close(null);
+        }
         if (overlay != null) {
             overlay.closeMenu();
             overlay.setIsland(false);

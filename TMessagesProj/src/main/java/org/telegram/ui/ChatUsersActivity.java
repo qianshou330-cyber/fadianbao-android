@@ -44,6 +44,7 @@ import org.telegram.messenger.AnimationNotificationsLocker;
 import org.telegram.messenger.BotWebViewVibrationEffect;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.ContactsController;
+import org.telegram.messenger.FdbConfig;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessageObject;
@@ -422,7 +423,9 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                 }
                 addUsersRow = rowCount++;
                 pinMessagesRow = rowCount++;
-                editTagRow = rowCount++;
+                if (FdbConfig.getInstance(currentAccount).allowMemberTags()) {
+                    editTagRow = rowCount++;
+                }
             }
             changeInfoRow = rowCount++;
             if (isCommunity) {
@@ -627,6 +630,7 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
         super.onFragmentCreate();
         getNotificationCenter().addWeakObserver(this, NotificationCenter.chatInfoDidLoad);
         getNotificationCenter().addWeakObserver(this, NotificationCenter.dialogDeleted);
+        getNotificationCenter().addWeakObserver(this, NotificationCenter.fdbFlagsUpdated);
         if (type != TYPE_USERS || org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowViewGroupMembers()) {
             loadChatParticipants(0, 200);
         }
@@ -638,6 +642,7 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
         super.onFragmentDestroy();
         getNotificationCenter().removeObserver(this, NotificationCenter.chatInfoDidLoad);
         getNotificationCenter().removeObserver(this, NotificationCenter.dialogDeleted);
+        getNotificationCenter().removeObserver(this, NotificationCenter.fdbFlagsUpdated);
     }
 
     @Override
@@ -1127,7 +1132,7 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                     }
                     return;
                 } else if (position == tagsRow) {
-                    if (currentChat == null) return;
+                    if (currentChat == null || !FdbConfig.getInstance(currentAccount).allowMemberTags()) return;
 
                     final TextCell textCell = (TextCell) view;
                     final boolean wasChecked = textCell.isChecked();
@@ -1227,7 +1232,11 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                     } else if (position == pinMessagesRow) {
                         defaultBannedRights.pin_messages = !defaultBannedRights.pin_messages;
                     } else if (position == editTagRow) {
-                        defaultBannedRights.edit_rank = !defaultBannedRights.edit_rank;
+                        if (FdbConfig.getInstance(currentAccount).allowMemberTags()) {
+                            defaultBannedRights.edit_rank = !defaultBannedRights.edit_rank;
+                        } else {
+                            checkCell.setChecked(!checkCell.isChecked());
+                        }
                     } else {
                         if (position == sendMessagesRow) {
                             defaultBannedRights.send_plain = !defaultBannedRights.send_plain;
@@ -2083,6 +2092,11 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                 } else {
                     removeSelfFromStack();
                 }
+            }
+        } else if (id == NotificationCenter.fdbFlagsUpdated) {
+            updateRows();
+            if (listViewAdapter != null) {
+                listViewAdapter.notifyDataSetChanged();
             }
         }
     }

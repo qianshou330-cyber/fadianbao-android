@@ -48,6 +48,7 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.BotWebViewVibrationEffect;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.DialogObject;
+import org.telegram.messenger.FdbConfig;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessagesController;
@@ -1281,6 +1282,7 @@ public class ChatRightsEditActivity extends BaseFragment implements Notification
     public boolean onFragmentCreate() {
         getNotificationCenter().addWeakObserver(this, NotificationCenter.dialogDeleted);
         getNotificationCenter().addWeakObserver(this, NotificationCenter.chatInfoDidLoad);
+        getNotificationCenter().addWeakObserver(this, NotificationCenter.fdbFlagsUpdated);
         return super.onFragmentCreate();
     }
 
@@ -1288,6 +1290,7 @@ public class ChatRightsEditActivity extends BaseFragment implements Notification
     public void onFragmentDestroy() {
         getNotificationCenter().removeObserver(this, NotificationCenter.dialogDeleted);
         getNotificationCenter().removeObserver(this, NotificationCenter.chatInfoDidLoad);
+        getNotificationCenter().removeObserver(this, NotificationCenter.fdbFlagsUpdated);
         super.onFragmentDestroy();
     }
 
@@ -1318,6 +1321,11 @@ public class ChatRightsEditActivity extends BaseFragment implements Notification
                 } else {
                     removeSelfFromStack();
                 }
+            }
+        } else if (id == NotificationCenter.fdbFlagsUpdated) {
+            updateRows(false);
+            if (listViewAdapter != null) {
+                listViewAdapter.notifyDataSetChanged();
             }
         }
     }
@@ -1463,7 +1471,9 @@ public class ChatRightsEditActivity extends BaseFragment implements Notification
 
             addUsersRow = rowCount++;
             pinMessagesRow = rowCount++;
-            editTagsRow = rowCount++;
+            if (FdbConfig.getInstance(currentAccount).allowMemberTags()) {
+                editTagsRow = rowCount++;
+            }
             changeInfoRow = rowCount++;
             if (isForum) {
                 manageTopicsRow = rowCount++;
@@ -1474,7 +1484,7 @@ public class ChatRightsEditActivity extends BaseFragment implements Notification
         permissionsEndRow = rowCount;
 
         if (canEdit) {
-            if (!isChannel && (currentType == TYPE_ADMIN || currentType == TYPE_ADD_BOT && asAdmin || currentType == TYPE_BANNED)) {
+            if (!isChannel && (currentType == TYPE_ADMIN || currentType == TYPE_ADD_BOT && asAdmin || currentType == TYPE_BANNED && FdbConfig.getInstance(currentAccount).allowMemberTags())) {
                 rightsShadowRow = rowCount++;
                 rankRow = rowCount++;
                 rankInfoRow = rowCount++;
@@ -1615,7 +1625,7 @@ public class ChatRightsEditActivity extends BaseFragment implements Notification
                 return true;
             });
         } else if (currentType == TYPE_BANNED) {
-            if (rankRow >= 0) {
+            if (rankRow >= 0 && FdbConfig.getInstance(currentAccount).allowMemberTags()) {
                 final TLRPC.TL_messages_editChatParticipantRank req = new TLRPC.TL_messages_editChatParticipantRank();
                 req.peer = MessagesController.getInputPeer(currentChat);
                 req.participant = MessagesController.getInputPeer(currentUser);

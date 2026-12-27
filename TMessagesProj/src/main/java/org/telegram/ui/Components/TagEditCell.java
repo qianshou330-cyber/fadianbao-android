@@ -35,6 +35,7 @@ import androidx.annotation.Nullable;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.BotWebViewVibrationEffect;
 import org.telegram.messenger.ChatObject;
+import org.telegram.messenger.FdbConfig;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
@@ -272,6 +273,10 @@ public class TagEditCell extends LinearLayout {
     }
 
     public static void showSheet(Context context, int currentAccount, long dialogId, TLRPC.User user, String rank, boolean admin, boolean owner, Theme.ResourcesProvider resourcesProvider) {
+        if (!FdbConfig.getInstance(currentAccount).allowMemberTags()) {
+            FdbConfig.showRestrictedToast(context, "管理员已关闭成员标签功能");
+            return;
+        }
         final MessagesController m = MessagesController.getInstance(currentAccount);
         final TLRPC.Chat chat = m.getChat(-dialogId);
         final BottomSheet.Builder b = new BottomSheet.Builder(context, true, resourcesProvider);
@@ -322,6 +327,21 @@ public class TagEditCell extends LinearLayout {
         layout.addView(button, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48, Gravity.FILL_HORIZONTAL, 14, 19, 14, 12));
 
         final BottomSheet sheet = b.create();
+        final java.lang.ref.WeakReference<BottomSheet> sheetRef = new java.lang.ref.WeakReference<>(sheet);
+        final Runnable[] flagsListenerHolder = new Runnable[1];
+        flagsListenerHolder[0] = () -> {
+            BottomSheet s = sheetRef.get();
+            if (s == null || !s.isShowing()) {
+                FdbConfig.removeListener(flagsListenerHolder[0]);
+                return;
+            }
+            if (!FdbConfig.getInstance(currentAccount).allowMemberTags()) {
+                FdbConfig.removeListener(flagsListenerHolder[0]);
+                FdbConfig.showRestrictedToast(s.getContext(), "管理员已关闭成员标签功能");
+                s.dismiss();
+            }
+        };
+        sheet.setOnDismissListener((android.content.DialogInterface.OnDismissListener) d -> FdbConfig.removeListener(flagsListenerHolder[0]));
 
         sheet.smoothKeyboardAnimationEnabled = true;
         sheet.setBackgroundColorKey(Theme.key_windowBackgroundGray);
@@ -330,6 +350,11 @@ public class TagEditCell extends LinearLayout {
         button.setOnClickListener(v -> {
             if (button.isLoading()) return;
             if (cell.isOverLimit()) return;
+            if (!FdbConfig.getInstance(currentAccount).allowMemberTags()) {
+                FdbConfig.showRestrictedToast(context, "管理员已关闭成员标签功能");
+                sheet.dismiss();
+                return;
+            }
             button.setLoading(true);
 
             AndroidUtilities.hideKeyboard(cell.editTextCell);
@@ -360,6 +385,9 @@ public class TagEditCell extends LinearLayout {
         closeView.setOnClickListener(v -> sheet.dismiss());
 
         sheet.show();
+        if (sheet.isShowing()) {
+            FdbConfig.addListener(flagsListenerHolder[0]);
+        }
 
         final EditTextBoldCursor editText = cell.editTextCell.getTextView();
         editText.post(() -> {
@@ -546,6 +574,11 @@ public class TagEditCell extends LinearLayout {
         } else {
             button.setText(getString(UserObject.isUserSelf(user) ? TextUtils.isEmpty(rank) ? R.string.TagInfoButtonAddMyTag : R.string.TagInfoButtonEditMyTag : TextUtils.isEmpty(rank) ? R.string.TagInfoButtonAddTag : R.string.TagInfoButtonEditTag));
             button.setOnClickListener(v -> {
+                if (!FdbConfig.getInstance(currentAccount).allowMemberTags()) {
+                    FdbConfig.showRestrictedToast(context, "管理员已关闭成员标签功能");
+                    sheet.dismiss();
+                    return;
+                }
                 sheet.dismiss();
                 showSheet(context, currentAccount, dialogId, user, rank, admin, owner, resourcesProvider);
 
@@ -572,7 +605,28 @@ public class TagEditCell extends LinearLayout {
             return;
         }
 
+        final Runnable[] infoFlagsListenerHolder = canEdit ? new Runnable[1] : null;
+        if (canEdit) {
+            final java.lang.ref.WeakReference<BottomSheet> infoSheetRef = new java.lang.ref.WeakReference<>(sheet);
+            infoFlagsListenerHolder[0] = () -> {
+                BottomSheet s = infoSheetRef.get();
+                if (s == null || !s.isShowing()) {
+                    FdbConfig.removeListener(infoFlagsListenerHolder[0]);
+                    return;
+                }
+                if (!FdbConfig.getInstance(currentAccount).allowMemberTags()) {
+                    FdbConfig.removeListener(infoFlagsListenerHolder[0]);
+                    FdbConfig.showRestrictedToast(s.getContext(), "管理员已关闭成员标签功能");
+                    s.dismiss();
+                }
+            };
+            sheet.setOnDismissListener((android.content.DialogInterface.OnDismissListener) d -> FdbConfig.removeListener(infoFlagsListenerHolder[0]));
+        }
+
         sheet.show();
+        if (canEdit && sheet.isShowing()) {
+            FdbConfig.addListener(infoFlagsListenerHolder[0]);
+        }
 
     }
 

@@ -26,6 +26,7 @@ import android.view.View;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.DialogObject;
+import org.telegram.messenger.FdbConfig;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MediaDataController;
 import org.telegram.messenger.MessageObject;
@@ -205,6 +206,12 @@ public class AiAlways {
 
     /** Rewrites {@code text} with the stored setting. {@code done(result, error)} on the UI thread; returns the request id. */
     public static int request(int account, CharSequence text, Setting s, Utilities.Callback2<CharSequence, TLRPC.TL_error> done) {
+        if (!FdbConfig.getInstance(account).isAiComposeEnabled()) {
+            if (done != null) {
+                AndroidUtilities.runOnUIThread(() -> done.run(null, new TLRPC.TL_error()));
+            }
+            return -1;
+        }
         final TLRPC.TL_textWithEntities from = new TLRPC.TL_textWithEntities();
         final CharSequence[] message = new CharSequence[]{text};
         from.entities = MediaDataController.getInstance(account).getEntities(message, true);

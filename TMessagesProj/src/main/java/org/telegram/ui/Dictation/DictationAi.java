@@ -9,6 +9,7 @@ import android.text.TextUtils;
 
 import org.telegram.messenger.AiTonesController;
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.FdbConfig;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
@@ -71,7 +72,9 @@ public class DictationAi {
     public DictationAi(int currentAccount) {
         this.currentAccount = currentAccount;
         try {
-            MessagesController.getInstance(currentAccount).getTonesController().load();
+            if (FdbConfig.getInstance(currentAccount).isAiComposeEnabled()) {
+                MessagesController.getInstance(currentAccount).getTonesController().load();
+            }
         } catch (Exception ignore) {}
     }
 
@@ -97,6 +100,10 @@ public class DictationAi {
 
     public void apply(Style style, String text, Result result) {
         cancel();
+        if (!FdbConfig.getInstance(currentAccount).isAiComposeEnabled()) {
+            AndroidUtilities.runOnUIThread(() -> result.done(null, null));
+            return;
+        }
         if (!style.enhance && style.tone == null && !style.proofread && style.translateLang == null) {
             AndroidUtilities.runOnUIThread(() -> result.done(null, null));
             return;

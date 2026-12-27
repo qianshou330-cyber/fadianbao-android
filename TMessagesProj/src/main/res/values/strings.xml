@@ -10628,7 +10628,7 @@
     <string name="MessageScheduledRepeatOption3Monthly">Every 3 months</string>
     <string name="MessageScheduledRepeatOption6Monthly">Every 6 months</string>
     <string name="MessageScheduledRepeatOptionYearly">Yearly</string>
-    <string name="MessageScheduledRepeatPremium">Subscribe to **FaDianBao Premium** to schedule repeating messages.</string>
+    <string name="MessageScheduledRepeatPremium">Repeating scheduled messages are currently unavailable.</string>
     <string name="DateOfBirth">Date Of Birth</string>
     <string name="DateOfBirthHideYear">Hide Year</string>
     <string name="DateOfBirthAddToProfile">Add to My Profile</string>
@@ -10906,8 +10906,8 @@
     <string name="CocoonFooterLink">https://aiwl2027.com/</string>
     <string name="SummaryTitle">AI Summary</string>
     <string name="SummarySubtitle">Tap to see original text</string>
-    <string name="SummaryLimit">Summarize large messages with AI — unlimited in FaDianBao Premium.</string>
-    <string name="SummaryLimitUpgrade">Upgrade</string>
+    <string name="SummaryLimit">Daily AI summary limit reached. Please try again tomorrow.</string>
+    <string name="SummaryLimitUpgrade">Got It</string>
 
     <string name="StakeDiceTitle">Emoji Stake</string>
     <string name="StakeDiceTitleBeta">Beta</string>
@@ -11207,9 +11207,9 @@
     <string name="AIEditorTabStyle">Style</string>
     <string name="AIEditorTabFix">Fix</string>
     <string name="AIEditorApply">Apply</string>
-    <string name="AIEditorLimitButton">Increase Limit</string>
+    <string name="AIEditorLimitButton">Got It</string>
     <string name="AIEditorLimitTitle">Daily Limit Reached</string>
-    <string name="AIEditorLimitText">Get **FaDianBao Premium** for **50x** more AI text transformation per day.</string>
+    <string name="AIEditorLimitText">Daily AI writing limit reached. Please try again tomorrow.</string>
     <string name="AIEditorChooseStyle">Choose a style</string>
     <string name="AIEditorOriginalText">Original Text</string>
     <string name="AIEditorFrom">From %s</string>
@@ -11249,7 +11249,7 @@
     <string name="AIEditorStyleCreate">Create</string>
     <string name="AIEditorStyleEdit">Save</string>
     <string name="AIEditorStyleLimitTitle">Limit Reached</string>
-    <string name="AIEditorStyleLimitTextPremium">You can save up to %1$d styles, or subscribe to **FaDianBao Premium** for %2$d styles.</string>
+    <string name="AIEditorStyleLimitTextPremium">You can save up to %1$d styles (maximum %2$d).</string>
     <string name="AIEditorStyleLimitText">You can save up to %1$d styles.</string>
     <string name="AIEditorStyleSharedTo">Sent AI Style link to **%s**.</string>
     <string name="AIEditorStyleSharedToSavedMessages">Sent AI Style link to **Saved Messages**</string>

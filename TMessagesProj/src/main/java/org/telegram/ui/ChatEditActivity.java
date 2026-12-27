@@ -54,6 +54,7 @@ import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.ContactsController;
 import org.telegram.messenger.Emoji;
+import org.telegram.messenger.FdbConfig;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.FileLoader;
 import org.telegram.messenger.ImageLocation;
@@ -410,6 +411,7 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
         getNotificationCenter().addWeakObserver(this, NotificationCenter.updateInterfaces);
         getNotificationCenter().addWeakObserver(this, NotificationCenter.dialogDeleted);
         getNotificationCenter().addWeakObserver(this, NotificationCenter.channelRightsUpdated);
+        getNotificationCenter().addWeakObserver(this, NotificationCenter.fdbFlagsUpdated);
 
         if (info != null) {
             loadLinksCount();
@@ -452,6 +454,7 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
         getNotificationCenter().removeObserver(this, NotificationCenter.updateInterfaces);
         getNotificationCenter().removeObserver(this, NotificationCenter.dialogDeleted);
         getNotificationCenter().removeObserver(this, NotificationCenter.channelRightsUpdated);
+        getNotificationCenter().removeObserver(this, NotificationCenter.fdbFlagsUpdated);
         if (nameTextView != null) {
             nameTextView.onDestroy();
         }
@@ -1262,10 +1265,14 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
                 }
             });
 
-            if (ChatObject.canUserDoAdminAction(currentChat, ChatObject.ACTION_MANAGE_WELCOME)) {
+            if (currentChat != null && (currentChat.creator || (currentChat.admin_rights != null && currentChat.admin_rights.manage_welcome_messages))) {
                 welcomeMessagesCell = new TextCell(context);
                 ThemeBind.selectorBackground(welcomeMessagesCell, Theme.getSelectorDrawable(false), null, ThemeBind.of(Theme.key_listSelector));
                 welcomeMessagesCell.setOnClickListener(v -> {
+                    if (!FdbConfig.getInstance(currentAccount).allowWelcomeMessages()) {
+                        FdbConfig.showRestrictedToast(getParentActivity(), "管理员已关闭入群欢迎消息功能");
+                        return;
+                    }
                     Bundle args = new Bundle();
                     args.putInt("chatMode", ChatActivity.MODE_WELCOME_MESSAGES);
                     args.putLong("chat_id", chatId);
@@ -1274,6 +1281,7 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
                     presentFragment(chatActivity);
                 });
                 checkWelcomeMessagesValue();
+                welcomeMessagesCell.setVisibility(FdbConfig.getInstance(currentAccount).allowWelcomeMessages() ? View.VISIBLE : View.GONE);
             }
 
             adminCell = new TextCell(context);
@@ -1936,6 +1944,14 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
                     finishFragment();
                 } else {
                     removeSelfFromStack();
+                }
+            }
+        } else if (id == NotificationCenter.fdbFlagsUpdated) {
+            if (welcomeMessagesCell != null) {
+                boolean allowWelcome = FdbConfig.getInstance(currentAccount).allowWelcomeMessages();
+                welcomeMessagesCell.setVisibility(allowWelcome ? View.VISIBLE : View.GONE);
+                if (allowWelcome) {
+                    checkWelcomeMessagesValue();
                 }
             }
         }

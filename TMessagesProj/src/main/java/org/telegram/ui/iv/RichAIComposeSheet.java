@@ -20,8 +20,10 @@ import android.widget.TextView;
 import androidx.recyclerview.widget.DefaultItemAnimator;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.FdbConfig;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessagesController;
+import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
 import org.telegram.messenger.RichMessageLayout;
 import org.telegram.messenger.Utilities;
@@ -43,7 +45,7 @@ import org.telegram.ui.Stories.recorder.ButtonWithCounterView;
 
 import java.util.ArrayList;
 
-public class RichAIComposeSheet extends BottomSheetWithRecyclerListView {
+public class RichAIComposeSheet extends BottomSheetWithRecyclerListView implements NotificationCenter.NotificationCenterDelegate {
 
     private final int currentAccount;
     private final Utilities.Callback<TL_iv.RichMessage> onAddToPage;
@@ -138,6 +140,11 @@ public class RichAIComposeSheet extends BottomSheetWithRecyclerListView {
 
     @Override
     public void show() {
+        if (!FdbConfig.getInstance(currentAccount).isAiComposeEnabled()) {
+            FdbConfig.showRestrictedToast(getContext(), "管理员已关闭 AI 写作工具");
+            return;
+        }
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.fdbFlagsUpdated);
         super.show();
         AndroidUtilities.runOnUIThread(() -> {
             AndroidUtilities.showKeyboard(promptCell.editText);
@@ -171,6 +178,11 @@ public class RichAIComposeSheet extends BottomSheetWithRecyclerListView {
     }
 
     private void onButtonClick() {
+        if (!FdbConfig.getInstance(currentAccount).isAiComposeEnabled()) {
+            dismiss();
+            FdbConfig.showRestrictedToast(getContext(), "管理员已关闭 AI 写作工具");
+            return;
+        }
         if (loading) return;
         if (result != null) {
             if (onAddToPage != null) onAddToPage.run(result);
@@ -221,11 +233,20 @@ public class RichAIComposeSheet extends BottomSheetWithRecyclerListView {
 
     @Override
     public void dismiss() {
+        NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.fdbFlagsUpdated);
         if (reqId != 0) {
             ConnectionsManager.getInstance(currentAccount).cancelRequest(reqId, true);
             reqId = 0;
         }
         AndroidUtilities.hideKeyboard(promptCell.editText);
         super.dismiss();
+    }
+
+    @Override
+    public void didReceivedNotification(int id, int account, Object... args) {
+        if (id == NotificationCenter.fdbFlagsUpdated && !FdbConfig.getInstance(currentAccount).isAiComposeEnabled()) {
+            dismiss();
+            FdbConfig.showRestrictedToast(getContext(), "管理员已关闭 AI 写作工具");
+        }
     }
 }

@@ -1765,6 +1765,8 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     private int lastRepliesCount;
     private float selectedBackgroundProgress;
     private boolean lastTranslated;
+    private boolean lastSummarized;
+    private boolean lastAllowPollExtensions;
 
     public float viewTop;
     public int backgroundHeight;
@@ -6290,12 +6292,15 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         TLRPC.Message newReply = messageObject.hasValidReplyMessageObject() ? messageObject.replyMessageObject.messageOwner : null;
         boolean messageIdChanged = currentMessageObject == null || currentMessageObject.getId() != messageObject.getId();
         boolean messageChanged = currentMessageObject != messageObject || messageObject.forceUpdate || (isRoundVideo && isPlayingRound != (MediaController.getInstance().isPlayingMessage(currentMessageObject) && delegate != null && !delegate.keyboardIsOpened()));
+        final boolean shouldDrawSummarize = !isCompactMode() && TranslateController.isSummarizable(messageObject);
         boolean dataChanged = currentMessageObject != null && currentMessageObject.getId() == messageObject.getId() && lastSendState == MessageObject.MESSAGE_SEND_STATE_EDITING && messageObject.isSent() ||
                 currentMessageObject == messageObject && (isUserDataChanged() || photoNotSet) ||
                 lastPostAuthor != messageObject.messageOwner.post_author ||
                 wasPinned != isPinned ||
                 newReply != lastReplyMessage ||
-                messageObject.translated != lastTranslated;
+                messageObject.translated != lastTranslated ||
+                messageObject.summarized != lastSummarized ||
+                drawSummarizeButton != shouldDrawSummarize;
         boolean groupChanged = groupedMessages != currentMessagesGroup;
         boolean pollChanged = false;
 
@@ -6364,6 +6369,9 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                         sendAccessibilityEventForVirtualView(ChatMessageAccessibilityNodeProvider.POLL_BUTTONS_START + a, AccessibilityEvent.TYPE_VIEW_SELECTED, getString(chosenAnswer.correct ? R.string.AccDescrQuizCorrectAnswer : R.string.AccDescrQuizIncorrectAnswer));
                     }
                 }
+            }
+            if (!pollChanged && lastAllowPollExtensions != org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowPollExtensions()) {
+                dataChanged = true;
             }
         }
         if (!groupChanged && groupedMessages != null) {
@@ -6442,6 +6450,10 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             linkPreviewY = 0;
             factCheckY = 0;
             lastTranslated = messageObject.translated;
+            lastSummarized = messageObject.summarized;
+            if (messageObject.isPoll()) {
+                lastAllowPollExtensions = org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowPollExtensions();
+            }
             lastSendState = messageObject.messageOwner.send_state;
             lastDeleteDate = messageObject.messageOwner.destroyTime;
             lastViewsCount = messageObject.messageOwner.views;

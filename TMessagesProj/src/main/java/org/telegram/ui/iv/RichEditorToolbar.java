@@ -257,7 +257,7 @@ public class RichEditorToolbar extends FrameLayout implements Theme.Colorable {
             protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
                 final int avail = MeasureSpec.getSize(widthMeasureSpec);
                 int reserved = getPaddingLeft() + getPaddingRight();
-                if (formattingLayout1 != null) {
+                if (formattingLayout1 != null && formattingLayout1.getVisibility() != View.GONE) {
                     formattingLayout1.measure(
                         MeasureSpec.makeMeasureSpec(avail, MeasureSpec.AT_MOST),
                         MeasureSpec.makeMeasureSpec(dp(44), MeasureSpec.EXACTLY));
@@ -800,6 +800,19 @@ public class RichEditorToolbar extends FrameLayout implements Theme.Colorable {
             }
         } catch (Exception e) {
             FileLog.e(e);
+        }
+    }
+
+    public void setAiVisible(boolean visible) {
+        final int vis = visible ? View.VISIBLE : View.GONE;
+        if (aiButton != null) {
+            aiButton.setVisibility(vis);
+        }
+        if (aiStyleButton != null) {
+            aiStyleButton.setVisibility(vis);
+        }
+        if (formattingLayout1 != null) {
+            formattingLayout1.setVisibility(vis);
         }
     }
 }

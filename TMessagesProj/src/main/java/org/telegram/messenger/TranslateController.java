@@ -27,7 +27,6 @@ import org.telegram.ui.Components.Bulletin;
 import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.TranslateAlert2;
 import org.telegram.ui.LaunchActivity;
-import org.telegram.ui.PremiumPreviewFragment;
 import org.telegram.ui.RestrictedLanguagesSelectActivity;
 
 import java.util.ArrayList;
@@ -129,6 +128,7 @@ public class TranslateController extends BaseController {
     public static boolean isSummarizable(MessageObject messageObject) {
         return (
             messageObject != null &&
+            FdbConfig.getInstance(messageObject.currentAccount).allowAiTools() &&
             messageObject.messageOwner != null &&
             messageObject.messageOwner.summary_from_language != null &&
             !messageObject.isOutOwner() &&
@@ -575,16 +575,20 @@ public class TranslateController extends BaseController {
         final long dialogId = messageObject.getDialogId();
 
         if (onScreen && messageObject.messageOwner.summarizedOpen && messageObject.messageOwner.summaryText == null && !isTranslatingDialog(messageObject.getDialogId())) {
-            final MessageObject finalMessageObject = messageObject;
-            pushToSummarize(finalMessageObject, null, (text) -> {
-                finalMessageObject.messageOwner.summaryText = text;
-                if (text == null) {
-                    finalMessageObject.messageOwner.summarizedOpen = false;
-                }
+            if (!FdbConfig.getInstance(currentAccount).allowAiTools()) {
+                messageObject.messageOwner.summarizedOpen = false;
+            } else {
+                final MessageObject finalMessageObject = messageObject;
+                pushToSummarize(finalMessageObject, null, (text) -> {
+                    finalMessageObject.messageOwner.summaryText = text;
+                    if (text == null) {
+                        finalMessageObject.messageOwner.summarizedOpen = false;
+                    }
 
-                getMessagesStorage().updateMessageCustomParams(dialogId, finalMessageObject.messageOwner);
-                NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.messageTranslated, finalMessageObject, true);
-            });
+                    getMessagesStorage().updateMessageCustomParams(dialogId, finalMessageObject.messageOwner);
+                    NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.messageTranslated, finalMessageObject, true);
+                });
+            }
         }
 
         if (!isFeatureAvailable(dialogId)) {
@@ -661,7 +665,9 @@ public class TranslateController extends BaseController {
                     });
                 }
             } else if (finalMessageObject.messageOwner.summarizedOpen) {
-                if (finalMessageObject.messageOwner.translatedSummaryText == null || !language.equals(finalMessageObject.messageOwner.translatedSummaryLanguage)) {
+                if (!FdbConfig.getInstance(currentAccount).allowAiTools()) {
+                    finalMessageObject.messageOwner.summarizedOpen = false;
+                } else if (finalMessageObject.messageOwner.translatedSummaryText == null || !language.equals(finalMessageObject.messageOwner.translatedSummaryLanguage)) {
                     pushToSummarize(finalMessageObject, language, text -> {
                         finalMessageObject.messageOwner.translatedSummaryLanguage = text != null ? language : null;
                         finalMessageObject.messageOwner.translatedSummaryText = text;
@@ -968,6 +974,12 @@ public class TranslateController extends BaseController {
         @Nullable String language,
         Utilities.Callback<TLRPC.TL_textWithEntities> callback
     ) {
+        if (!FdbConfig.getInstance(currentAccount).allowAiTools()) {
+            if (callback != null) {
+                callback.run(null);
+            }
+            return;
+        }
         final int id = Objects.hash(message.getDialogId(), message.getId(), language != null ? 1 : 0);
         if (loadingSummarizations.contains(id)) return;
 
@@ -989,9 +1001,7 @@ public class TranslateController extends BaseController {
                     final BaseFragment lastFragment = LaunchActivity.getSafeLastFragment();
                     if (lastFragment != null) {
                         BulletinFactory.of(lastFragment)
-                            .createSimpleBulletin(R.raw.star_premium_2, getString(R.string.SummaryLimit), getString(R.string.SummaryLimitUpgrade), () -> {
-                                lastFragment.presentFragment(new PremiumPreviewFragment("summarize_limit"));
-                            })
+                            .createSimpleBulletin(R.raw.error, getString(R.string.AIEditorLimitTitle), getString(R.string.SummaryLimit))
                             .setDuration(Bulletin.DURATION_PROLONG)
                             .show(true);
                     }

@@ -48,6 +48,7 @@ import org.json.JSONArray;
 import org.json.JSONTokener;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.Emoji;
+import org.telegram.messenger.FdbConfig;
 import org.telegram.messenger.LanguageDetector;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessageObject;
@@ -368,7 +369,7 @@ public class TranslateAlert2 extends BottomSheet implements NotificationCenter.N
             textWithEntities.entities = reqMessageEntities;
         }
 
-        if (reqSum && reqPeer != null) {
+        if (reqSum && reqPeer != null && FdbConfig.getInstance(currentAccount).allowAiTools()) {
             TLRPC.TL_messages_summarizeText req = new TLRPC.TL_messages_summarizeText();
             req.flags |= 1;
             req.peer = reqPeer;

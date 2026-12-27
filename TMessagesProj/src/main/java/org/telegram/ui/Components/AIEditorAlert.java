@@ -54,6 +54,7 @@ import org.telegram.messenger.AiTonesController;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.utils.code.highlight.CodeHighlighting;
 import org.telegram.messenger.Emoji;
+import org.telegram.messenger.FdbConfig;
 import org.telegram.messenger.FileLoader;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.ImageLocation;
@@ -87,9 +88,7 @@ import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.EditTextCell;
 import org.telegram.ui.Cells.TextCheckCell;
-import org.telegram.ui.Components.Premium.PremiumFeatureBottomSheet;
 import org.telegram.ui.LaunchActivity;
-import org.telegram.ui.PremiumPreviewFragment;
 import org.telegram.ui.ProfileActivity;
 import org.telegram.ui.SelectAnimatedEmojiDialog;
 import org.telegram.ui.Stars.StarsController;
@@ -226,7 +225,11 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
                             .show();
                     })
                     .add(R.drawable.msg_share, getString(R.string.AIEditorShareStyle), () -> {
-                        final String link = "https://t.me/addstyle/" + tone.slug;
+                        String prefix = MessagesController.getInstance(currentAccount).linkPrefix;
+                        if (TextUtils.isEmpty(prefix)) {
+                            prefix = FdbConfig.SHARE_DOMAIN;
+                        }
+                        final String link = "https://" + prefix + "/addstyle/" + tone.slug;
                         new ShareAlert(context, null, link, false, link, false, resourcesProvider) {
                             @Override
                             protected void onSend(LongSparseArray<TLRPC.Dialog> dids, int count, TLRPC.TL_forumTopic topic, boolean showToast) {
@@ -324,7 +327,7 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
                     runSend(0, 0, false);
                     dismiss();
                 })
-                .add(R.drawable.msg_calendar2, getString(self ? R.string.SetReminder : R.string.ScheduleMessage), () -> {
+                .addIf(FdbConfig.getInstance(currentAccount).allowScheduledMessages(), R.drawable.msg_calendar2, getString(self ? R.string.SetReminder : R.string.ScheduleMessage), () -> {
                     AlertsCreator.createScheduleDatePickerDialog(context, dialogId, new AlertsCreator.ScheduleDatePickerDelegate() {
                         @Override
                         public void didSelectDate(boolean notify, int scheduleDate, int scheduleRepeatPeriod) {
@@ -339,15 +342,8 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
         buttonContainer.addView(sendButton, LayoutHelper.createLinear(48, 48, Gravity.RIGHT, 10, 0, 0, 0));
 
         allButton = new ButtonWithCounterView(context, resourcesProvider).setRound();
-        final SpannableStringBuilder limitButtonText = new SpannableStringBuilder(getString(R.string.AIEditorLimitButton));
-        limitButtonText.append(" ");
-        int from = limitButtonText.length();
-        limitButtonText.append("x50");
-        limitButtonText.setSpan(new LimitSpan("x50"), from, limitButtonText.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        allButton.setText(limitButtonText);
-        allButton.setOnClickListener(v -> {
-            new PremiumFeatureBottomSheet(getContext(), PremiumPreviewFragment.PREMIUM_FEATURE_AI_EDITOR, true, resourcesProvider).show();
-        });
+        allButton.setText(getString(R.string.AIEditorLimitButton));
+        allButton.setOnClickListener(v -> dismiss());
 
         FrameLayout.LayoutParams buttonContainerLayoutParams = LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.BOTTOM);
         buttonContainerLayoutParams.leftMargin += backgroundPaddingLeft;
@@ -399,6 +395,7 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
         AndroidUtilities.runOnUIThread(this::showStyleHint);
 
         NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.loadedAiComposeTones);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.fdbFlagsUpdated);
     }
 
     private void updateButton() {
@@ -407,7 +404,9 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
 
     @Override
     public void dismiss() {
+        cancelRequest();
         NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.loadedAiComposeTones);
+        NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.fdbFlagsUpdated);
         if (tonesController != null) {
             tonesController.open = false;
         }
@@ -418,6 +417,12 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
     public void didReceivedNotification(int id, int account, Object... args) {
         if (id == NotificationCenter.loadedAiComposeTones) {
             updateStyles();
+        } else if (id == NotificationCenter.fdbFlagsUpdated) {
+            if (!FdbConfig.getInstance(currentAccount).isAiComposeEnabled()) {
+                cancelRequest();
+                dismiss();
+                FdbConfig.showRestrictedToast(getContext(), "管理员已关闭 AI 写作工具");
+            }
         }
     }
 
@@ -547,6 +552,7 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
     }
 
     private void showStyleHint() {
+        if (!isShowing()) return;
         if (styleTabs != null && styleTabs.getSelectedTone() != null) return; // [AI-ALWAYS] the chat's style is already picked
         if (styleHint != null) {
             styleHint.hide();
@@ -637,18 +643,11 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
     public static void showStylesLimitToast(BulletinFactory bulletinFactory, int currentAccount) {
         if (bulletinFactory == null || bulletinFactory.getContext() == null) return;
         final MessagesController m = MessagesController.getInstance(currentAccount);
-        final boolean isPremium = UserConfig.getInstance(currentAccount).isPremium();
+        final int maxSaved = Math.max(m.config.aicomposeToneSavedLimitDefault.get(), m.config.aicomposeToneSavedLimitPremium.get());
         bulletinFactory.createSimpleBulletin(
-            !isPremium ? R.raw.star_premium_2 : R.raw.error,
+            R.raw.error,
             getString(R.string.AIEditorStyleLimitTitle),
-            replaceSingleTag(
-                !isPremium ?
-                    formatString(R.string.AIEditorStyleLimitTextPremium, m.config.aicomposeToneSavedLimitDefault.get(), m.config.aicomposeToneSavedLimitPremium.get()) :
-                    formatString(R.string.AIEditorStyleLimitText, m.config.aicomposeToneSavedLimitPremium.get()),
-                () -> {
-                    new PremiumFeatureBottomSheet(bulletinFactory.getContext(), PremiumPreviewFragment.PREMIUM_FEATURE_AI_EDITOR, true, bulletinFactory.getResourcesProvider()).show();
-                }
-            )
+            formatString(R.string.AIEditorStyleLimitText, maxSaved)
         ).show();
     }
 
@@ -667,9 +666,9 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
         if (tone == null) {
             if (
                 tonesController.getSavedTonesCount() + 1 >
-                    (UserConfig.getInstance(currentAccount).isPremium() ?
-                        MessagesController.getInstance(currentAccount).config.aicomposeToneSavedLimitPremium.get() :
-                        MessagesController.getInstance(currentAccount).config.aicomposeToneSavedLimitDefault.get()
+                    Math.max(
+                        MessagesController.getInstance(currentAccount).config.aicomposeToneSavedLimitDefault.get(),
+                        MessagesController.getInstance(currentAccount).config.aicomposeToneSavedLimitPremium.get()
                     )
             ) {
                 showStylesLimitToast(BulletinFactory.of(bulletinContainer, resourcesProvider), currentAccount);
@@ -1439,6 +1438,15 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
 
     @Override
     public void show() {
+        if (!FdbConfig.getInstance(currentAccount).isAiComposeEnabled()) {
+            NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.loadedAiComposeTones);
+            NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.fdbFlagsUpdated);
+            if (tonesController != null) {
+                tonesController.open = false;
+            }
+            FdbConfig.showRestrictedToast(getContext(), "管理员已关闭 AI 写作工具");
+            return;
+        }
         super.show();
         if (actionBar != null) {
             actionBar.setTitle(getTitle());
@@ -1792,7 +1800,7 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
             loading = false;
             if (err != null && ("SUMMARY_FLOOD_PREMIUM".equalsIgnoreCase(err.text) || "AICOMPOSE_FLOOD_PREMIUM".equalsIgnoreCase(err.text))) {
                 BulletinFactory.of(bulletinContainer, resourcesProvider)
-                    .createSimpleBulletin(R.raw.star_premium_2, getString(R.string.AIEditorLimitTitle), AndroidUtilities.replaceTags(getString(R.string.AIEditorLimitText)))
+                    .createSimpleBulletin(R.raw.error, getString(R.string.AIEditorLimitTitle), AndroidUtilities.replaceTags(getString(R.string.AIEditorLimitText)))
                     .show();
                 showLimit = true;
                 updateButton();
@@ -1906,7 +1914,7 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
             loading = false;
             if (err != null && ("SUMMARY_FLOOD_PREMIUM".equalsIgnoreCase(err.text) || "AICOMPOSE_FLOOD_PREMIUM".equalsIgnoreCase(err.text))) {
                 BulletinFactory.of(bulletinContainer, resourcesProvider)
-                    .createSimpleBulletin(R.raw.star_premium_2, getString(R.string.AIEditorLimitTitle), AndroidUtilities.replaceTags(getString(R.string.AIEditorLimitText)))
+                    .createSimpleBulletin(R.raw.error, getString(R.string.AIEditorLimitTitle), AndroidUtilities.replaceTags(getString(R.string.AIEditorLimitText)))
                     .show();
                 showLimit = true;
                 updateButton();
@@ -1956,7 +1964,7 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
             requestId = -1;
         }
         loading = false;
-        final SimpleTextView actionBarTitleTextView = actionBar.getTitleTextView();
+        final SimpleTextView actionBarTitleTextView = actionBar != null ? actionBar.getTitleTextView() : null;
         if (actionBarTitleTextView != null) {
             actionBarTitleTextView.setRightDrawable(null);
         }
@@ -2394,38 +2402,7 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
 
     }
 
-    private final class LimitSpan extends ReplacementSpan {
-
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Text text;
-
-        public LimitSpan(CharSequence text) {
-            this.text = new Text(text, 13, AndroidUtilities.getTypeface("fonts/num.otf"));
-            this.text.paint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.CLEAR));
-        }
-
-        @Override
-        public int getSize(@NonNull Paint paint, CharSequence text, int start, int end, @Nullable Paint.FontMetricsInt fm) {
-            return (int) (this.text.getCurrentWidth() + dp(6.66f));
-        }
-
-        @Override
-        public void draw(@NonNull Canvas canvas, CharSequence text, int start, int end, float x, int top, int y, int bottom, @NonNull Paint paint) {
-            final float cy = (top + bottom) / 2f;
-            AndroidUtilities.rectTmp.set(x, cy - dp(7.66f), x + this.text.getCurrentWidth() + dp(6.66f), cy + dp(7.66f));
-
-            canvas.saveLayerAlpha(AndroidUtilities.rectTmp, 0xFF, Canvas.ALL_SAVE_FLAG);
-
-            this.paint.setColor(paint.getColor());
-            canvas.drawRoundRect(AndroidUtilities.rectTmp, dp(5), dp(5), this.paint);
-
-            this.text.draw(canvas, x + dp(3.33f), cy, 0xFFFFFFFF, 1.0f);
-
-            canvas.restore();
-        }
-    }
-
-    public static class CreateAiStyleAlert extends BottomSheetWithRecyclerListView {
+    public static class CreateAiStyleAlert extends BottomSheetWithRecyclerListView implements NotificationCenter.NotificationCenterDelegate {
 
         private final ImageView closeView;
 
@@ -2445,6 +2422,8 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
         private Long emoji_id;
 
         private SelectAnimatedEmojiDialog.SelectAnimatedEmojiDialogWindow selectAnimatedEmojiDialog;
+        private AlertDialog deleteConfirmDialog;
+        private int activeReqId = -1;
 
         public CreateAiStyleAlert(Context context, Theme.ResourcesProvider resourcesProvider) {
             super(context, null, true, false, false, false, ActionBarType.SLIDING, resourcesProvider);
@@ -2528,26 +2507,50 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
                 if (item == null) return;
 
                 if (item.id == 1) {
-                    new AlertDialog.Builder(getContext(), resourcesProvider)
+                    if (deleteConfirmDialog != null) {
+                        try {
+                            deleteConfirmDialog.dismiss();
+                        } catch (Exception ignore) {}
+                        deleteConfirmDialog = null;
+                    }
+                    final AlertDialog confirmDialog = new AlertDialog.Builder(getContext(), resourcesProvider)
                         .setTitle(getString(R.string.AIEditorDeleteStyle))
                         .setMessage(getString(R.string.AIEditorDeleteStyleText))
                         .setNegativeButton(getString(R.string.Cancel), null)
                         .setPositiveButton(getString(R.string.Delete), (di, w) -> {
+                            if (!FdbConfig.getInstance(currentAccount).isAiComposeEnabled()) {
+                                di.dismiss();
+                                dismiss();
+                                return;
+                            }
                             final Browser.Progress progress = di.makeButtonLoading(BUTTON_POSITIVE);
 
                             progress.init();
+                            if (activeReqId >= 0) {
+                                ConnectionsManager.getInstance(currentAccount).cancelRequest(activeReqId, true);
+                                activeReqId = -1;
+                            }
                             final TL_aicompose.deleteTone req = new TL_aicompose.deleteTone();
                             req.tone = TL_aicompose.InputAiComposeTone.from(editing);
-                            ConnectionsManager.getInstance(currentAccount).sendRequestTyped(req, AndroidUtilities::runOnUIThread, (bool, err) -> {
+                            activeReqId = ConnectionsManager.getInstance(currentAccount).sendRequestTyped(req, AndroidUtilities::runOnUIThread, (bool, err) -> {
+                                activeReqId = -1;
                                 progress.end();
                                 di.dismiss();
+                                if (!isShowing()) return;
                                 dismiss();
 
                                 MessagesController.getInstance(currentAccount).getTonesController().remove(editing);
                             });
                         })
                         .makeRed(AlertDialog.BUTTON_POSITIVE)
-                        .show();
+                        .create();
+                    confirmDialog.setOnDismissListener(d -> {
+                        if (deleteConfirmDialog == confirmDialog) {
+                            deleteConfirmDialog = null;
+                        }
+                    });
+                    deleteConfirmDialog = confirmDialog;
+                    confirmDialog.show();
                 }
             });
 
@@ -2599,7 +2602,15 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
                     return;
                 }
 
+                if (!FdbConfig.getInstance(currentAccount).isAiComposeEnabled()) {
+                    dismiss();
+                    return;
+                }
                 button.setLoading(true);
+                if (activeReqId >= 0) {
+                    ConnectionsManager.getInstance(currentAccount).cancelRequest(activeReqId, true);
+                    activeReqId = -1;
+                }
                 if (editing != null) {
                     final TL_aicompose.updateTone req = new TL_aicompose.updateTone();
                     req.flags |= TLObject.FLAG_0;
@@ -2611,8 +2622,10 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
                     req.title = titleCell.getText().toString();
                     req.flags |= TLObject.FLAG_3;
                     req.prompt = promptCell.getText().toString();
-                    ConnectionsManager.getInstance(currentAccount).sendRequestTyped(req, AndroidUtilities::runOnUIThread, (tone, err) -> {
+                    activeReqId = ConnectionsManager.getInstance(currentAccount).sendRequestTyped(req, AndroidUtilities::runOnUIThread, (tone, err) -> {
+                        activeReqId = -1;
                         button.setLoading(false);
+                        if (!isShowing()) return;
                         if (tone != null) {
                             if (onToneEdited != null) {
                                 onToneEdited.run(tone);
@@ -2630,8 +2643,10 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
                     req.emoji_id = emoji_id;
                     req.title = titleCell.getText().toString();
                     req.prompt = promptCell.getText().toString();
-                    ConnectionsManager.getInstance(currentAccount).sendRequestTyped(req, AndroidUtilities::runOnUIThread, (tone, err) -> {
+                    activeReqId = ConnectionsManager.getInstance(currentAccount).sendRequestTyped(req, AndroidUtilities::runOnUIThread, (tone, err) -> {
+                        activeReqId = -1;
                         button.setLoading(false);
+                        if (!isShowing()) return;
                         if (tone != null) {
                             dismiss();
                             if (onToneCreated != null) {
@@ -2811,7 +2826,46 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
                 FileLog.e(e);
             }
         }
-}
+
+        @Override
+        public void show() {
+            if (!FdbConfig.getInstance(currentAccount).isAiComposeEnabled()) {
+                FdbConfig.showRestrictedToast(getContext(), "管理员已关闭 AI 写作工具");
+                return;
+            }
+            NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.fdbFlagsUpdated);
+            super.show();
+        }
+
+        @Override
+        public void dismiss() {
+            if (activeReqId >= 0) {
+                ConnectionsManager.getInstance(currentAccount).cancelRequest(activeReqId, true);
+                activeReqId = -1;
+            }
+            if (selectAnimatedEmojiDialog != null) {
+                try {
+                    selectAnimatedEmojiDialog.dismiss();
+                } catch (Exception ignore) {}
+                selectAnimatedEmojiDialog = null;
+            }
+            if (deleteConfirmDialog != null) {
+                try {
+                    deleteConfirmDialog.dismiss();
+                } catch (Exception ignore) {}
+                deleteConfirmDialog = null;
+            }
+            NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.fdbFlagsUpdated);
+            super.dismiss();
+        }
+
+        @Override
+        public void didReceivedNotification(int id, int account, Object... args) {
+            if (id == NotificationCenter.fdbFlagsUpdated && !FdbConfig.getInstance(currentAccount).isAiComposeEnabled()) {
+                dismiss();
+            }
+        }
+    }
 
     public static class AiStyleAlert extends BottomSheetWithRecyclerListView implements NotificationCenter.NotificationCenterDelegate {
 
@@ -2830,6 +2884,8 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
         private final FrameLayout buttonContainer;
         private final FrameLayout bulletinContainer;
         private final ButtonWithCounterView button;
+        private int saveReqId = -1;
+        private final ArrayList<Integer> exampleReqIds = new ArrayList<>();
 
         public AiStyleAlert(Context context, TL_aicompose.AiComposeTone tone, Theme.ResourcesProvider resourcesProvider) {
             super(context, null, false, false, false, false, ActionBarType.SLIDING, resourcesProvider);
@@ -2932,11 +2988,21 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
                     return;
                 }
 
+                if (!FdbConfig.getInstance(currentAccount).isAiComposeEnabled()) {
+                    dismiss();
+                    return;
+                }
                 button.setLoading(true);
+                if (saveReqId >= 0) {
+                    ConnectionsManager.getInstance(currentAccount).cancelRequest(saveReqId, true);
+                    saveReqId = -1;
+                }
                 final TL_aicompose.saveTone req = new TL_aicompose.saveTone();
                 req.tone = TL_aicompose.InputAiComposeTone.from(tone);
-                ConnectionsManager.getInstance(currentAccount).sendRequestTyped(req, AndroidUtilities::runOnUIThread, (bool, err) -> {
+                saveReqId = ConnectionsManager.getInstance(currentAccount).sendRequestTyped(req, AndroidUtilities::runOnUIThread, (bool, err) -> {
+                    saveReqId = -1;
                     button.setLoading(false);
+                    if (!isShowing()) return;
 
                     if (err != null) {
                         if ("TONES_SAVED_TOO_MANY".equalsIgnoreCase(err.text)) {
@@ -2983,20 +3049,36 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
 
         @Override
         public void show() {
+            if (!FdbConfig.getInstance(currentAccount).isAiComposeEnabled()) {
+                FdbConfig.showRestrictedToast(getContext(), "管理员已关闭 AI 写作工具");
+                return;
+            }
             super.show();
             NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.loadedAiComposeTones);
+            NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.fdbFlagsUpdated);
         }
 
         @Override
         public void dismiss() {
+            if (saveReqId >= 0) {
+                ConnectionsManager.getInstance(currentAccount).cancelRequest(saveReqId, true);
+                saveReqId = -1;
+            }
+            for (int i = 0; i < exampleReqIds.size(); i++) {
+                ConnectionsManager.getInstance(currentAccount).cancelRequest(exampleReqIds.get(i), true);
+            }
+            exampleReqIds.clear();
             super.dismiss();
             NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.loadedAiComposeTones);
+            NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.fdbFlagsUpdated);
         }
 
         @Override
         public void didReceivedNotification(int id, int account, Object... args) {
             if (id == NotificationCenter.loadedAiComposeTones) {
                 button.setText(getString(isAlreadyAdded() ? R.string.AIEditorStyleDone : R.string.AIEditorAddStyle));
+            } else if (id == NotificationCenter.fdbFlagsUpdated && !FdbConfig.getInstance(currentAccount).isAiComposeEnabled()) {
+                dismiss();
             }
         }
 
@@ -3044,16 +3126,23 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
             }
 
             if (examples[exampleIndex] == null) {
+                if (!FdbConfig.getInstance(currentAccount).isAiComposeEnabled()) {
+                    return;
+                }
                 final int index = exampleIndex;
                 final TL_aicompose.getToneExample req = new TL_aicompose.getToneExample();
                 req.tone = TL_aicompose.InputAiComposeTone.from(tone);
                 req.num = index;
-                ConnectionsManager.getInstance(currentAccount).sendRequestTyped(req, AndroidUtilities::runOnUIThread, (example, err) -> {
+                final int[] reqIdHolder = new int[] { -1 };
+                reqIdHolder[0] = ConnectionsManager.getInstance(currentAccount).sendRequestTyped(req, AndroidUtilities::runOnUIThread, (example, err) -> {
+                    exampleReqIds.remove(Integer.valueOf(reqIdHolder[0]));
+                    if (!isShowing()) return;
                     if (example != null) {
                         examples[index] = example;
                         adapter.update(true);
                     }
                 });
+                exampleReqIds.add(reqIdHolder[0]);
             }
 
             adapter.update(true);

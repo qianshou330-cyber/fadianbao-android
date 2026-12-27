@@ -43,6 +43,7 @@ import org.telegram.messenger.AccountInstance;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.Emoji;
+import org.telegram.messenger.FdbConfig;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MediaController;
@@ -499,15 +500,19 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
                                 ((PollCreateCheckCell) holder.itemView).setDivider(true);
                             }
                             listView.setItemAnimator(itemAnimator);
-                            listAdapter.notifyItemRangeInserted(poll2vLimitDurationTimeRow, 3);
+                            int insertedCount = poll2vLimitDurationHideResultsRow >= 0 ? 3 : 1;
+                            listAdapter.notifyItemRangeInserted(poll2vLimitDurationTimeRow, insertedCount);
                         }
                     } else {
                         pollLimitDuration = 0;
                         pollLimitDeadline = 0;
                         int prevPoll2vLimitDurationRow = poll2vLimitDurationTimeRow;
+                        int prevRemovedCount = poll2vLimitDurationHideResultsRow >= 0 ? 3 : 1;
                         updateRows();
                         listView.setItemAnimator(itemAnimator);
-                        listAdapter.notifyItemRangeRemoved(prevPoll2vLimitDurationRow, 3);
+                        if (prevPoll2vLimitDurationRow >= 0) {
+                            listAdapter.notifyItemRangeRemoved(prevPoll2vLimitDurationRow, prevRemovedCount);
+                        }
 
                         RecyclerView.ViewHolder holder = listView.findViewHolderForAdapterPosition(poll2vLimitDurationRow);
                         if (holder != null && holder.itemView instanceof PollCreateCheckCell) {
@@ -869,14 +874,15 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
             }
         }
 
+        final boolean allowPollExt = FdbConfig.getInstance(parentAlert.currentAccount).allowPollExtensions();
         TLRPC.TL_messageMediaPoll poll = new TLRPC.TL_messageMediaPoll();
         poll.poll = new TLRPC.TL_poll();
         poll.poll.multiple_choice = multipleChoise;
         poll.poll.quiz = quizPoll;
         poll.poll.public_voters = !anonymousPoll;
-        poll.poll.open_answers = allowAddingOptions;
-        poll.poll.revoting_disabled = !allowRevoting;
-        poll.poll.shuffle_answers = shuffleOptions;
+        poll.poll.open_answers = allowPollExt && allowAddingOptions;
+        poll.poll.revoting_disabled = allowPollExt && !allowRevoting;
+        poll.poll.shuffle_answers = allowPollExt && shuffleOptions;
         poll.poll.subscribers_only = poll2vSubscribersOnlyRow.checked;
         if (poll2vLimitByCountryRow.checked && !countriesList.isEmpty()) {
             poll.poll.flags |= TLObject.FLAG_12;
@@ -885,11 +891,11 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
         poll.poll.creator = true;
 
         if (pollLimitDuration != 0) {
-            poll.poll.hide_results_until_close = hideResults;
+            poll.poll.hide_results_until_close = allowPollExt && hideResults;
             poll.poll.close_period = pollLimitDuration;
             poll.poll.flags |= TLObject.FLAG_4;
         } else if (pollLimitDeadline != 0) {
-            poll.poll.hide_results_until_close = hideResults;
+            poll.poll.hide_results_until_close = allowPollExt && hideResults;
             poll.poll.close_date = pollLimitDeadline;
             poll.poll.flags |= TLObject.FLAG_5;
         }
@@ -1262,6 +1268,7 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
                 allowAddingRow = rowCount++;
             }
         } else {
+            final boolean allowPollExt = FdbConfig.getInstance(parentAlert.currentAccount).allowPollExtensions();
             TLRPC.Chat chat = ((ChatActivity) parentAlert.baseFragment).getCurrentChat();
             final boolean isChannel = ChatObject.isChannel(chat) && !chat.megagroup;
             if (!isChannel) {
@@ -1270,13 +1277,18 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
                 anonymousPoll = true;
             }
             poll2vMultipleRow = rowCount++;
-            if (!isChannel) {
+            if (allowPollExt && !isChannel) {
                 poll2vAllowAddingRow = rowCount++;
             } else {
                 allowAddingOptions = false;
             }
-            poll2vAllowRevotingRow = rowCount++;
-            poll2vShuffleRow = rowCount++;
+            if (allowPollExt) {
+                poll2vAllowRevotingRow = rowCount++;
+                poll2vShuffleRow = rowCount++;
+            } else {
+                allowRevoting = !quizPoll;
+                shuffleOptions = false;
+            }
             poll2vQuizRow = rowCount++;
             if (isChannel) {
                 poll2vSubscribersOnlyRow.row = rowCount++;
@@ -1289,8 +1301,14 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
             poll2vLimitDurationRow = rowCount++;
             if (pollLimitDuration != 0 || pollLimitDeadline != 0) {
                 poll2vLimitDurationTimeRow = rowCount++;
-                poll2vLimitDurationHideResultsRow = rowCount++;
-                poll2vLimitDurationHideResultsRowInfo = rowCount++;
+                if (allowPollExt) {
+                    poll2vLimitDurationHideResultsRow = rowCount++;
+                    poll2vLimitDurationHideResultsRowInfo = rowCount++;
+                } else {
+                    hideResults = false;
+                }
+            } else if (!allowPollExt) {
+                hideResults = false;
             }
             settingsSectionRow = rowCount++;
             if (quizPoll) {
@@ -1300,6 +1318,19 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
             }
         }
         emptyRow = rowCount++;
+    }
+
+    public void onFdbFlagsUpdated() {
+        if (destroyed || todo) {
+            return;
+        }
+        updateRows();
+        if (listAdapter != null) {
+            listAdapter.notifyDataSetChanged();
+        }
+        if (parentAlert.getCurrentAttachLayout() == this) {
+            checkDoneButton();
+        }
     }
 
     @Override

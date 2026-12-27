@@ -23,8 +23,10 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.FdbConfig;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessagesController;
+import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.Utilities;
@@ -35,7 +37,7 @@ import org.telegram.ui.Stories.DarkThemeResourceProvider;
 import org.telegram.ui.Stories.recorder.CaptionContainerView;
 import org.telegram.ui.Stories.recorder.HintView2;
 
-public class CaptionPhotoViewer extends CaptionContainerView {
+public class CaptionPhotoViewer extends CaptionContainerView implements NotificationCenter.NotificationCenterDelegate {
 
     private boolean addPhotoVisible;
     private final ImageView addPhotoButton;
@@ -135,6 +137,7 @@ public class CaptionPhotoViewer extends CaptionContainerView {
         aiButton.setScaleX(0.6f);
         aiButton.setScaleY(0.6f);
         aiButton.setOnClickListener(v -> {
+            if (!FdbConfig.getInstance(currentAccount).isAiComposeEnabled()) return;
             MessagesController.getGlobalMainSettings().edit().putInt("aihintshown", 3).apply();
             new AIEditorAlert(getContext(), new DarkThemeResourceProvider())
                 .setText(editText.getText())
@@ -527,9 +530,59 @@ public class CaptionPhotoViewer extends CaptionContainerView {
     }
 
 
+    private int observedAccount = -1;
+
+    @Override
+    public void setAccount(int currentAccount) {
+        if (observedAccount >= 0 && observedAccount != currentAccount) {
+            NotificationCenter.getInstance(observedAccount).removeObserver(this, NotificationCenter.fdbFlagsUpdated);
+            observedAccount = currentAccount;
+            NotificationCenter.getInstance(observedAccount).addWeakObserver(this, NotificationCenter.fdbFlagsUpdated);
+        }
+        super.setAccount(currentAccount);
+        updateAiButtonVisibility();
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        if (observedAccount >= 0) {
+            NotificationCenter.getInstance(observedAccount).removeObserver(this, NotificationCenter.fdbFlagsUpdated);
+        }
+        observedAccount = currentAccount;
+        NotificationCenter.getInstance(observedAccount).addWeakObserver(this, NotificationCenter.fdbFlagsUpdated);
+        updateAiButtonVisibility();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        if (observedAccount >= 0) {
+            NotificationCenter.getInstance(observedAccount).removeObserver(this, NotificationCenter.fdbFlagsUpdated);
+            observedAccount = -1;
+        }
+        super.onDetachedFromWindow();
+    }
+
+    @Override
+    public void didReceivedNotification(int id, int account, Object... args) {
+        if (id == NotificationCenter.fdbFlagsUpdated) {
+            updateAiButtonVisibility();
+        }
+    }
+
+    public void updateAiButtonVisibility() {
+        final boolean hasEnough = editText != null
+            && editText.getEditText() != null
+            && editText.getEditText().getLineCount() > 2
+            && editText.getText() != null
+            && !TextUtils.isEmpty(editText.getText().toString().trim());
+        showAiButton(hasEnough);
+    }
+
     private boolean shownAiButton;
     private void showAiButton(boolean show_) {
-        final boolean show = show_;
+        if (aiButton == null) return;
+        final boolean show = show_ && FdbConfig.getInstance(currentAccount).isAiComposeEnabled();
 
         if (shownAiButton == show) return;
         if (show) {

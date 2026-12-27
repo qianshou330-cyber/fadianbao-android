@@ -60,6 +60,7 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.Emoji;
+import org.telegram.messenger.FdbConfig;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
@@ -1137,6 +1138,10 @@ public class LiveCommentsView extends FrameLayout implements NotificationCenter.
     }
 
     public int send(long send_as, TLRPC.TL_textWithEntities text, long stars) {
+        if (!FdbConfig.getInstance(currentAccount).allowGroupCallComments()) {
+            FdbConfig.showRestrictedToast(getContext(), "管理员已关闭群通话弹幕评论功能");
+            return Integer.MIN_VALUE;
+        }
         final int id = UserConfig.getInstance(currentAccount).getNewMessageId();
         final TL_phone.sendGroupCallMessage req = new TL_phone.sendGroupCallMessage();
         req.call = inputCall;

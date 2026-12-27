@@ -2708,6 +2708,10 @@ public class ChatActivity extends BaseFragment implements
         chatMode = arguments.getInt("chatMode", 0);
         quickReplyShortcut = arguments.getString("quick_reply", null);
         welcomeMessagesChatId = arguments.getLong("welcome_messages_chat_id", 0);
+        if (chatMode == MODE_WELCOME_MESSAGES && !FdbConfig.getInstance(currentAccount).allowWelcomeMessages()) {
+            FdbConfig.showRestrictedToast(getParentActivity(), "管理员已关闭入群欢迎消息功能");
+            return false;
+        }
         voiceChatHash = arguments.getString("voicechat", null);
         openVideoChat = arguments.getBoolean("videochat", false);
         livestream = !TextUtils.isEmpty(arguments.getString("livestream", null));
@@ -21843,6 +21847,11 @@ public class ChatActivity extends BaseFragment implements
     public void didReceivedNotification(int id, int account, final Object... args) {
         if (id == NotificationCenter.fdbFlagsUpdated) {
             LaunchActivity.syncFdbScreenCaptureCallbackApi34();
+            if (chatMode == MODE_WELCOME_MESSAGES && !FdbConfig.getInstance(currentAccount).allowWelcomeMessages()) {
+                FdbConfig.showRestrictedToast(getParentActivity(), "管理员已关闭入群欢迎消息功能");
+                finishFragment();
+                return;
+            }
             if (chatActivityEnterView != null) {
                 chatActivityEnterView.checkChannelRights();
             }
@@ -21886,6 +21895,41 @@ public class ChatActivity extends BaseFragment implements
             checkActionBarMenu(fragmentOpened);
             if (flagSecure != null) {
                 flagSecure.invalidate();
+            }
+            if (!FdbConfig.getInstance(currentAccount).allowPollExtensions() && isInPollAddOptionMode()) {
+                pollAddOptionModeClose();
+            }
+            final boolean allowAiTools = FdbConfig.getInstance(currentAccount).allowAiTools();
+            if (!allowAiTools && messages != null) {
+                for (int i = 0, n = messages.size(); i < n; i++) {
+                    MessageObject msg = messages.get(i);
+                    if (msg != null && (msg.summarized || (msg.messageOwner != null && msg.messageOwner.summarizedOpen))) {
+                        if (msg.messageOwner != null) {
+                            msg.messageOwner.summarizedOpen = false;
+                        }
+                        msg.updateTranslation(true);
+                        msg.forceUpdate = true;
+                    }
+                }
+            }
+            if (chatListView != null) {
+                for (int i = 0, n = chatListView.getChildCount(); i < n; i++) {
+                    View child = chatListView.getChildAt(i);
+                    if (child instanceof ChatMessageCell) {
+                        MessageObject msg = ((ChatMessageCell) child).getMessageObject();
+                        if (msg != null) {
+                            if (!allowAiTools && (msg.summarized || (msg.messageOwner != null && msg.messageOwner.summarizedOpen))) {
+                                if (msg.messageOwner != null) {
+                                    msg.messageOwner.summarizedOpen = false;
+                                }
+                                msg.updateTranslation(true);
+                                msg.forceUpdate = true;
+                            } else if (msg.isPoll() || msg.summarized || (msg.messageOwner != null && (msg.messageOwner.summarizedOpen || msg.messageOwner.summary_from_language != null))) {
+                                msg.forceUpdate = true;
+                            }
+                        }
+                    }
+                }
             }
             updateVisibleRows();
             return;
@@ -41668,7 +41712,21 @@ public class ChatActivity extends BaseFragment implements
 
         @Override
         public void didPressSummarize(ChatMessageCell cell, boolean byReply) {
-            final MessageObject msg = cell.getMessageObject();
+            final MessageObject msg = cell != null ? cell.getMessageObject() : null;
+            if (!FdbConfig.getInstance(currentAccount).allowAiTools()) {
+                if (msg != null && (msg.summarized || (msg.messageOwner != null && msg.messageOwner.summarizedOpen))) {
+                    if (msg.messageOwner != null) {
+                        msg.messageOwner.summarizedOpen = false;
+                    }
+                    msg.updateTranslation(true);
+                    msg.forceUpdate = true;
+                    forceUpdate(cell, true, true);
+                }
+                return;
+            }
+            if (msg == null || msg.messageOwner == null) {
+                return;
+            }
             msg.messageOwner.summarizedOpen = !msg.messageOwner.summarizedOpen;
             final boolean opened = msg.messageOwner.summarizedOpen;
             msg.updateTranslation(true);
@@ -41753,7 +41811,7 @@ public class ChatActivity extends BaseFragment implements
 
         @Override
         public boolean allowAddPollOptions() {
-            return chatMode == 0;
+            return chatMode == 0 && FdbConfig.getInstance(currentAccount).allowPollExtensions();
         }
 
         @Override
@@ -48853,6 +48911,10 @@ public class ChatActivity extends BaseFragment implements
     private PollAddOptionFieldLayout pollAddOptionFieldLayout;
 
     private void pollAddOptionModeStart(ChatMessageCell cell) {
+        if (!FdbConfig.getInstance(currentAccount).allowPollExtensions()) {
+            FdbConfig.showRestrictedToast(getParentActivity(), "管理员已关闭超级投票扩展功能");
+            return;
+        }
         if (cell == null || chatActivityEnterView == null || isInPollAddOptionMode() || cell.getMessageObject() == null) {
             return;
         }
@@ -48946,6 +49008,11 @@ public class ChatActivity extends BaseFragment implements
     }
 
     private void pollAddOptionModeComplete(ChatMessageCell cell) {
+        if (!FdbConfig.getInstance(currentAccount).allowPollExtensions()) {
+            pollAddOptionModeClose();
+            FdbConfig.showRestrictedToast(getParentActivity(), "管理员已关闭超级投票扩展功能");
+            return;
+        }
         if (!isInPollAddOptionMode() || pollAddOptionFieldLayout == null || pollAddOptionFieldLayout.cellToWatch != cell) {
             return;
         }

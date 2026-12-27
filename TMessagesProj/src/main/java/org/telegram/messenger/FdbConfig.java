@@ -70,7 +70,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * FaDianBao (发电报) centralized enterprise feature flags (64 server flags + 1 local call flag),
+ * FaDianBao (发电报) centralized enterprise feature flags (70 server flags + 1 local call flag),
  * runtime server override (SharedPreferences + async fdb_server.json),
  * anti-DDoS Ed25519 signed route failover, admin 6-digit invite code,
  * screenshot protection, multi-CDN 60s circuit-breaker failover,
@@ -222,6 +222,13 @@ public class FdbConfig {
         m.put("allow_custom_proxy", false);
         m.put("allow_cloud_drafts", true);
         m.put("allow_channel_comments", true);
+        // Round 29 parity & private AI capabilities v4.0.29 (6)
+        m.put("allow_welcome_messages", true);
+        m.put("allow_member_tags", true);
+        m.put("allow_poll_extensions", true);
+        m.put("allow_repeat_scheduled", true);
+        m.put("allow_group_call_comments", true);
+        m.put("allow_ai_tools", false);
         DEFAULT_FLAGS = Collections.unmodifiableMap(m);
     }
 
@@ -271,6 +278,8 @@ public class FdbConfig {
     private boolean storyDefaultNoForwards = true;
     private int storyMaxVideoSec = 30;
     private int storyDailyLimit = 5;
+    // Round 29: Private OpenAI-compatible AI compose availability (synced from help.getAppConfig "ai_compose_enabled")
+    private boolean aiComposeEnabled = false;
 
     public static FdbConfig getInstance(int account) {
         int idx = Math.max(0, Math.min(account, UserConfig.MAX_ACCOUNT_COUNT - 1));
@@ -387,6 +396,7 @@ public class FdbConfig {
             storyDefaultNoForwards = prefs.getBoolean("fdb_story_default_noforwards", true);
             storyMaxVideoSec = Math.max(5, Math.min(300, prefs.getInt("fdb_story_max_video_sec", 30)));
             storyDailyLimit = Math.max(1, prefs.getInt("fdb_story_daily_limit", 5));
+            aiComposeEnabled = prefs.getBoolean("fdb_ai_compose_enabled", false);
         }
     }
 
@@ -420,6 +430,7 @@ public class FdbConfig {
             storyDefaultNoForwards = true;
             storyMaxVideoSec = 30;
             storyDailyLimit = 5;
+            aiComposeEnabled = false;
         }
         Utilities.globalQueue.postRunnable(() -> {
             try {
@@ -598,6 +609,10 @@ public class FdbConfig {
                         toSaveInt.put("fdb_story_daily_limit", daily);
                         foundAny = true;
                     }
+                } else if ("ai_compose_enabled".equals(k) && kv.value instanceof TLRPC.TL_jsonBool) {
+                    aiComposeEnabled = ((TLRPC.TL_jsonBool) kv.value).value;
+                    toSaveBool.put("fdb_ai_compose_enabled", aiComposeEnabled);
+                    foundAny = true;
                 } else if (k.startsWith("fdb_") && kv.value instanceof TLRPC.TL_jsonBool) {
                     String flagName = k.substring(4);
                     if (DEFAULT_FLAGS.containsKey(flagName)) {
@@ -1361,7 +1376,7 @@ public class FdbConfig {
         return !isAllowed("allow_media_download") || isGlobalProtectContent();
     }
 
-    // ── Typed Getters for All 64 Enterprise Feature Flags ────────────────────
+    // ── Typed Getters for All 70 Enterprise Feature Flags ────────────────────
 
     // Media sending (8)
     public boolean allowSendImage() { return isAllowed("allow_send_image"); }
@@ -1453,6 +1468,15 @@ public class FdbConfig {
     public boolean allowCustomProxy() { return isAllowed("allow_custom_proxy"); }
     public boolean allowCloudDrafts() { return isAllowed("allow_cloud_drafts"); }
     public boolean allowChannelComments() { return isAllowed("allow_channel_comments"); }
+
+    // Round 29 parity & private AI capabilities v4.0.29 (6)
+    public boolean allowWelcomeMessages() { return isAllowed("allow_welcome_messages"); }
+    public boolean allowMemberTags() { return isAllowed("allow_member_tags"); }
+    public boolean allowPollExtensions() { return isAllowed("allow_poll_extensions"); }
+    public boolean allowRepeatScheduled() { return isAllowed("allow_repeat_scheduled"); }
+    public boolean allowGroupCallComments() { return isAllowed("allow_group_call_comments"); }
+    public boolean allowAiTools() { return isAllowed("allow_ai_tools"); }
+    public synchronized boolean isAiComposeEnabled() { return allowAiTools() && aiComposeEnabled; }
 
     public static void showRestrictedToast(Context context, String message) {
         Context ctx = context != null ? context : ApplicationLoader.applicationContext;

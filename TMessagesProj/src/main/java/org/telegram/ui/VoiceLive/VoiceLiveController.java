@@ -171,7 +171,7 @@ public class VoiceLiveController implements DictationRecognizer.Listener, VoiceL
 
     private void enterReview(Object style) {
         final String src = text.trim();
-        if (src.isEmpty() || overlay == null) return;
+        if (src.isEmpty() || overlay == null || !host.enhanceAllowed()) return;
         AndroidUtilities.cancelRunOnUIThread(watchdog);
         AndroidUtilities.cancelRunOnUIThread(tapCheck);
         stopAudio();
@@ -187,6 +187,7 @@ public class VoiceLiveController implements DictationRecognizer.Listener, VoiceL
         host.runAiStyle(style, beforeStyle, result -> { // every style works on the dictated original
             if (state != REVIEW || overlay == null) return;
             overlay.setBusy(false);
+            if (!host.enhanceAllowed()) return;
             if (result != null && !result.trim().isEmpty()) {
                 text = result;
                 overlay.rebuildTo(result);
@@ -561,7 +562,7 @@ public class VoiceLiveController implements DictationRecognizer.Listener, VoiceL
                 @Override public void onSpeechSettingsClick() { fieldSpeechSettings(); }
                 @Override public boolean isIconPlus() { return host.fieldIconPlus(); }
                 @Override public void onStylesMenu() {
-                    if (fieldOverlay == null || text.trim().isEmpty()) return;
+                    if (fieldOverlay == null || text.trim().isEmpty() || !host.enhanceAllowed()) return;
                     host.showFieldStylesMenu(fieldOverlay, style -> fieldStyle(style));
                 }
                 @Override public void onSendText() { fieldSend(); }
@@ -904,7 +905,7 @@ public class VoiceLiveController implements DictationRecognizer.Listener, VoiceL
     private boolean styling;
 
     private void fieldRestyle(Object style) {
-        if (style == null || styling || fieldOverlay == null) return;
+        if (style == null || styling || fieldOverlay == null || !host.enhanceAllowed()) return;
         if (editView != null) {
             endEditing(false); // the edit becomes the frozen text below
         }
@@ -924,7 +925,7 @@ public class VoiceLiveController implements DictationRecognizer.Listener, VoiceL
             AndroidUtilities.runOnUIThread(() -> {
             final String result = result0;
             styling = false;
-            if (state == IDLE) {
+            if (state == IDLE || !host.enhanceAllowed()) {
                 if (fieldOverlay != null) fieldOverlay.setBusy(false);
                 return;
             }
@@ -946,6 +947,25 @@ public class VoiceLiveController implements DictationRecognizer.Listener, VoiceL
             }
             }, wait);
         });
+    }
+
+    public void onFdbFlagsUpdated() {
+        if (host.enhanceAllowed()) {
+            if (fieldOverlay != null) fieldOverlay.invalidate();
+            return;
+        }
+        if (styling) {
+            styling = false;
+            if (fieldOverlay != null) fieldOverlay.setBusy(false);
+        }
+        if (fieldOverlay != null) {
+            fieldOverlay.setPillAlpha(1f);
+            fieldOverlay.invalidate();
+        }
+        if (state == REVIEW && overlay != null) {
+            overlay.setBusy(false);
+            overlay.invalidate();
+        }
     }
 
     // ---------------------------------------------------------------- [VOICE-FIELD-LANG] the language pill
@@ -1455,7 +1475,7 @@ public class VoiceLiveController implements DictationRecognizer.Listener, VoiceL
 
     @Override
     public void onEditMenuClick(android.graphics.RectF anchor) {
-        if (text.trim().isEmpty() || overlay == null) return;
+        if (text.trim().isEmpty() || overlay == null || !host.enhanceAllowed()) return;
         // user 11-13: the chat's ⋮ menu code — it grows out of the Edit pill's own glass, folds back on an outside tap
         host.showAiStylesMenu(overlay, style -> {
             if (text.trim().isEmpty()) return;

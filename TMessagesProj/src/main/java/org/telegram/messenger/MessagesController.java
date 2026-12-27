@@ -9658,6 +9658,10 @@ public class MessagesController extends BaseController implements NotificationCe
             final TLRPC.Chat chat = dialogId < 0 ? getChat(-dialogId): null;
 
             if (mode == ChatActivity.MODE_WELCOME_MESSAGES) {
+                if (!FdbConfig.getInstance(currentAccount).allowWelcomeMessages()) {
+                    processLoadedMessages(new TLRPC.TL_messages_messages(), 0, dialogId, mergeDialogId, count, max_id, offset_date, false, classGuid, first_unread, last_message_id, unread_count, last_date, load_type, false, mode, threadMessageId, loadIndex, queryFromServer, mentionsCount, processMessages, isTopic, null);
+                    return;
+                }
                 TL_ephemeral.TL_getWelcomeMessages req = new TL_ephemeral.TL_getWelcomeMessages();
                 req.peer = getInputPeer(dialogId);
                 req.hash = hash;

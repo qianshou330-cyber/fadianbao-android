@@ -100,6 +100,7 @@ import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.Emoji;
 import org.telegram.messenger.EmojiData;
+import org.telegram.messenger.FdbConfig;
 import org.telegram.messenger.FileLoader;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.ImageLoader;
@@ -1128,6 +1129,7 @@ public class GroupCallActivity extends BottomSheet implements NotificationCenter
         accountInstance.getNotificationCenter().removeObserver(this, NotificationCenter.groupCallScreencastStateChanged);
         accountInstance.getNotificationCenter().removeObserver(this, NotificationCenter.groupCallSpeakingUsersUpdated);
         accountInstance.getNotificationCenter().removeObserver(this, NotificationCenter.conferenceEmojiUpdated);
+        accountInstance.getNotificationCenter().removeObserver(this, NotificationCenter.fdbFlagsUpdated);
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.webRtcMicAmplitudeEvent);
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.didEndCall);
         super.dismiss();
@@ -1395,6 +1397,28 @@ public class GroupCallActivity extends BottomSheet implements NotificationCenter
         } else if (id == NotificationCenter.conferenceEmojiUpdated) {
             VoIPService voip = VoIPService.getSharedInstance();
             encryptionDrawable.setEmojis(voip != null && voip.conference != null ? voip.conference.getEmojis() : null);
+        } else if (id == NotificationCenter.fdbFlagsUpdated) {
+            boolean allowComments = FdbConfig.getInstance(currentAccount).allowGroupCallComments();
+            if (!allowComments) {
+                pendingCommentsEnabled = null;
+                if (callMessageEnterView != null) {
+                    callMessageEnterView.hidePopup(false);
+                    callMessageEnterView.hideEmojiView();
+                    callMessageEnterView.closeKeyboard();
+                }
+                if (reactionsContainerLayout != null) {
+                    CustomEmojiReactionsWindow w = reactionsContainerLayout.getReactionsWindow();
+                    if (w != null && w.isShowing()) {
+                        w.dismissWithAlpha();
+                        reactionsContainerLayout.reset();
+                    }
+                }
+            }
+            if (groupCallMessagesListView != null) {
+                groupCallMessagesListView.setVisibility(allowComments ? View.VISIBLE : View.GONE);
+            }
+            updateItems();
+            updateButtonsVisibility(true);
         }
     }
 
@@ -1616,7 +1640,7 @@ public class GroupCallActivity extends BottomSheet implements NotificationCenter
             inviteItem.setVisibility(View.GONE);
         }
 
-        if (call != null && call.call != null && call.call.can_change_messages_enabled) {
+        if (call != null && call.call != null && call.call.can_change_messages_enabled && FdbConfig.getInstance(currentAccount).allowGroupCallComments()) {
             enableComments.setVisibility(call.call.messages_enabled ? View.GONE : View.VISIBLE);
             disableComments.setVisibility(call.call.messages_enabled ? View.VISIBLE : View.GONE);
         } else {
@@ -2420,6 +2444,7 @@ public class GroupCallActivity extends BottomSheet implements NotificationCenter
         accountInstance.getNotificationCenter().addWeakObserver(this, NotificationCenter.groupCallScreencastStateChanged);
         accountInstance.getNotificationCenter().addWeakObserver(this, NotificationCenter.groupCallSpeakingUsersUpdated);
         accountInstance.getNotificationCenter().addWeakObserver(this, NotificationCenter.conferenceEmojiUpdated);
+        accountInstance.getNotificationCenter().addWeakObserver(this, NotificationCenter.fdbFlagsUpdated);
         NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.webRtcMicAmplitudeEvent);
         NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.didEndCall);
 
@@ -5210,6 +5235,7 @@ public class GroupCallActivity extends BottomSheet implements NotificationCenter
             groupCallMessagesListView.setGroupCall(accountInstance.getCurrentAccount(), call.getInputGroupCall(false));
         }
         containerView.addView(groupCallMessagesListView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, 0, 0, 0, 0, 0));
+        groupCallMessagesListView.setVisibility(FdbConfig.getInstance(currentAccount).allowGroupCallComments() ? View.VISIBLE : View.GONE);
 
         liveCaptionsView = new LiveCaptionsView(context);
         liveCaptionsView.setOnContentHeightChanged(this::checkGroupCallUiPositions_MessagesList);
@@ -5830,6 +5856,10 @@ public class GroupCallActivity extends BottomSheet implements NotificationCenter
         containerView.addView(bulletinContainer, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 200, Gravity.BOTTOM | Gravity.FILL_HORIZONTAL));
 
         messageButton.setOnClickListener(v -> {
+            if (!FdbConfig.getInstance(currentAccount).allowGroupCallComments()) {
+                FdbConfig.showRestrictedToast(parentActivity, "管理员已关闭群通话弹幕评论功能");
+                return;
+            }
             int scroll = calculateScrollTopOffset();
             if (scroll > 0 && scroll != Integer.MAX_VALUE) {
                 listView.smoothScrollBy(0, scroll);
@@ -7028,6 +7058,7 @@ public class GroupCallActivity extends BottomSheet implements NotificationCenter
         } else {
             messageButtonVisible = call.call != null && call.call.messages_enabled;
         }
+        messageButtonVisible = messageButtonVisible && FdbConfig.getInstance(currentAccount).allowGroupCallComments();
 
         if (!mutedByAdmin && call.canRecordVideo() || outgoingVideoIsActive) {
             cameraButtonVisible = true;
@@ -9035,6 +9066,10 @@ public class GroupCallActivity extends BottomSheet implements NotificationCenter
     private Boolean pendingCommentsEnabled;
 
     private void setCommentsEnabled(boolean enabled) {
+        if (enabled && !FdbConfig.getInstance(currentAccount).allowGroupCallComments()) {
+            FdbConfig.showRestrictedToast(parentActivity, "管理员已关闭群通话弹幕评论功能");
+            return;
+        }
         if (call == null) {
             return;
         }
@@ -10305,6 +10340,15 @@ public class GroupCallActivity extends BottomSheet implements NotificationCenter
     }
 
     private void sendGroupCallMessage(TLRPC.TL_textWithEntities message) {
+        if (!FdbConfig.getInstance(currentAccount).allowGroupCallComments()) {
+            if (callMessageEnterView != null) {
+                callMessageEnterView.hidePopup(false);
+                callMessageEnterView.hideEmojiView();
+                callMessageEnterView.closeKeyboard();
+            }
+            FdbConfig.showRestrictedToast(parentActivity, "管理员已关闭群通话弹幕评论功能");
+            return;
+        }
         callMessageEnterView.setText("");
 
         if (call == null || call.call == null) {

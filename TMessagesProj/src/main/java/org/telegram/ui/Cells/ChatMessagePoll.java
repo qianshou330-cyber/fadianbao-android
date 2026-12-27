@@ -51,6 +51,7 @@ import androidx.core.math.MathUtils;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.Emoji;
+import org.telegram.messenger.FdbConfig;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.ImageReceiver;
 import org.telegram.messenger.LocaleController;
@@ -590,6 +591,7 @@ class ChatMessagePoll {
             }
 
             final boolean canAddPollAnswers = cell.delegate != null && cell.delegate.allowAddPollOptions()
+                && FdbConfig.getInstance(cell.currentAccount).allowPollExtensions()
                 && media.poll.open_answers && !cell.pollClosed && !messageObject.scheduled && !messageObject.isForwarded()
                 && (media.poll.answers.size() < MessagesController.getInstance(cell.currentAccount).config.pollAnswersMax.get());
 

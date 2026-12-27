@@ -9,14 +9,14 @@
     <string name="AIEditorChooseStyle">选择风格</string>
     <string name="AIEditorCreatedBy">由 **%s** 建立。</string>
     <string name="AIEditorDeleteStyle">删除样式</string>
-    <string name="AIEditorDeleteStyleText">您确定要删除此样式吗？此样式将从所有已安裝的用户端移除。</string>
+    <string name="AIEditorDeleteStyleText">您确定要删除此样式吗？此样式将从所有已安装的客户端移除。</string>
     <string name="AIEditorEditStyle">编辑样式</string>
     <string name="AIEditorEmojify">表情化</string>
     <string name="AIEditorFrom">从 %s</string>
     <string name="AIEditorFromOther">来自 %s</string>
     <string name="AIEditorHint">使用 AI 来改写、翻译和修正您的文本。</string>
-    <string name="AIEditorLimitButton">提升上限</string>
-    <string name="AIEditorLimitText">获取 **发电报** 即可享有每天 **50 倍** 的文字编辑次数。</string>
+    <string name="AIEditorLimitButton">知道了</string>
+    <string name="AIEditorLimitText">今日 AI 写作次数已达上限，请明天再试。</string>
     <string name="AIEditorLimitTitle">已达每日上限</string>
     <string name="AIEditorNewStyle">新样式</string>
     <string name="AIEditorOriginal">原始</string>
@@ -43,7 +43,7 @@
     <string name="AIEditorTabTranslate">翻译</string>
     <string name="AIEditorTo">到 %s</string>
     <string name="AIEditorToOther">到 %s</string>
-    <string name="AIEditorToneAddedText">输入下一条长息时，点击 ’AI‘&gt; ‘%s’。</string>
+    <string name="AIEditorToneAddedText">输入下一条长消息时，点击“AI”&gt;“%s”。</string>
     <string name="AIEditorToneAddedTitle">样式已添加</string>
     <string name="AIEditorToneCreatedText">按住样式即可编辑或分享它。</string>
     <string name="AIEditorToneCreatedTitle">%s 风格已创建</string>
@@ -2329,7 +2329,7 @@
     <string name="ChannelManageStories">管理动态</string>
     <string name="ChannelMegaJoined">您已加入此群组</string>
     <string name="ChannelMemberTags">允许成员标签</string>
-    <string name="ChannelMemberTagsInfo">启用此功能后，群组成员可以在自己的名字旁边添加尖端标签。</string>
+    <string name="ChannelMemberTagsInfo">启用此功能后，群组成员可以在自己的名字旁边添加简短标签。</string>
     <string name="ChannelMembers">成员</string>
     <string name="ChannelMembersInfo">此列表仅频道管理员可见。</string>
     <string name="ChannelMessageAlbum">%1$s 发布了一个相册</string>
@@ -5706,7 +5706,7 @@
     <string name="MessageScheduledRepeatOptionNever">从不</string>
     <string name="MessageScheduledRepeatOptionWeekly">每周</string>
     <string name="MessageScheduledRepeatOptionYearly">每年</string>
-    <string name="MessageScheduledRepeatPremium">订阅 **发电报** 以设置定时发送消息。</string>
+    <string name="MessageScheduledRepeatPremium">重复定时消息当前暂不可用。</string>
     <string name="MessageScheduledRepeatSeconds">每 %1$ds</string>
     <string name="MessageScheduledRepeatWeekly">每周</string>
     <string name="MessageScheduledRepeatYearly">每年</string>
@@ -6950,7 +6950,7 @@
     <string name="PollRemovedActionYou">您已将 “%s“ 从投票中移除</string>
     <string name="PollResults">投票结果</string>
     <string name="PollResultsIn">结果将 %s 后发布</string>
-    <string name="PollResultsWillLater">投票结束后结果將公布</string>
+    <string name="PollResultsWillLater">投票结束后结果将公布</string>
     <string name="PollSelectOption">请先选一个选项</string>
     <string name="PollStatsWillLater">目前暂无投票统计资料</string>
     <string name="PollSubmitVotesNoCaps">投票</string>
@@ -9463,8 +9463,8 @@
     <string name="SuggestionTONWillBeLost">Gram 将会失去</string>
     <string name="SuggestionTONWillBeLostInfo">如果您现在删除此贴文，您将不会收到 Gram。此贴文发布后必须保持至少在 **%d 小时** 内可见。</string>
     <string name="SuggestionUnlockedStars">向 **%1$s** 的管理员发送私信。</string>
-    <string name="SummaryLimit">使用 AI 概括长消息－在 发电报中无限量使用。</string>
-    <string name="SummaryLimitUpgrade">升级</string>
+    <string name="SummaryLimit">今日 AI 摘要次数已达上限，请明天再试。</string>
+    <string name="SummaryLimitUpgrade">知道了</string>
     <string name="SummarySubtitle">点击查看原文</string>
     <string name="SummaryTitle">AI 摘要\n</string>
     <string name="Support">客服</string>

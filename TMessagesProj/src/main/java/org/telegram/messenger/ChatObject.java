@@ -1799,6 +1799,9 @@ public class ChatObject {
         if (chat == null) {
             return false;
         }
+        if (action == ACTION_MANAGE_WELCOME && !FdbConfig.getInstance(fdbAccountOf(chat)).allowWelcomeMessages()) {
+            return false;
+        }
         if (chat.creator) {
             return true;
         }
@@ -2118,11 +2121,17 @@ public class ChatObject {
     }
 
     public static boolean canManageTags(TLRPC.Chat chat) {
+        if (!FdbConfig.getInstance(fdbAccountOf(chat)).allowMemberTags()) {
+            return false;
+        }
         return canUserDoAction(chat, ACTION_MANAGE_TAGS);
     }
 
     public static boolean canManageMyTag(TLRPC.Chat chat) {
         if (chat == null) return false;
+        if (!FdbConfig.getInstance(fdbAccountOf(chat)).allowMemberTags()) {
+            return false;
+        }
         if (chat.creator) return true;
         if (chat.banned_rights == null) {
             if (chat.default_banned_rights == null) return true;

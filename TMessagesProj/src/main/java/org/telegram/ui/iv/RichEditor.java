@@ -51,6 +51,7 @@ import androidx.core.view.WindowInsetsCompat;
 import org.telegram.messenger.AccountInstance;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.Emoji;
+import org.telegram.messenger.FdbConfig;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MediaController;
@@ -626,6 +627,7 @@ public class RichEditor extends BaseFragment implements NotificationCenter.Notif
         ScaleStateListAnimator.apply(aiButton);
         aiButton.setContentDescription(getString(R.string.AIEditor));
         aiButton.setOnClickListener(v -> {
+            if (!FdbConfig.getInstance(currentAccount).isAiComposeEnabled()) return;
             if (listView.isInSelectionMode()) {
                 onAiStyleSelection();
             } else {
@@ -816,7 +818,7 @@ public class RichEditor extends BaseFragment implements NotificationCenter.Notif
             protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
                 final int avail = MeasureSpec.getSize(widthMeasureSpec);
                 int reserved = getPaddingLeft() + getPaddingRight();
-                if (formattingLayout1 != null) {
+                if (formattingLayout1 != null && formattingLayout1.getVisibility() != View.GONE) {
                     formattingLayout1.measure(
                         MeasureSpec.makeMeasureSpec(avail, MeasureSpec.AT_MOST),
                         MeasureSpec.makeMeasureSpec(dp(44), MeasureSpec.EXACTLY));
@@ -985,6 +987,7 @@ public class RichEditor extends BaseFragment implements NotificationCenter.Notif
         aiStyleButton.setContentDescription(getString(R.string.AIEditor));
         aiStyleButton.setOnClickListener(v -> onAiStyleSelection());
         formattingLayout1.addView(aiStyleButton, LayoutHelper.createLinear(38, 38, Gravity.CENTER_VERTICAL));
+        updateAiButtonsVisibility();
 
         final int sendIcon = editingMessageObject != null ? R.drawable.input_done : (isInScheduleMode() ? R.drawable.input_schedule : R.drawable.send_plane_24);
         sendButton = new ChatActivityEnterView.SendButton(context, sendIcon, getResourceProvider(), true) {
@@ -1379,6 +1382,7 @@ public class RichEditor extends BaseFragment implements NotificationCenter.Notif
     }
 
     private void onAiStyleSelection() {
+        if (!FdbConfig.getInstance(currentAccount).isAiComposeEnabled()) return;
         final RichEditorListView.SelectionEdit edit = listView.beginSelectionEdit();
         if (edit == null) return;
         final TL_iv.RichMessage rich = edit.extractRichMessage();
@@ -2544,17 +2548,33 @@ public class RichEditor extends BaseFragment implements NotificationCenter.Notif
         }
     }
 
+    private void updateAiButtonsVisibility() {
+        final int vis = FdbConfig.getInstance(currentAccount).isAiComposeEnabled() ? View.VISIBLE : View.GONE;
+        if (aiButton != null) {
+            aiButton.setVisibility(vis);
+        }
+        if (aiStyleButton != null) {
+            aiStyleButton.setVisibility(vis);
+        }
+        if (formattingLayout1 != null) {
+            formattingLayout1.setVisibility(vis);
+        }
+    }
+
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
         if (id == NotificationCenter.currentUserPremiumStatusChanged) {
             updateSendButtonLock();
             updatePremiumButtons();
+        } else if (id == NotificationCenter.fdbFlagsUpdated) {
+            updateAiButtonsVisibility();
         }
     }
 
     @Override
     public boolean onFragmentCreate() {
         NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.currentUserPremiumStatusChanged);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.fdbFlagsUpdated);
         return super.onFragmentCreate();
     }
 
@@ -2563,6 +2583,7 @@ public class RichEditor extends BaseFragment implements NotificationCenter.Notif
     @Override
     public void onFragmentDestroy() {
         NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.currentUserPremiumStatusChanged);
+        NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.fdbFlagsUpdated);
         if (!persistedDraftOnEnd) {
             persistDraft();
             persistedDraftOnEnd = true;

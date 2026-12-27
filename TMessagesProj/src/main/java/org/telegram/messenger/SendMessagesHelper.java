@@ -3939,7 +3939,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
     }
 
     public void deletePollOption(MessageObject messageObject, byte[] option) {
-        if (messageObject == null) {
+        if (messageObject == null || !FdbConfig.getInstance(currentAccount).allowPollExtensions()) {
             return;
         }
 
@@ -3968,7 +3968,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
     }
 
     public void addPollOption(MessageObject messageObject, CharSequence caption, PollAttachedMedia attachedMedia) {
-        if (messageObject == null) {
+        if (messageObject == null || !FdbConfig.getInstance(currentAccount).allowPollExtensions()) {
             return;
         }
 

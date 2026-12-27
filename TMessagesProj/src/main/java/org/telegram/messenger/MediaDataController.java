@@ -7911,6 +7911,7 @@ public class MediaDataController extends BaseController {
     /** Saves the style on the server (null / empty = reset); local state changes at once and reverts on an error. */
     public void setAiChatStyle(long dialogId, TL_aicompose.inputAiComposeStyle style) {
         if (DialogObject.isEncryptedDialog(dialogId)) return;
+        if (style != null && !isEmptyAiChatStyle(style) && !FdbConfig.getInstance(currentAccount).isAiComposeEnabled()) return;
         final TLRPC.InputPeer peer = getMessagesController().getInputPeer(dialogId);
         if (peer == null) return;
         final TL_aicompose.inputAiComposeStyle previous = getAiChatStyle(dialogId);

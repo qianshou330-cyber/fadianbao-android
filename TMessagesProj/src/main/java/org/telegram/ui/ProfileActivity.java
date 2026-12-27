@@ -9369,8 +9369,13 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             updateProfileData(false);
         } else if (id == NotificationCenter.contactsDidLoad || id == NotificationCenter.channelRightsUpdated || id == NotificationCenter.fdbFlagsUpdated) {
             createActionBarMenu(true);
-            if (id == NotificationCenter.fdbFlagsUpdated && flagSecure != null) {
-                flagSecure.invalidate();
+            if (id == NotificationCenter.fdbFlagsUpdated) {
+                if (flagSecure != null) {
+                    flagSecure.invalidate();
+                }
+                if (listView != null && listAdapter != null) {
+                    listAdapter.notifyDataSetChanged();
+                }
             }
         } else if (id == NotificationCenter.encryptedChatCreated) {
             if (creatingChat) {

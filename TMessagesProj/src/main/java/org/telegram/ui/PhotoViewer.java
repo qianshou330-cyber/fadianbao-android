@@ -4238,6 +4238,12 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                 boolean noforwards = currentMessageObject.messageOwner != null && currentMessageObject.messageOwner.noforwards;
                 setItemVisible(sendItem, !noforwards && fdbLive.isForwardAllowed(), false);
             }
+            if (captionEdit != null) {
+                captionEdit.updateAiButtonVisibility();
+            }
+            if (topCaptionEdit != null) {
+                topCaptionEdit.updateAiButtonVisibility();
+            }
             return;
         }
         if (id == NotificationCenter.fileLoadFailed) {

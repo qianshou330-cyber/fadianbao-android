@@ -86,6 +86,7 @@ import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.ContactsController;
 import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.Emoji;
+import org.telegram.messenger.FdbConfig;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessageObject;
@@ -4645,8 +4646,6 @@ public class AlertsCreator {
                     7 * 86400,
                     14 * 86400,
                     30 * 86400,
-                    91 * 86400,
-                    182 * 86400,
                     365 * 86400
                 } : new int[] {
                     0,
@@ -4654,8 +4653,6 @@ public class AlertsCreator {
                     7 * 86400,
                     14 * 86400,
                     30 * 86400,
-                    91 * 86400,
-                    182 * 86400,
                     365 * 86400
                 };
         final String[] repeatLabels =
@@ -4668,8 +4665,6 @@ public class AlertsCreator {
                     getString(R.string.MessageScheduledRepeatOptionWeekly),
                     getString(R.string.MessageScheduledRepeatOptionBiweekly),
                     getString(R.string.MessageScheduledRepeatOptionMonthly),
-                    getString(R.string.MessageScheduledRepeatOption3Monthly),
-                    getString(R.string.MessageScheduledRepeatOption6Monthly),
                     getString(R.string.MessageScheduledRepeatOptionYearly)
                 } :
                 new String[] {
@@ -4678,10 +4673,23 @@ public class AlertsCreator {
                     getString(R.string.MessageScheduledRepeatOptionWeekly),
                     getString(R.string.MessageScheduledRepeatOptionBiweekly),
                     getString(R.string.MessageScheduledRepeatOptionMonthly),
-                    getString(R.string.MessageScheduledRepeatOption3Monthly),
-                    getString(R.string.MessageScheduledRepeatOption6Monthly),
                     getString(R.string.MessageScheduledRepeatOptionYearly)
                 };
+        final boolean allowRepeat = FdbConfig.getInstance(UserConfig.selectedAccount).allowRepeatScheduled();
+        if (!allowRepeat) {
+            repeat[0] = 0;
+        } else if (repeat[0] != 0) {
+            boolean supportedRepeat = false;
+            for (int v : repeatValues) {
+                if (repeat[0] == v) {
+                    supportedRepeat = true;
+                    break;
+                }
+            }
+            if (!supportedRepeat) {
+                repeat[0] = 0;
+            }
+        }
         final FrameLayout repeatContainer;
         final TextView repeatTextView;
         final Runnable updateRepeatText;
@@ -4711,25 +4719,20 @@ public class AlertsCreator {
                     }
                 }
                 sb.append(" v");
-                if (UserConfig.getInstance(UserConfig.selectedAccount).isPremium()) {
-                    final ColoredImageSpan imageSpan = new ColoredImageSpan(R.drawable.arrows_select);
-                    imageSpan.spaceScaleX = 0.7f;
-                    imageSpan.translate(dp(-1.33f), dp(0));
-                    imageSpan.setAlpha(0.75f);
-                    sb.setSpan(imageSpan, sb.length() - 1, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                } else {
-                    final ColoredImageSpan imageSpan = new ColoredImageSpan(R.drawable.mini_switch_lock);
-                    imageSpan.spaceScaleX = 0.7f;
-                    imageSpan.translate(dp(-1.33f), dp(0));
-                    imageSpan.setAlpha(0.75f);
-                    sb.setSpan(imageSpan, sb.length() - 1, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                }
+                final ColoredImageSpan imageSpan = new ColoredImageSpan(R.drawable.arrows_select);
+                imageSpan.spaceScaleX = 0.7f;
+                imageSpan.translate(dp(-1.33f), dp(0));
+                imageSpan.setAlpha(0.75f);
+                sb.setSpan(imageSpan, sb.length() - 1, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 repeatTextView.setText(sb);
             };
             updateRepeatText.run();
 
             repeatContainer.addView(repeatTextView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, 28, Gravity.CENTER_HORIZONTAL, 32, 4, 32, 5));
             container.addView(repeatContainer, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+            if (!allowRepeat) {
+                repeatContainer.setVisibility(View.GONE);
+            }
         } else {
             repeatContainer = null;
             repeatTextView = null;
@@ -4754,33 +4757,70 @@ public class AlertsCreator {
                 calendar.set(Calendar.SECOND, 0);
                 calendar.set(Calendar.MILLISECOND, 0);
             }
-            datePickerDelegate.didSelectDate(notify[0], (int) (calendar.getTimeInMillis() / 1000), repeat[0]);
+            datePickerDelegate.didSelectDate(notify[0], (int) (calendar.getTimeInMillis() / 1000), FdbConfig.getInstance(UserConfig.selectedAccount).allowRepeatScheduled() ? repeat[0] : 0);
             builder.getDismissRunnable().run();
         });
 
         builder.setCustomView(frameLayout);
         BottomSheet bottomSheet = builder.show();
+        final java.util.concurrent.atomic.AtomicReference<java.lang.ref.WeakReference<ItemOptions>> activeRepeatPopupRef = new java.util.concurrent.atomic.AtomicReference<>();
+        final Runnable[] repeatFlagsListenerHolder = repeatContainer != null ? new Runnable[1] : null;
+        if (repeatFlagsListenerHolder != null) {
+            final java.lang.ref.WeakReference<BottomSheet> bottomSheetRef = new java.lang.ref.WeakReference<>(bottomSheet);
+            final java.lang.ref.WeakReference<View> repeatContainerRef = new java.lang.ref.WeakReference<>(repeatContainer);
+            final java.lang.ref.WeakReference<Runnable> updateRepeatTextRef = new java.lang.ref.WeakReference<>(updateRepeatText);
+            repeatFlagsListenerHolder[0] = () -> {
+                BottomSheet s = bottomSheetRef.get();
+                if (s == null || !s.isShowing()) {
+                    FdbConfig.removeListener(repeatFlagsListenerHolder[0]);
+                    return;
+                }
+                boolean allowed = FdbConfig.getInstance(UserConfig.selectedAccount).allowRepeatScheduled();
+                View rc = repeatContainerRef.get();
+                if (!allowed) {
+                    java.lang.ref.WeakReference<ItemOptions> popupRef = activeRepeatPopupRef.getAndSet(null);
+                    ItemOptions popup = popupRef != null ? popupRef.get() : null;
+                    if (popup != null && popup.isShown()) {
+                        popup.dismiss();
+                    }
+                    repeat[0] = 0;
+                    if (rc != null) {
+                        rc.setVisibility(View.GONE);
+                    }
+                    Runnable upd = updateRepeatTextRef.get();
+                    if (upd != null) {
+                        upd.run();
+                    }
+                } else if (rc != null) {
+                    rc.setVisibility(View.VISIBLE);
+                }
+            };
+        }
         bottomSheet.setOnDismissListener(dialog -> {
+            if (repeatFlagsListenerHolder != null) {
+                FdbConfig.removeListener(repeatFlagsListenerHolder[0]);
+            }
             if (cancelRunnable != null && canceled[0]) {
                 cancelRunnable.run();
             }
         });
+        if (repeatFlagsListenerHolder != null && bottomSheet.isShowing()) {
+            FdbConfig.addListener(repeatFlagsListenerHolder[0]);
+        }
         bottomSheet.setBackgroundColor(datePickerColors.backgroundColor);
         bottomSheet.fixNavigationBar(datePickerColors.backgroundColor);
 
         if (repeatTextView != null) {
             repeatTextView.setOnClickListener(v -> {
-                if (!UserConfig.getInstance(UserConfig.selectedAccount).isPremium()) {
-                    BulletinFactory.of(bulletinContainer, resourcesProvider)
-                        .createSimpleBulletin(R.raw.star_premium_2, AndroidUtilities.premiumText(LocaleController.getString(R.string.MessageScheduledRepeatPremium), () -> {
-                            final BaseFragment lastFragment = LaunchActivity.getSafeLastFragment();
-                            if (lastFragment == null) return;
-                            BaseFragment.BottomSheetParams params = new BaseFragment.BottomSheetParams();
-                            params.transitionFromLeft = true;
-                            params.allowNestedScroll = false;
-                            lastFragment.showAsSheet(new PremiumPreviewFragment("schedule_repeat"), params);
-                        }))
-                        .show();
+                if (!FdbConfig.getInstance(UserConfig.selectedAccount).allowRepeatScheduled()) {
+                    repeat[0] = 0;
+                    if (updateRepeatText != null) {
+                        updateRepeatText.run();
+                    }
+                    if (repeatContainer != null) {
+                        repeatContainer.setVisibility(View.GONE);
+                    }
+                    FdbConfig.showRestrictedToast(context, "管理员已关闭重复定时消息功能");
                     return;
                 }
 
@@ -4793,6 +4833,7 @@ public class AlertsCreator {
                     });
                 }
                 o.setGravity(Gravity.CENTER_HORIZONTAL);
+                activeRepeatPopupRef.set(new java.lang.ref.WeakReference<>(o));
                 o.show();
             });
         }

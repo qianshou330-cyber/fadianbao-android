@@ -128,6 +128,7 @@ import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.ContactsController;
 import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.Emoji;
+import org.telegram.messenger.FdbConfig;
 import org.telegram.messenger.FileLoader;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.ImageReceiver;
@@ -667,6 +668,7 @@ public class ChatActivityEnterView extends FrameLayout implements
     private org.telegram.ui.VoiceLive.VoiceLiveController voiceLive; // [VOICE-LIVE] live transcript of a locked voice recording
     private boolean voiceLiveClipHidden;
     private boolean voiceLiveMenuOpen; // [VOICE-LIVE-AI] the styles menu is open over a running recording
+    private org.telegram.ui.Components.PillMenu voiceLiveAiMenu;
     private float dictDownX, dictDownY, dictAim;
     private boolean dictAiming, dictHover;
     private float dictationButtonsHidden, sendButtonContainerBaseAlpha = 1f;
@@ -7638,7 +7640,7 @@ public class ChatActivityEnterView extends FrameLayout implements
         });
         // [AI-SEND-PREVIEW] auto-enhance on in this chat: the preview's send button sparkles like the composer's
         if (previewSend != null && aiFx != null && containsSendMessage && audioToSend == null
-            && AiAlways.get(currentAccount, aiDialogId()) != null) {
+            && canAutoRewrite() && AiAlways.get(currentAccount, aiDialogId()) != null) {
             previewSend.aiFx = aiFx; // the composer's own effect: same stars in the same places (a copy jumped)
             aiFx.addMirror(previewSend);
             final AiAlways.SendFx fx = aiFx;
@@ -8755,6 +8757,7 @@ public class ChatActivityEnterView extends FrameLayout implements
 
     // [AI-SEND-MENU] shared by the AI button (3+ lines) and the send long-press menu (any length)
     private boolean canOpenAiEditor() {
+        if (!FdbConfig.getInstance(currentAccount).isAiComposeEnabled()) return false;
         if (parentFragment == null || parentFragment.isSecretChat() || isStories) return false;
         if (dictation != null && dictation.isActive()) return false;
         if (richDraftActive) return richDraftMessage != null;
@@ -8764,6 +8767,7 @@ public class ChatActivityEnterView extends FrameLayout implements
     }
 
     private void openAiEditor() {
+        if (!FdbConfig.getInstance(currentAccount).isAiComposeEnabled()) return;
         MessagesController.getGlobalMainSettings().edit().putInt("aihintshown", 3).apply();
         MessagesController.getInstance(currentAccount).getTonesController().load();
         final long dialogId = parentFragment != null ? parentFragment.getDialogId() : dialog_id;
@@ -8798,6 +8802,7 @@ public class ChatActivityEnterView extends FrameLayout implements
     /** [AI-INLINE] the full AI editor on a plain text: Use → {@code onUse}; Send and "Always use in this chat" as from the
      *  AI button (also for All Styles on the Enhance island, which used to get a sheet without Send / Always) */
     private void openAiEditorFor(CharSequence src, Utilities.Callback<CharSequence> onUse) {
+        if (!FdbConfig.getInstance(currentAccount).isAiComposeEnabled()) return;
         if (messageEditText == null) return;
         final long dialogId = parentFragment != null ? parentFragment.getDialogId() : dialog_id;
         final boolean wasAuto = AiAlways.get(currentAccount, aiDialogId()) != null; // [AI-REWRITE-MENU]
@@ -8842,9 +8847,41 @@ public class ChatActivityEnterView extends FrameLayout implements
             .show();
     }
 
+    public void updateAiButtonVisibility() {
+        final boolean aiEnabled = FdbConfig.getInstance(currentAccount).isAiComposeEnabled();
+        showAiButton(messageEditText != null
+            && messageEditText.getLineCount() > 2
+            && messageEditText.getText() != null
+            && !TextUtils.isEmpty(messageEditText.getText().toString().trim()));
+        if (!aiEnabled) {
+            aiAlwaysCancel(false);
+            if (autoRewriteHint != null) {
+                autoRewriteHint.hide();
+                autoRewriteHint = null;
+            }
+            if (aiHint != null) {
+                aiHint.hide();
+                aiHint = null;
+            }
+            if (voiceLiveAiMenu != null) {
+                final org.telegram.ui.Components.PillMenu m = voiceLiveAiMenu;
+                voiceLiveAiMenu = null;
+                m.dismiss();
+            }
+        }
+        if (dictation != null) {
+            dictation.onFdbFlagsUpdated();
+        }
+        if (voiceLive != null) {
+            voiceLive.onFdbFlagsUpdated();
+        }
+        updateAiAlways();
+    }
+
     private boolean shownAiButton;
     private void showAiButton(boolean show_) {
-        final boolean show = (show_ || richDraftActive) && parentFragment != null && !parentFragment.isSecretChat() && (dictation == null || !dictation.isActive()); // [DICTATION] the styles island replaces it
+        if (aiButton == null) return;
+        final boolean show = (show_ || richDraftActive) && FdbConfig.getInstance(currentAccount).isAiComposeEnabled() && parentFragment != null && !parentFragment.isSecretChat() && (dictation == null || !dictation.isActive()); // [DICTATION] the styles island replaces it
 
         if (shownAiButton == show) return;
         if (show) {
@@ -9170,7 +9207,7 @@ public class ChatActivityEnterView extends FrameLayout implements
 
     // [AI-REWRITE-MENU] where the per-chat Auto-Rewrite exists at all (AIEditorAlert offers "Always use" only there)
     private boolean canAutoRewrite() {
-        return parentFragment != null && !parentFragment.isSecretChat() && !isStories && aiDialogId() != 0;
+        return FdbConfig.getInstance(currentAccount).isAiComposeEnabled() && parentFragment != null && !parentFragment.isSecretChat() && !isStories && aiDialogId() != 0;
     }
 
     // [AI-REWRITE-MENU] the two-line tooltip over the send button (bold state, regular how-to), its tail on the button
@@ -9282,7 +9319,7 @@ public class ChatActivityEnterView extends FrameLayout implements
 
     public void updateAiAlways() {
         if (!(sendButton instanceof SendButton)) return;
-        final boolean on = AiAlways.get(currentAccount, aiDialogId()) != null;
+        final boolean on = FdbConfig.getInstance(currentAccount).isAiComposeEnabled() && AiAlways.get(currentAccount, aiDialogId()) != null;
         if (aiFx == null) {
             if (!on) return;
             aiFx = new AiAlways.SendFx(sendButton);
@@ -9359,6 +9396,7 @@ public class ChatActivityEnterView extends FrameLayout implements
 
     private boolean aiAlwaysIntercept() {
         if (aiBypass) return false;
+        if (!FdbConfig.getInstance(currentAccount).isAiComposeEnabled()) return false;
         if (aiBusy) return true; // a rewrite is running: taps are no-ops
         if (messageEditText == null || editingMessageObject != null || richDraftActive || isInScheduleMode()) return false;
         if (parentFragment != null && parentFragment.isSecretChat()) return false;
@@ -9431,6 +9469,9 @@ public class ChatActivityEnterView extends FrameLayout implements
             aiSendRunnable = null;
         }
         aiBusy = false;
+        if (aiRebuild != null) {
+            aiRebuild.cancel();
+        }
         if (aiFx != null) aiFx.setBusy(false);
         aiEndFlow();
         if (error && parentFragment != null) {
@@ -9786,7 +9827,7 @@ public class ChatActivityEnterView extends FrameLayout implements
                 }
                 @Override public float getFieldTextSize() { return messageEditText != null ? messageEditText.getTextSize() : AndroidUtilities.dp(18); }
                 @Override public void showAiStylesMenu(org.telegram.ui.VoiceLive.VoiceLiveOverlay ov, org.telegram.messenger.Utilities.Callback<Object> onPick) { // [VOICE-LIVE-AI]
-                    if (!(parentFragment instanceof ChatActivity)) return;
+                    if (!(parentFragment instanceof ChatActivity) || !FdbConfig.getInstance(currentAccount).isAiComposeEnabled()) return;
                     // the pill's content as a view laid exactly over the pill (invisible itself: the menu draws it)
                     final android.graphics.RectF r = new android.graphics.RectF();
                     ov.getEditPillRect(r);
@@ -9803,6 +9844,10 @@ public class ChatActivityEnterView extends FrameLayout implements
                         @Override public void setGlassHidden(boolean hidden) { ov.setEditPillHidden(hidden); }
                     };
                     content.post(() -> {
+                        if (destroyed || !FdbConfig.getInstance(currentAccount).isAiComposeEnabled()) {
+                            AndroidUtilities.removeFromParent(content);
+                            return;
+                        }
                         final org.telegram.ui.Components.PillMenu menu = ((ChatActivity) parentFragment).createPillMenu(content, pill);
                         if (menu == null) {
                             AndroidUtilities.removeFromParent(content);
@@ -9814,9 +9859,11 @@ public class ChatActivityEnterView extends FrameLayout implements
                         }
                         menu.setOnClosed(() -> {
                             AndroidUtilities.removeFromParent(content);
+                            if (voiceLiveAiMenu == menu) voiceLiveAiMenu = null;
                             voiceLiveMenuOpen = false;
                             if (recordCircle != null) recordCircle.invalidate();
                         });
+                        voiceLiveAiMenu = menu;
                         voiceLiveMenuOpen = true;
                         if (recordCircle != null) recordCircle.invalidate();
                         menu.setOnProgress(ov::setEditMenuProgress);
@@ -10129,6 +10176,7 @@ public class ChatActivityEnterView extends FrameLayout implements
                     return d != null && d.isShowing();
                 }
                 @Override public void showFieldStylesMenu(org.telegram.ui.VoiceLive.VoiceFieldOverlay f, org.telegram.messenger.Utilities.Callback<Object> onPick) {
+                    if (!FdbConfig.getInstance(currentAccount).isAiComposeEnabled()) return;
                     // user 11-14: the first VTT's own styles menu — glass grown out of the Enhance pill, upwards over the
                     // chat (the pill stays visible below it); an invisible anchor sits exactly on the pill
                     final android.graphics.RectF r = new android.graphics.RectF();
@@ -10171,7 +10219,8 @@ public class ChatActivityEnterView extends FrameLayout implements
                     });
                 }
                 @Override public boolean enhanceAllowed() {
-                    return parentFragment == null || !parentFragment.isSecretChat();
+                    return FdbConfig.getInstance(currentAccount).isAiComposeEnabled()
+                        && (parentFragment == null || !parentFragment.isSecretChat());
                 }
                 @Override public Object enhanceStyle() {
                     final java.util.ArrayList<org.telegram.ui.Dictation.DictationAi.Style> l = ensureDictation().styleList();
@@ -10989,6 +11038,7 @@ public class ChatActivityEnterView extends FrameLayout implements
             return;
         }
         updateRecordButton(parentFragment.getCurrentChat(), parentFragment.getCurrentUserInfo());
+        updateAiButtonVisibility();
     }
 
     public void updateRecordButton(TLRPC.Chat chat, TLRPC.UserFull userFull) {

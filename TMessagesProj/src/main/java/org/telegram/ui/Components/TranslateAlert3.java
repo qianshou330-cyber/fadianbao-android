@@ -33,6 +33,7 @@ import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.DefaultItemAnimator;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.FdbConfig;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LanguageDetector;
 import org.telegram.messenger.LocaleController;
@@ -381,7 +382,7 @@ public class TranslateAlert3 extends BottomSheetWithRecyclerListView {
         translated = loadingText;
         translatedLoading = true;
 
-        if (summarized && dialogId != 0 && messageId != 0) {
+        if (summarized && dialogId != 0 && messageId != 0 && FdbConfig.getInstance(currentAccount).allowAiTools()) {
             final TLRPC.TL_messages_summarizeText req = new TLRPC.TL_messages_summarizeText();
 
             req.flags |= TLObject.FLAG_0;
