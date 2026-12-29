@@ -73,13 +73,13 @@ jobs:
           emulator-options: -no-window -gpu software -no-snapshot -noaudio -no-boot-anim -camera-back none -no-metrics
           disable-animations: false
           script: |
-            python3 -u scripts/ci_record_promo_video.py
+            python3 -u scripts/ci_record_promo_patch3.py
 
       - name: Upload Android Promo Raw Clips Artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: promo-raw-android-v${{ inputs.version_name || '4.0.30' }}
+          name: promo-raw-android-patch3-v${{ inputs.version_name || '4.0.30' }}
           path: promo_raw_android/*
           retention-days: 14
           if-no-files-found: warn
