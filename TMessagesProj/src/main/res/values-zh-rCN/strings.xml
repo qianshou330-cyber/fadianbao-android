@@ -3,8 +3,11 @@
     <string name="AIEditor">AI 编辑器</string>
     <string name="AIEditorAddStyle">添加样式</string>
     <string name="AIEditorAfter">应用样式后</string>
+    <string name="AIEditorAlwaysUse">在此对话中始终使用</string>
+    <string name="AIEditorAlwaysUseInfo">您在此对话中发送的每条消息都将按当前设置自动改写。</string>
     <string name="AIEditorAnotherExample">另一个示例 </string>
     <string name="AIEditorApply">应用</string>
+    <string name="AIEditorPlusEmoji">表情</string>
     <string name="AIEditorBefore">原文</string>
     <string name="AIEditorChooseStyle">选择风格</string>
     <string name="AIEditorCreatedBy">由 **%s** 建立。</string>

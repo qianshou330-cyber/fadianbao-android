@@ -201,12 +201,25 @@ public class TranscribeButton {
         return true;
     }
 
+    private boolean refreshTranscriptionAllowed() {
+        premium = parent != null && parent.getMessageObject() != null
+                && org.telegram.messenger.FdbConfig.isFeatureEnabled(parent.getMessageObject().currentAccount, "allow_voice_transcription");
+        return premium;
+    }
+
     public void onTap() {
         if (parent == null) {
             return;
         }
+        refreshTranscriptionAllowed();
         clickedToOpen = false;
         boolean processClick, toOpen = !shouldBeOpen;
+        if (toOpen && !premium) {
+            setLoading(false, true);
+            pressed = false;
+            org.telegram.messenger.FdbConfig.showRestrictedToast(parent.getContext(), "管理员已关闭语音转文字功能");
+            return;
+        }
         if (!shouldBeOpen) {
             processClick = !loading;
             if ((premium || canTranscribeTrial(parent.getMessageObject()) || useLocal(parent.getMessageObject())) && parent.getMessageObject().isSent()) {
@@ -249,6 +262,7 @@ public class TranscribeButton {
     }
 
     public void setColor(int color, int grayColor, boolean isOut, float bgBack) {
+        refreshTranscriptionAllowed();
         boolean disabled = !premium;
 //        if (disabled) {
 //            color = ColorUtils.blendARGB(color, grayColor, isOut ? .6f : .8f);
@@ -745,23 +759,19 @@ public class TranscribeButton {
                         transcribeOperationsById.put(id, messageObject);
                         messageObject.messageOwner.voiceTranscriptionId = id;
                     } else {
-                        if (err != null && err.text != null) {
-                            if (err.text.startsWith("FLOOD_WAIT_")) {
-                                final String fdbErr = err.text;
-                                AndroidUtilities.runOnUIThread(() -> {
-                                    if (transcribeOperationsByDialogPosition != null) {
-                                        transcribeOperationsByDialogPosition.remove((Integer) reqInfoHash(messageObject));
-                                    }
-                                    org.telegram.messenger.FdbConfig.showRestrictedToast(null, org.telegram.messenger.FdbConfig.mapFdbError(fdbErr));
-                                    NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.voiceTranscriptionUpdate, messageObject);
-                                    NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.updateTranscriptionLock);
-                                });
-                                return;
+                        final String errText = err != null ? err.text : null;
+                        final String mappedErr = errText != null ? org.telegram.messenger.FdbConfig.mapFdbError(errText) : null;
+                        final String toastMsg = mappedErr != null ? mappedErr : "语音转文字失败，请稍后重试";
+                        AndroidUtilities.runOnUIThread(() -> {
+                            if (transcribeOperationsByDialogPosition != null) {
+                                transcribeOperationsByDialogPosition.remove(cloudKey);
                             }
-                        }
-
-                        text = "";
-                        isFinal = true;
+                            messageObject.messageOwner.voiceTranscriptionOpen = false;
+                            org.telegram.messenger.FdbConfig.showRestrictedToast(null, toastMsg);
+                            NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.voiceTranscriptionUpdate, messageObject, null, null, (Boolean) false, null);
+                            NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.updateTranscriptionLock);
+                        });
+                        return;
                     }
                     final String finalText = text;
                     final long finalId = id;

@@ -692,11 +692,21 @@ public class SelectChatUserSheet extends BottomSheetWithRecyclerListView {
                 } else if ("SRP_ID_INVALID".equals(error.text)) {
                     TL_account.getPassword getPasswordReq = new TL_account.getPassword();
                     ConnectionsManager.getInstance(currentAccount).sendRequest(getPasswordReq, (response2, error2) -> AndroidUtilities.runOnUIThread(() -> {
-                        if (error2 == null) {
+                        if (error2 == null && response2 instanceof TL_account.Password && passwordFragment != null) {
                             TL_account.Password currentPassword = (TL_account.Password) response2;
                             passwordFragment.setCurrentPasswordInfo(null, currentPassword);
                             TwoStepVerificationActivity.initPasswordNewAlgo(currentPassword);
                             initTransfer(user, passwordFragment.getNewSrpPassword(), passwordFragment);
+                        } else {
+                            if (passwordFragment != null) {
+                                passwordFragment.needHideProgress();
+                            }
+                            if (button != null) {
+                                button.setLoading(false);
+                            }
+                            String errText = error2 != null ? error2.text : null;
+                            String mapped = org.telegram.messenger.FdbConfig.mapFdbError(errText);
+                            org.telegram.messenger.FdbConfig.showRestrictedToast(context, mapped != null ? mapped : "验证失败，请稍后重试");
                         }
                     }), ConnectionsManager.RequestFlagWithoutLogin);
                 } else if (error.text.equals("CHANNELS_TOO_MUCH")) {

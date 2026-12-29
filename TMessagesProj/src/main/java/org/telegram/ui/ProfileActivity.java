@@ -145,6 +145,7 @@ import org.telegram.messenger.ContactsController;
 import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.DocumentObject;
 import org.telegram.messenger.Emoji;
+import org.telegram.messenger.FdbConfig;
 import org.telegram.messenger.FileLoader;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.FlagSecureReason;
@@ -4560,7 +4561,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             } else if (position == bioRow) {
                 presentFragment(new UserInfoActivity());
             } else if (position == numberRow) {
-                presentFragment(new ActionIntroActivity(ActionIntroActivity.ACTION_TYPE_CHANGE_PHONE_NUMBER));
+                FdbConfig.showRestrictedToast(getParentActivity(), "如需更换绑定手机号，请联系管理员协助处理");
             } else if (position == setAvatarRow) {
                 onWriteButtonClick();
             } else if (position == premiumRow) {
@@ -11128,7 +11129,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     usernameRow = rowCount++;
                 }
                 if (userInfo != null) {
-                    // FaDianBao: Birthday commercial gift hook hidden.
+                    if (userInfo.birthday != null) {
+                        birthdayRow = rowCount++;
+                    }
                     if (userInfo.business_work_hours != null) {
                         bizHoursRow = rowCount++;
                     }
@@ -13596,7 +13599,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                         @Override
                         protected void onNoClick(int type) {
                             if (type == SettingsSuggestionCell.TYPE_PHONE) {
-                                presentFragment(new ActionIntroActivity(ActionIntroActivity.ACTION_TYPE_CHANGE_PHONE_NUMBER));
+                                FdbConfig.showRestrictedToast(getParentActivity(), "如需更换绑定手机号，请联系管理员协助处理");
                             } else {
                                 presentFragment(new TwoStepVerificationSetupActivity(TwoStepVerificationSetupActivity.TYPE_VERIFY, null));
                             }
@@ -13741,7 +13744,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                                     isTopic || bizHoursRow != -1 || bizLocationRow != -1
                             );
 
-                            containsGift = !myProfile && today && !getMessagesController().premiumPurchaseBlocked();
+                            containsGift = false;
                         }
                     } else if (position == phoneRow) {
                         String text;
@@ -14367,11 +14370,12 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                         FileLog.e(e);
                     }
                     if (part != null) {
+                        final boolean allowTags = FdbConfig.getInstance(currentAccount).allowMemberTags();
                         String role;
                         final boolean isAdmin, isOwner, canEditAdmin;
                         if (part instanceof TLRPC.TL_chatChannelParticipant) {
                             final TLRPC.ChannelParticipant channelParticipant = ((TLRPC.TL_chatChannelParticipant) part).channelParticipant;
-                            role = channelParticipant.rank;
+                            role = allowTags ? channelParticipant.rank : null;
                             if (channelParticipant instanceof TLRPC.TL_channelParticipantCreator) {
                                 if (TextUtils.isEmpty(role)) role = getString(R.string.ChannelCreator);
                                 isOwner = true;
@@ -14388,7 +14392,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                                 canEditAdmin = false;
                             }
                         } else {
-                            role = part.rank;
+                            role = allowTags ? part.rank : null;
                             if (part instanceof TLRPC.TL_chatParticipantCreator) {
                                 if (TextUtils.isEmpty(role)) role = getString(R.string.ChannelCreator);
                                 isOwner = true;
@@ -14407,10 +14411,10 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                         }
                         final String finalRole = role;
                         final TLRPC.User user = getMessagesController().getUser(part.user_id);
-                        final boolean showAddTag = UserObject.isUserSelf(user) && ChatObject.canManageMyTag(getMessagesController().getChat(chatId));
-                        userCell.setAdminRole(role, isAdmin, isOwner, showAddTag, v -> {
+                        final boolean showAddTag = allowTags && UserObject.isUserSelf(user) && ChatObject.canManageMyTag(getMessagesController().getChat(chatId));
+                        userCell.setAdminRole(role, isAdmin, isOwner, showAddTag, allowTags ? (v -> {
                             TagEditCell.showInfoSheet(getContext(), currentAccount, getDialogId(), user, finalRole, isAdmin, isOwner, canEditAdmin, resourceProvider);
-                        });
+                        }) : null);
                         userCell.setData(user, null, null, 0, position != membersEndRow - 1);
                     }
                     break;
@@ -14905,7 +14909,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
                     new SearchResult(120, getString(R.string.Devices), R.drawable.msg2_devices, () -> f.presentFragment(new SessionsActivity(0))).withLink("fdb://settings/devices"),
                     new SearchResult(121, getString(R.string.TerminateAllSessions), "terminateAllSessionsRow", getString(R.string.Devices), R.drawable.msg2_devices, () -> f.presentFragment(new SessionsActivity(0))).withLink("fdb://settings/devices/terminate-sessions"),
-                    new SearchResult(122, getString(R.string.LinkDesktopDevice), getString(R.string.Devices), R.drawable.msg2_devices, () -> f.presentFragment(new SessionsActivity(0).setHighlightLinkDesktopDevice())).withLink("fdb://settings/devices/link-desktop"),
+                    new SearchResult(126, getString(R.string.LinkDesktopDevice), getString(R.string.Devices), R.drawable.msg2_devices, () -> f.presentFragment(new SessionsActivity(0).setHighlightLinkDesktopDevice())).withLink("fdb://settings/devices/link-desktop"),
 
                     new SearchResult(200, getString(R.string.DataSettings), R.drawable.msg2_data, () -> f.presentFragment(new DataSettingsActivity())).withLink("fdb://settings/privacy/data-settings"),
                     new SearchResult(201, getString(R.string.DataUsage), "usageSectionRow", getString(R.string.DataSettings), R.drawable.msg2_data, () -> f.presentFragment(new DataSettingsActivity())),
@@ -15109,21 +15113,30 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
         private static boolean isSearchResultAvailable(int currentAccount, int guid) {
             // FaDianBao: disable unsupported Premium, Stars/Payments, Voice-to-Text, removed AppIcon switcher,
-            // and hidden Privacy & Security entries (2SV=109, SelfDestruct=112, SecretMap=118, SecretWebPage=119, VoicePrivacy=123, EmailLogin=125)
-            if (guid == 109 || guid == 112 || guid == 113 || guid == 118 || guid == 119 || guid == 123 || guid == 125
+            // and hidden Privacy & Security entries (SelfDestruct=112, SecretMap=118, SecretWebPage=119, VoicePrivacy=123, EmailLogin=125)
+            if (guid == 112 || guid == 113 || guid == 118 || guid == 119 || guid == 123 || guid == 125
                     || guid == 324 || (guid >= 800 && guid <= 813) || (guid >= 1000 && guid <= 1009)) {
                 return false;
             }
-            if ((guid == 405 || guid == 406) && !org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowMessageTranslate()) {
+            org.telegram.messenger.FdbConfig fdb = org.telegram.messenger.FdbConfig.getInstance(currentAccount);
+            if (guid == 126 && !fdb.allowQrLogin()) {
+                return false;
+            }
+            if (guid == 124 && !fdb.allowAutoDelete()) {
+                return false;
+            }
+            if (guid == 111 && !fdb.allowCloudDrafts()) {
+                return false;
+            }
+            if ((guid == 405 || guid == 406) && !fdb.allowMessageTranslate()) {
                 return false;
             }
             if (guid == 106 || guid == 122 || guid == 5 || guid == 217 || guid == 218 || guid == 219 || guid == 913) {
-                org.telegram.messenger.FdbConfig fdb = org.telegram.messenger.FdbConfig.getInstance(currentAccount);
                 if (!fdb.allowVoiceCall() && !fdb.allowVideoCall()) {
                     return false;
                 }
             }
-            if (guid == 220 && !org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowCustomProxy()) {
+            if (guid == 220 && !fdb.allowCustomProxy()) {
                 return false;
             }
             return true;
@@ -16651,7 +16664,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             });
         } else if (position == phoneRow) {
             itemOptions.add(R.drawable.menu_storage_path, getString(R.string.ProfilePhoneEdit), () -> {
-                presentFragment(new ActionIntroActivity(ActionIntroActivity.ACTION_TYPE_CHANGE_PHONE_NUMBER));
+                FdbConfig.showRestrictedToast(getParentActivity(), "如需更换绑定手机号，请联系管理员协助处理");
             });
         } else if (position == birthdayRow) {
             itemOptions.add(R.drawable.msg_edit, getString(R.string.ProfileBirthdayChange), () -> {

@@ -2811,8 +2811,8 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
                     } else {
                         if (todoLayout == null) {
                             layouts[12] = todoLayout = new ChatAttachAlertPollLayout(this, getContext(), true, resourcesProvider, null);
-                            todoLayout.setDelegate((poll, caption, media, params, notify, scheduleDate, payStars) ->
-                                ((ChatActivity) baseFragment).sendTodo((TLRPC.TL_messageMediaToDo) poll, notify, scheduleDate, payStars)
+                            todoLayout.setDelegate((poll, caption, media, params, notify, scheduleDate, scheduleRepeatPeriod, payStars) ->
+                                ((ChatActivity) baseFragment).sendTodo((TLRPC.TL_messageMediaToDo) poll, notify, scheduleDate, scheduleRepeatPeriod, payStars)
                             );
                         }
                         showLayout(todoLayout);
@@ -4546,8 +4546,8 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
     private void showPollLayout(boolean animated, Boolean quiz) {
         if (pollLayout == null) {
             layouts[1] = pollLayout = new ChatAttachAlertPollLayout(this, getContext(), false, resourcesProvider, quiz);
-            pollLayout.setDelegate((poll, caption, media, params, notify, scheduleDate, payStars) ->
-                ((ChatActivity) baseFragment).sendPoll((TLRPC.TL_messageMediaPoll) poll, caption, media, params, notify, scheduleDate, payStars)
+            pollLayout.setDelegate((poll, caption, media, params, notify, scheduleDate, scheduleRepeatPeriod, payStars) ->
+                ((ChatActivity) baseFragment).sendPoll((TLRPC.TL_messageMediaPoll) poll, caption, media, params, notify, scheduleDate, scheduleRepeatPeriod, payStars)
             );
         }
         showLayout(pollLayout, LAYOUT_TYPE_POLL, animated);

@@ -90,6 +90,7 @@ public class FileUploadOperation {
     protected long lastProgressUpdateTime;
     private final Object directUploadLock = new Object();
     private volatile FdbDirectUploader directUploader;
+    private volatile boolean wasStarted;
 
     public volatile boolean caughtPremiumFloodWait;
 
@@ -112,6 +113,10 @@ public class FileUploadOperation {
         return totalFileSize;
     }
 
+    public boolean wasStarted() {
+        return wasStarted;
+    }
+
     public void setDelegate(FileUploadOperationDelegate fileUploadOperationDelegate) {
         delegate = fileUploadOperationDelegate;
     }
@@ -122,6 +127,7 @@ public class FileUploadOperation {
                 return;
             }
             state = 1;
+            wasStarted = true;
         }
         AutoDeleteMediaTask.lockFile(uploadingFilePath);
         Utilities.stageQueue.postRunnable(() -> {
@@ -390,10 +396,12 @@ public class FileUploadOperation {
 
     public void cancel() {
         final FdbDirectUploader activeDirect;
+        final boolean startedBeforeCancel;
         synchronized (directUploadLock) {
             if (state == 3 || state == 2 || state == 4) {
                 return;
             }
+            startedBeforeCancel = (state == 1);
             state = 2;
             activeDirect = directUploader;
             directUploader = null;
@@ -401,14 +409,16 @@ public class FileUploadOperation {
         if (activeDirect != null) {
             activeDirect.cancel();
         }
-        Utilities.stageQueue.postRunnable(() -> {
-            for (int a = 0; a < requestTokens.size(); a++) {
-                ConnectionsManager.getInstance(currentAccount).cancelRequest(requestTokens.valueAt(a), true);
-            }
-        });
-        AutoDeleteMediaTask.unlockFile(uploadingFilePath);
-        delegate.didFailedUploadingFile(this);
-        cleanup();
+        if (startedBeforeCancel) {
+            Utilities.stageQueue.postRunnable(() -> {
+                for (int a = 0; a < requestTokens.size(); a++) {
+                    ConnectionsManager.getInstance(currentAccount).cancelRequest(requestTokens.valueAt(a), true);
+                }
+            });
+            AutoDeleteMediaTask.unlockFile(uploadingFilePath);
+            delegate.didFailedUploadingFile(this);
+            cleanup();
+        }
     }
 
     private void cleanup() {

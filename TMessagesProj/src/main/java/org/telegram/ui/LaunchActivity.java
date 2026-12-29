@@ -3938,8 +3938,8 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                 } else if (open_settings == 4) {
                     fragment = FdbConfig.getInstance(currentAccount).allowChatFolders() ? new FiltersSetupActivity() : null;
                 } else if (open_settings == 5) {
-                    fragment = new ActionIntroActivity(ActionIntroActivity.ACTION_TYPE_CHANGE_PHONE_NUMBER);
-                    closePrevious = true;
+                    FdbConfig.showRestrictedToast(this, "如需更换绑定手机号，请联系管理员协助处理");
+                    fragment = null;
                 } else if (open_settings == 6) {
                     fragment = new EditWidgetActivity(open_widget_edit_type, open_widget_edit);
                 } else if (open_settings == 10) {

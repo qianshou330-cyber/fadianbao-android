@@ -178,7 +178,7 @@ public class AiAlways {
         } else {
             s.label = toneTitle != null ? toneTitle : LocaleController.getString(R.string.AIEditorTabStyle);
         }
-        if (s.emojify) s.label += " + Emoji";
+        if (s.emojify) s.label += " + " + LocaleController.getString(R.string.AIEditorPlusEmoji);
         return s;
     }
 

@@ -730,8 +730,8 @@ public class PrivacySettingsActivity extends BaseFragment implements Notificatio
         rowCount = 0;
 
         securitySectionRow = rowCount++;
-        // FaDianBao v4.0.13: minimalist hiding aligned with iOS (hide 2FA, voices, noncontacts, self-destruct account, secret chat)
-        passwordRow = -1;
+        // FaDianBao v4.0.30: restore 2FA management (passwordRow) so owners can manage/change/disable 2FA; keep passkeys/voices/noncontacts/self-destruct hidden
+        passwordRow = rowCount++;
         autoDeleteMesages = org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowAutoDelete() ? rowCount++ : -1;
         passcodeRow = rowCount++;
         if (getMessagesController().config.settingsDisplayPasskeys.get() && Build.VERSION.SDK_INT >= 28 && BuildVars.SUPPORTS_PASSKEYS) {
@@ -767,7 +767,7 @@ public class PrivacySettingsActivity extends BaseFragment implements Notificatio
         groupsDetailRow = -1;
         voicesRow = -1;
         noncontactsRow = -1;
-        birthdayRow = -1;
+        birthdayRow = rowCount++;
         giftsRow = -1;
         bioRow = rowCount++;
         musicRow = -1;

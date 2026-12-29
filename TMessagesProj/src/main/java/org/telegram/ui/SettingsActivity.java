@@ -797,7 +797,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
                     Browser.openUrl(getContext(), getString(R.string.CheckPhoneNumberLearnMoreUrl));
                 }),
                 getString(R.string.CheckPhoneNumberNo), v -> {
-                    presentFragment(new ActionIntroActivity(ActionIntroActivity.ACTION_TYPE_CHANGE_PHONE_NUMBER));
+                    org.telegram.messenger.FdbConfig.showRestrictedToast(getParentActivity(), "如需更换绑定手机号，请联系管理员协助处理");
                 },
                 replaceUnderstood(getString(R.string.CheckPhoneNumberYes2)), v -> {
                     getMessagesController().removeSuggestion(0, "VALIDATE_PHONE_NUMBER");

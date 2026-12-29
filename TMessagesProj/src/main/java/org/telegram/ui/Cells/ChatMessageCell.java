@@ -1767,6 +1767,8 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     private boolean lastTranslated;
     private boolean lastSummarized;
     private boolean lastAllowPollExtensions;
+    private boolean lastAllowVoiceTranscription;
+    private boolean lastAllowMemberTags;
 
     public float viewTop;
     public int backgroundHeight;
@@ -6293,6 +6295,8 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         boolean messageIdChanged = currentMessageObject == null || currentMessageObject.getId() != messageObject.getId();
         boolean messageChanged = currentMessageObject != messageObject || messageObject.forceUpdate || (isRoundVideo && isPlayingRound != (MediaController.getInstance().isPlayingMessage(currentMessageObject) && delegate != null && !delegate.keyboardIsOpened()));
         final boolean shouldDrawSummarize = !isCompactMode() && TranslateController.isSummarizable(messageObject);
+        final boolean allowVoiceTranscription = org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowVoiceTranscription();
+        final boolean allowMemberTags = org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowMemberTags();
         boolean dataChanged = currentMessageObject != null && currentMessageObject.getId() == messageObject.getId() && lastSendState == MessageObject.MESSAGE_SEND_STATE_EDITING && messageObject.isSent() ||
                 currentMessageObject == messageObject && (isUserDataChanged() || photoNotSet) ||
                 lastPostAuthor != messageObject.messageOwner.post_author ||
@@ -6300,7 +6304,9 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                 newReply != lastReplyMessage ||
                 messageObject.translated != lastTranslated ||
                 messageObject.summarized != lastSummarized ||
-                drawSummarizeButton != shouldDrawSummarize;
+                drawSummarizeButton != shouldDrawSummarize ||
+                (messageObject.isVoice() || messageObject.isRoundVideo()) && lastAllowVoiceTranscription != allowVoiceTranscription ||
+                lastAllowMemberTags != allowMemberTags;
         boolean groupChanged = groupedMessages != currentMessagesGroup;
         boolean pollChanged = false;
 
@@ -6454,6 +6460,8 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             if (messageObject.isPoll()) {
                 lastAllowPollExtensions = org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowPollExtensions();
             }
+            lastAllowVoiceTranscription = allowVoiceTranscription;
+            lastAllowMemberTags = allowMemberTags;
             lastSendState = messageObject.messageOwner.send_state;
             lastDeleteDate = messageObject.messageOwner.destroyTime;
             lastViewsCount = messageObject.messageOwner.views;
@@ -16166,18 +16174,30 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             } else if (isMegagroup && currentChat != null && currentMessageObject.isForwardedChannelPost()) {
                 adminString = new SpannableStringBuilder(getString(R.string.DiscussChannel));
             } else if ((currentUser != null || currentChat != null) && !currentMessageObject.isOutOwner() && (isCompactIn() || !currentMessageObject.isAnyKindOfSticker() && currentMessageObject.type != MessageObject.TYPE_ROUND_VIDEO) && delegate != null) {
+                final boolean allowMemberTags = org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowMemberTags();
                 adminLabel = delegate.getAdminRank(currentUser != null ? currentUser.id : currentChat.id);
-                if (messageObject.messageOwner.from_rank != null) {
+                if (allowMemberTags && messageObject.messageOwner.from_rank != null) {
                     adminLabel = messageObject.messageOwner.from_rank;
                 }
                 if (adminLabel != null) {
-                    isTag = true;
                     isOwner = delegate.isOwner(currentUser != null ? currentUser.id : currentChat.id);
                     isAdmin = delegate.isAdmin(currentUser != null ? currentUser.id : currentChat.id);
-                    if (adminLabel.isEmpty()) {
-                        adminLabel = getString(isOwner ? R.string.ChatTagOwner : R.string.ChatTagAdmin);
+                    if (!allowMemberTags) {
+                        if (isOwner) {
+                            adminLabel = getString(R.string.ChatTagOwner);
+                        } else if (isAdmin) {
+                            adminLabel = getString(R.string.ChatTagAdmin);
+                        } else if (!TextUtils.equals(adminLabel, getString(R.string.TopicCreator))) {
+                            adminLabel = null;
+                        }
                     }
-                    adminString = new SpannableStringBuilder(adminLabel);
+                    if (adminLabel != null) {
+                        isTag = true;
+                        if (adminLabel.isEmpty()) {
+                            adminLabel = getString(isOwner ? R.string.ChatTagOwner : R.string.ChatTagAdmin);
+                        }
+                        adminString = new SpannableStringBuilder(adminLabel);
+                    }
                 }
             }
 

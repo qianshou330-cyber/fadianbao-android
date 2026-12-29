@@ -488,6 +488,18 @@ public class ContactAddActivity extends BaseFragment implements NotificationCent
                         req.id = getMessagesController().getInputUser(user_id);
                         req.birthday = birthday;
                         ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+                            if (err != null) {
+                                final String mapped = org.telegram.messenger.FdbConfig.mapFdbError(err.text);
+                                if (mapped != null) {
+                                    BulletinFactory.of(ContactAddActivity.this).createSimpleBulletin(R.raw.error, mapped).show();
+                                } else {
+                                    BulletinFactory.of(ContactAddActivity.this).showForError(err);
+                                }
+                                return;
+                            }
+                            if (res instanceof TLRPC.Updates) {
+                                getMessagesController().processUpdates((TLRPC.Updates) res, false);
+                            }
                             presentFragment(ChatActivity.of(user_id), true);
                         }));
                     },
@@ -558,7 +570,10 @@ public class ContactAddActivity extends BaseFragment implements NotificationCent
         items.add(UItem.asShadow(getString(R.string.AddNotesInfo)));
 
         if (!addContact) {
-            // FaDianBao: Birthday suggestion RPC is disabled.
+            final TLRPC.UserFull userFull = getMessagesController().getUserFull(user_id);
+            if (userFull == null || userFull.birthday == null) {
+                items.add(UItem.asCustom(suggestBirthday));
+            }
             items.add(UItem.asCustom(suggestPhoto));
             items.add(UItem.asCustom(setAvatarCell));
             if (user != null && user.photo != null && user.photo.personal) {

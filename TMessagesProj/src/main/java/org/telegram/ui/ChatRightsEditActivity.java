@@ -232,7 +232,7 @@ public class ChatRightsEditActivity extends BaseFragment implements Notification
         if (currentChat != null) {
             isChannel = ChatObject.isChannel(currentChat) && !currentChat.megagroup;
             isForum = ChatObject.isForum(currentChat);
-            myAdminRights = currentChat.admin_rights;
+            myAdminRights = currentChat.creator ? emptyAdminRights(true) : currentChat.admin_rights;
         }
         if (myAdminRights == null) {
             myAdminRights = emptyAdminRights(currentType != TYPE_ADD_BOT || (currentChat != null && currentChat.creator));
@@ -1110,10 +1110,21 @@ public class ChatRightsEditActivity extends BaseFragment implements Notification
     }
 
     private boolean hasAllAdminRights() {
+        final FdbConfig fdbConfig = FdbConfig.getInstance(currentAccount);
+        final boolean needCall = fdbConfig.allowGroupCall();
+        final boolean needWelcome = fdbConfig.allowWelcomeMessages();
+        final boolean needRanks = fdbConfig.allowMemberTags();
         if (isChannel) {
-            return adminRights.change_info && adminRights.post_messages && adminRights.edit_messages && adminRights.delete_messages && adminRights.invite_users && adminRights.add_admins && adminRights.manage_call && adminRights.post_stories && adminRights.edit_stories && adminRights.delete_stories && adminRights.manage_direct_messages && adminRights.manage_welcome_messages;
+            return adminRights.change_info && adminRights.post_messages && adminRights.edit_messages && adminRights.delete_messages && adminRights.invite_users && adminRights.add_admins
+                    && (!needCall || adminRights.manage_call)
+                    && (!needWelcome || adminRights.manage_welcome_messages);
         } else {
-            return adminRights.change_info && adminRights.delete_messages && adminRights.ban_users && adminRights.invite_users && adminRights.pin_messages && adminRights.manage_ranks && adminRights.add_admins && adminRights.manage_call && (!isForum || adminRights.manage_topics) && adminRights.manage_welcome_messages;
+            return adminRights.change_info && adminRights.delete_messages && adminRights.ban_users && adminRights.invite_users && adminRights.pin_messages
+                    && (!needRanks || adminRights.manage_ranks)
+                    && adminRights.add_admins
+                    && (!needCall || adminRights.manage_call)
+                    && (!isForum || adminRights.manage_topics)
+                    && (!needWelcome || adminRights.manage_welcome_messages);
         }
     }
 
@@ -1247,11 +1258,18 @@ public class ChatRightsEditActivity extends BaseFragment implements Notification
                 } else if ("SRP_ID_INVALID".equals(error.text)) {
                     TL_account.getPassword getPasswordReq = new TL_account.getPassword();
                     ConnectionsManager.getInstance(currentAccount).sendRequest(getPasswordReq, (response2, error2) -> AndroidUtilities.runOnUIThread(() -> {
-                        if (error2 == null) {
+                        if (error2 == null && response2 instanceof TL_account.Password && passwordFragment != null) {
                             TL_account.Password currentPassword = (TL_account.Password) response2;
                             passwordFragment.setCurrentPasswordInfo(null, currentPassword);
                             TwoStepVerificationActivity.initPasswordNewAlgo(currentPassword);
                             initTransfer(passwordFragment.getNewSrpPassword(), passwordFragment);
+                        } else {
+                            if (passwordFragment != null) {
+                                passwordFragment.needHideProgress();
+                            }
+                            String errText = error2 != null ? error2.text : null;
+                            String mapped = FdbConfig.mapFdbError(errText);
+                            FdbConfig.showRestrictedToast(getParentActivity(), mapped != null ? mapped : "验证失败，请稍后重试");
                         }
                     }), ConnectionsManager.RequestFlagWithoutLogin);
                 } else if (error.text.equals("CHANNELS_TOO_MUCH")) {
@@ -1410,7 +1428,9 @@ public class ChatRightsEditActivity extends BaseFragment implements Notification
                     channelDeleteStoriesRow = rowCount++;
                 }
                 manageDirectRow = rowCount++;
-                manageWelcomeRow = rowCount++;
+                if (FdbConfig.getInstance(currentAccount).allowWelcomeMessages()) {
+                    manageWelcomeRow = rowCount++;
+                }
                 addUsersRow = rowCount++;
                 startVoiceChatRow = rowCount++;
                 addAdminsRow = rowCount++;
@@ -1430,7 +1450,7 @@ public class ChatRightsEditActivity extends BaseFragment implements Notification
                 banUsersRow = rowCount++;
                 addUsersRow = rowCount++;
                 pinMessagesRow = rowCount++;
-                if (currentType != TYPE_ADD_BOT) { // TODO: bots will support?
+                if (currentType != TYPE_ADD_BOT && FdbConfig.getInstance(currentAccount).allowMemberTags()) { // TODO: bots will support?
                     editTagsRow = rowCount++;
                 }
                 if (ChatObject.isChannel(currentChat)) {
@@ -1441,7 +1461,9 @@ public class ChatRightsEditActivity extends BaseFragment implements Notification
                         channelDeleteStoriesRow = rowCount++;
                     }
                 }
-                manageWelcomeRow = rowCount++;
+                if (FdbConfig.getInstance(currentAccount).allowWelcomeMessages()) {
+                    manageWelcomeRow = rowCount++;
+                }
                 startVoiceChatRow = rowCount++;
                 addAdminsRow = rowCount++;
                 anonymousRow = rowCount++;
@@ -1484,7 +1506,7 @@ public class ChatRightsEditActivity extends BaseFragment implements Notification
         permissionsEndRow = rowCount;
 
         if (canEdit) {
-            if (!isChannel && (currentType == TYPE_ADMIN || currentType == TYPE_ADD_BOT && asAdmin || currentType == TYPE_BANNED && FdbConfig.getInstance(currentAccount).allowMemberTags())) {
+            if (!isChannel && FdbConfig.getInstance(currentAccount).allowMemberTags() && (currentType == TYPE_ADMIN || currentType == TYPE_ADD_BOT && asAdmin || currentType == TYPE_BANNED)) {
                 rightsShadowRow = rowCount++;
                 rankRow = rowCount++;
                 rankInfoRow = rowCount++;
@@ -1507,7 +1529,7 @@ public class ChatRightsEditActivity extends BaseFragment implements Notification
             }
         } else {
             if (currentType == TYPE_ADMIN) {
-                if (!isChannel && (!currentRank.isEmpty() || currentChat.creator && UserObject.isUserSelf(currentUser))) {
+                if (!isChannel && FdbConfig.getInstance(currentAccount).allowMemberTags() && (!currentRank.isEmpty() || currentChat.creator && UserObject.isUserSelf(currentUser))) {
                     rightsShadowRow = rowCount++;
 //                    rankHeaderRow = rowCount++;
                     rankRow = rowCount++;
@@ -1592,11 +1614,12 @@ public class ChatRightsEditActivity extends BaseFragment implements Notification
                 adminRights.other = false;
             }
         }
+        final String rankToSubmit = FdbConfig.getInstance(currentAccount).allowMemberTags() ? currentRank : "";
         boolean finishFragment = true;
         if (currentType == TYPE_ADMIN) {
             finishFragment = delegate == null;
             setLoading(true);
-            MessagesController.getInstance(currentAccount).setUserAdminRole(chatId, currentUser, adminRights, currentRank, isChannel, this, isAddingNew && !isCommunity, false, null, () -> {
+            MessagesController.getInstance(currentAccount).setUserAdminRole(chatId, currentUser, adminRights, rankToSubmit, isChannel, this, isAddingNew && !isCommunity, false, null, () -> {
                 if (hasGuardBotToSet) {
                     setGuardBotImpl(guardBotIdToSet);
                 }
@@ -1607,7 +1630,7 @@ public class ChatRightsEditActivity extends BaseFragment implements Notification
                                     adminRights.delete_messages || adminRights.ban_users || adminRights.invite_users || (isForum && adminRights.manage_topics) ||
                                     adminRights.pin_messages || adminRights.manage_ranks || adminRights.add_admins || adminRights.anonymous || adminRights.manage_call ||
                                     isChannel && (adminRights.post_stories || adminRights.edit_stories || adminRights.delete_stories) ||
-                                    adminRights.other ? 1 : 0, adminRights, bannedRights, currentRank);
+                                    adminRights.other ? 1 : 0, adminRights, bannedRights, rankToSubmit);
                     finishFragment();
                 }
             }, err -> {
@@ -1642,7 +1665,7 @@ public class ChatRightsEditActivity extends BaseFragment implements Notification
                 rights = 2;
             }
             if (delegate != null) {
-                delegate.didSetRights(rights, adminRights, bannedRights, currentRank);
+                delegate.didSetRights(rights, adminRights, bannedRights, rankToSubmit);
             }
         } else if (currentType == TYPE_ADD_BOT) {
             AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
@@ -1664,7 +1687,7 @@ public class ChatRightsEditActivity extends BaseFragment implements Notification
                 setLoading(true);
                 Runnable onFinish = () -> {
                     if (delegate != null) {
-                        delegate.didSetRights(0, asAdmin ? adminRights : null, null, currentRank);
+                        delegate.didSetRights(0, asAdmin ? adminRights : null, null, rankToSubmit);
                     }
                     closingKeyboardAfterFinish = true;
 
@@ -1686,7 +1709,7 @@ public class ChatRightsEditActivity extends BaseFragment implements Notification
                     }
                 };
                 if (asAdmin || initialAsAdmin) {
-                    getMessagesController().setUserAdminRole(currentChat.id, currentUser, asAdmin ? adminRights : emptyAdminRights(false), currentRank, false, this, isAddingNew, asAdmin, botHash, onFinish, err -> {
+                    getMessagesController().setUserAdminRole(currentChat.id, currentUser, asAdmin ? adminRights : emptyAdminRights(false), rankToSubmit, false, this, isAddingNew, asAdmin, botHash, onFinish, err -> {
                         setLoading(false);
                         return true;
                     });

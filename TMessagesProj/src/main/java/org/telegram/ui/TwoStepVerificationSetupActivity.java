@@ -1798,6 +1798,10 @@ public class TwoStepVerificationSetupActivity extends BaseFragment {
         if (getParentActivity() == null) {
             return;
         }
+        String mapped = org.telegram.messenger.FdbConfig.mapFdbError(text);
+        if (mapped != null) {
+            text = mapped;
+        }
         AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
         builder.setPositiveButton(LocaleController.getString(R.string.OK), null);
         builder.setTitle(title);

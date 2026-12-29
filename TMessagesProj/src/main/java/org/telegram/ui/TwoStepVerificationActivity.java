@@ -902,6 +902,10 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
         if (getParentActivity() == null) {
             return;
         }
+        String mapped = org.telegram.messenger.FdbConfig.mapFdbError(text);
+        if (mapped != null) {
+            text = mapped;
+        }
         AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
         builder.setPositiveButton(getString(R.string.OK), null);
         builder.setTitle(title);

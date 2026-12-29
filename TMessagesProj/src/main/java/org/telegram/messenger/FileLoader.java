@@ -363,9 +363,11 @@ public class FileLoader extends BaseController {
                 } else {
                     uploadOperationPaths.remove(location);
                 }
-                uploadOperationQueue.remove(operation);
-                uploadSmallOperationQueue.remove(operation);
+                boolean wasQueued = uploadOperationQueue.remove(operation) || uploadSmallOperationQueue.remove(operation);
                 operation.cancel();
+                if (wasQueued && delegate != null) {
+                    delegate.fileDidFailedUpload(location, enc);
+                }
             }
         });
     }
@@ -439,6 +441,7 @@ public class FileLoader extends BaseController {
             if (forceSmallFile) {
                 operation.setForceSmallFile();
             }
+            final boolean[] slotReleased = new boolean[1];
             operation.setDelegate(new FileUploadOperation.FileUploadOperationDelegate() {
                 @Override
                 public void didFinishUploadingFile(final FileUploadOperation operation, final TLRPC.InputFile inputFile, final TLRPC.InputEncryptedFile inputEncryptedFile, final byte[] key, final byte[] iv) {
@@ -448,22 +451,25 @@ public class FileLoader extends BaseController {
                         } else {
                             uploadOperationPaths.remove(location);
                         }
-                        if (small) {
-                            currentUploadSmallOperationsCount = Math.max(0, currentUploadSmallOperationsCount - 1);
-                            if (currentUploadSmallOperationsCount < 2) {
-                                FileUploadOperation operation12 = uploadSmallOperationQueue.poll();
-                                if (operation12 != null) {
-                                    currentUploadSmallOperationsCount++;
-                                    operation12.start();
+                        if (operation.wasStarted() && !slotReleased[0]) {
+                            slotReleased[0] = true;
+                            if (small) {
+                                currentUploadSmallOperationsCount = Math.max(0, currentUploadSmallOperationsCount - 1);
+                                if (currentUploadSmallOperationsCount < 2) {
+                                    FileUploadOperation operation12 = uploadSmallOperationQueue.poll();
+                                    if (operation12 != null) {
+                                        currentUploadSmallOperationsCount++;
+                                        operation12.start();
+                                    }
                                 }
-                            }
-                        } else {
-                            currentUploadOperationsCount = Math.max(0, currentUploadOperationsCount - 1);
-                            if (currentUploadOperationsCount < maxUploadBigOperationsCount) {
-                                FileUploadOperation operation12 = uploadOperationQueue.poll();
-                                if (operation12 != null) {
-                                    currentUploadOperationsCount++;
-                                    operation12.start();
+                            } else {
+                                currentUploadOperationsCount = Math.max(0, currentUploadOperationsCount - 1);
+                                if (currentUploadOperationsCount < maxUploadBigOperationsCount) {
+                                    FileUploadOperation operation12 = uploadOperationQueue.poll();
+                                    if (operation12 != null) {
+                                        currentUploadOperationsCount++;
+                                        operation12.start();
+                                    }
                                 }
                             }
                         }
@@ -484,22 +490,25 @@ public class FileLoader extends BaseController {
                         if (delegate != null) {
                             delegate.fileDidFailedUpload(location, encrypted);
                         }
-                        if (small) {
-                            currentUploadSmallOperationsCount = Math.max(0, currentUploadSmallOperationsCount - 1);
-                            if (currentUploadSmallOperationsCount < 2) {
-                                FileUploadOperation operation1 = uploadSmallOperationQueue.poll();
-                                if (operation1 != null) {
-                                    currentUploadSmallOperationsCount++;
-                                    operation1.start();
+                        if (operation.wasStarted() && !slotReleased[0]) {
+                            slotReleased[0] = true;
+                            if (small) {
+                                currentUploadSmallOperationsCount = Math.max(0, currentUploadSmallOperationsCount - 1);
+                                if (currentUploadSmallOperationsCount < 2) {
+                                    FileUploadOperation operation1 = uploadSmallOperationQueue.poll();
+                                    if (operation1 != null) {
+                                        currentUploadSmallOperationsCount++;
+                                        operation1.start();
+                                    }
                                 }
-                            }
-                        } else {
-                            currentUploadOperationsCount = Math.max(0, currentUploadOperationsCount - 1);
-                            if (currentUploadOperationsCount < maxUploadBigOperationsCount) {
-                                FileUploadOperation operation1 = uploadOperationQueue.poll();
-                                if (operation1 != null) {
-                                    currentUploadOperationsCount++;
-                                    operation1.start();
+                            } else {
+                                currentUploadOperationsCount = Math.max(0, currentUploadOperationsCount - 1);
+                                if (currentUploadOperationsCount < maxUploadBigOperationsCount) {
+                                    FileUploadOperation operation1 = uploadOperationQueue.poll();
+                                    if (operation1 != null) {
+                                        currentUploadOperationsCount++;
+                                        operation1.start();
+                                    }
                                 }
                             }
                         }

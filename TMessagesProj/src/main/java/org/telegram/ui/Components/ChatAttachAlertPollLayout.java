@@ -205,7 +205,7 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
         3600, 3 * 3600, 8 * 3600, 24 * 3600, 72 * 3600 };
 
     public interface PollCreateActivityDelegate {
-        void sendPoll(TLRPC.MessageMedia poll, CharSequence caption, PollAttachedMediaPack media, ArrayList<Integer> correctAnswers, boolean notify, int scheduleDate, long payStars);
+        void sendPoll(TLRPC.MessageMedia poll, CharSequence caption, PollAttachedMediaPack media, ArrayList<Integer> correctAnswers, boolean notify, int scheduleDate, int scheduleRepeatPeriod, long payStars);
     }
 
     private static class EmptyView extends View {
@@ -694,6 +694,7 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
 
         webPageLoader = new WebPageLoader(parentAlert.currentAccount);
         NotificationCenter.getInstance(parentAlert.currentAccount).addWeakObserver(this, NotificationCenter.didReceivedWebpagesInUpdates);
+        NotificationCenter.getInstance(parentAlert.currentAccount).addWeakObserver(this, NotificationCenter.fdbFlagsUpdated);
         if (isPremium) {
             NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.emojiLoaded);
             suggestEmojiPanel = new SuggestEmojiView(context, parentAlert.currentAccount, null, resourcesProvider) {
@@ -821,11 +822,11 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
         AlertsCreator.ensurePaidMessageConfirmation(parentAlert.currentAccount, parentAlert.getDialogId(), 1 + parentAlert.getAdditionalMessagesCount(), payStars -> {
             if (chatActivity.isInScheduleMode()) {
                 AlertsCreator.createScheduleDatePickerDialog(chatActivity.getParentActivity(), chatActivity.getDialogId(), (notify, scheduleDate, scheduleRepeatPeriod) -> {
-                    delegate.sendPoll(todo, null, null, null, notify, scheduleDate, payStars);
+                    delegate.sendPoll(todo, null, null, null, notify, scheduleDate, scheduleRepeatPeriod, payStars);
                     parentAlert.dismiss(true);
                 });
             } else {
-                delegate.sendPoll(todo, null, null, null, true, 0, payStars);
+                delegate.sendPoll(todo, null, null, null, true, 0, 0, payStars);
                 parentAlert.dismiss(true);
             }
         });
@@ -875,6 +876,7 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
         }
 
         final boolean allowPollExt = FdbConfig.getInstance(parentAlert.currentAccount).allowPollExtensions();
+        final int effectiveMaxAnswers = Math.min(answers.length, getAnswersMaxCount());
         TLRPC.TL_messageMediaPoll poll = new TLRPC.TL_messageMediaPoll();
         poll.poll = new TLRPC.TL_poll();
         poll.poll.multiple_choice = multipleChoise;
@@ -883,11 +885,7 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
         poll.poll.open_answers = allowPollExt && allowAddingOptions;
         poll.poll.revoting_disabled = allowPollExt && !allowRevoting;
         poll.poll.shuffle_answers = allowPollExt && shuffleOptions;
-        poll.poll.subscribers_only = poll2vSubscribersOnlyRow.checked;
-        if (poll2vLimitByCountryRow.checked && !countriesList.isEmpty()) {
-            poll.poll.flags |= TLObject.FLAG_12;
-            poll.poll.countries_iso2.addAll(countriesList);
-        }
+        poll.poll.subscribers_only = false;
         poll.poll.creator = true;
 
         if (pollLimitDuration != 0) {
@@ -904,8 +902,8 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
         poll.poll.question.text = questionText.toString();
         poll.poll.question.entities = questionEntities;
 
-        ArrayList<Integer> correctAnswers = new ArrayList<>(maxAnswersCount);
-        for (int a = 0; a < answers.length; a++) {
+        ArrayList<Integer> correctAnswers = new ArrayList<>(effectiveMaxAnswers);
+        for (int a = 0; a < answers.length && poll.poll.answers.size() < effectiveMaxAnswers; a++) {
             if (TextUtils.isEmpty(getFixedString(answers[a]))) {
                 attachedMedia.removeAnswerAndShift(poll.poll.answers.size());
                 continue;
@@ -948,15 +946,16 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
                 poll.results.flags |= 16;
             }
         }
+        final CharSequence effectiveDescription = allowPollExt ? descriptionString : null;
         ChatActivity chatActivity = (ChatActivity) parentAlert.baseFragment;
         AlertsCreator.ensurePaidMessageConfirmation(parentAlert.currentAccount, parentAlert.getDialogId(), 1 + parentAlert.getAdditionalMessagesCount(), payStars -> {
             if (chatActivity.isInScheduleMode()) {
                 AlertsCreator.createScheduleDatePickerDialog(chatActivity.getParentActivity(), chatActivity.getDialogId(), (notify, scheduleDate, scheduleRepeatPeriod) -> {
-                    delegate.sendPoll(poll, descriptionString, attachedMedia, correctAnswers, notify, scheduleDate, payStars);
+                    delegate.sendPoll(poll, effectiveDescription, attachedMedia, correctAnswers, notify, scheduleDate, scheduleRepeatPeriod, payStars);
                     parentAlert.dismiss(true);
                 });
             } else {
-                delegate.sendPoll(poll, descriptionString, attachedMedia, correctAnswers, true, 0, payStars);
+                delegate.sendPoll(poll, effectiveDescription, attachedMedia, correctAnswers, true, 0, 0, payStars);
                 parentAlert.dismiss(true);
             }
         });
@@ -1104,6 +1103,8 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
                 currentCell.getEditField().setTextColor(0xffffffff);
                 currentCell.getEditField().setTextColor(color);
             }
+        } else if (id == NotificationCenter.fdbFlagsUpdated) {
+            onFdbFlagsUpdated();
         }
     }
 
@@ -1248,16 +1249,25 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
 
         questionHeaderRow = rowCount++;
         questionRow = rowCount++;
+        final boolean allowPollExt = !todo && FdbConfig.getInstance(parentAlert.currentAccount).allowPollExtensions();
         if (!todo) {
-            descriptionRow = rowCount++;
+            if (allowPollExt) {
+                descriptionRow = rowCount++;
+            } else {
+                descriptionString = null;
+            }
         }
         questionSectionRow = rowCount++;
         answerHeaderRow = rowCount++;
+        final int effectiveMaxAnswers = Math.min(answers.length, getAnswersMaxCount());
+        if (answersCount > effectiveMaxAnswers) {
+            answersCount = effectiveMaxAnswers;
+        }
         if (answersCount != 0) {
             answerStartRow = rowCount;
             rowCount += answersCount;
         }
-        if (answersCount != answers.length) {
+        if (answersCount < effectiveMaxAnswers) {
             addAnswerRow = rowCount++;
         }
         answerSectionRow = rowCount++;
@@ -1268,7 +1278,6 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
                 allowAddingRow = rowCount++;
             }
         } else {
-            final boolean allowPollExt = FdbConfig.getInstance(parentAlert.currentAccount).allowPollExtensions();
             TLRPC.Chat chat = ((ChatActivity) parentAlert.baseFragment).getCurrentChat();
             final boolean isChannel = ChatObject.isChannel(chat) && !chat.megagroup;
             if (!isChannel) {
@@ -1290,13 +1299,9 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
                 shuffleOptions = false;
             }
             poll2vQuizRow = rowCount++;
-            if (isChannel) {
-                poll2vSubscribersOnlyRow.row = rowCount++;
-                poll2vLimitByCountryRow.row = rowCount++;
-                if (poll2vLimitByCountryRow.checked) {
-                    poll2vLimitByCountryListRow = rowCount++;
-                }
-            }
+            // FaDianBao: unsupported channel switches (subscribers_only & limit_by_country) hidden
+            poll2vSubscribersOnlyRow.checked = false;
+            poll2vLimitByCountryRow.checked = false;
 
             poll2vLimitDurationRow = rowCount++;
             if (pollLimitDuration != 0 || pollLimitDeadline != 0) {
@@ -1356,6 +1361,7 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
         parentAlert.sizeNotifierFrameLayout.removeDelegate(this);
 
         NotificationCenter.getInstance(parentAlert.currentAccount).removeObserver(this, NotificationCenter.didReceivedWebpagesInUpdates);
+        NotificationCenter.getInstance(parentAlert.currentAccount).removeObserver(this, NotificationCenter.fdbFlagsUpdated);
         if (isPremium) {
             NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.emojiLoaded);
             if (emojiView != null) {
@@ -2075,14 +2081,17 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
                     } else if (position == settingsSectionRow) {
                         cell.setFixedSize(12);
                         cell.setText(null);
-                    } else if (maxAnswersCount - answersCount <= 0) {
-                        cell.setText(getString(todo ? R.string.TodoAddTaskInfoMax : R.string.AddAnOptionInfoMax));
-                    } else if (todo) {
-                        cell.setText(LocaleController.formatPluralStringComma("TodoNewTaskInfo", maxAnswersCount - answersCount));
                     } else if (position == poll2vLimitDurationHideResultsRowInfo) {
                         cell.setText(getString(R.string.PollV2HideResultsInfo));
                     } else {
-                        cell.setText(LocaleController.formatString(R.string.AddAnOptionInfo, LocaleController.formatPluralString("Option", maxAnswersCount - answersCount)));
+                        final int effectiveMax = Math.min(maxAnswersCount, getAnswersMaxCount());
+                        if (effectiveMax - answersCount <= 0) {
+                            cell.setText(getString(todo ? R.string.TodoAddTaskInfoMax : R.string.AddAnOptionInfoMax));
+                        } else if (todo) {
+                            cell.setText(LocaleController.formatPluralStringComma("TodoNewTaskInfo", effectiveMax - answersCount));
+                        } else {
+                            cell.setText(LocaleController.formatString(R.string.AddAnOptionInfo, LocaleController.formatPluralString("Option", effectiveMax - answersCount)));
+                        }
                     }
                     break;
                 }
@@ -2695,7 +2704,7 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
                                 int position = holder.getAdapterPosition();
                                 if (position != RecyclerView.NO_POSITION) {
                                     int index = position - answerStartRow;
-                                    if (index == answersCount - 1 && answersCount < maxAnswersCount) {
+                                    if (index == answersCount - 1 && answersCount < Math.min(maxAnswersCount, getAnswersMaxCount())) {
                                         addNewField();
                                     } else {
                                         if (index == answersCount - 1) {
@@ -2815,7 +2824,11 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
         if (todo) {
             return getMessagesController().config.todoItemsMax.get();
         } else {
-            return getMessagesController().config.pollAnswersMax.get();
+            int max = getMessagesController().config.pollAnswersMax.get();
+            if (!FdbConfig.getInstance(getCurrentAccount()).allowPollExtensions()) {
+                max = Math.min(max, 10);
+            }
+            return max;
         }
     }
 

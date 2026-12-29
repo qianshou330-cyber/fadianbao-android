@@ -679,13 +679,23 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
                     tonesController.tones.add(0, newTone);
                     updateStyles();
 
-                    BulletinFactory.of(bulletinContainer, resourcesProvider)
-                        .createEmojiBulletin(
-                            newTone.emoji_id,
-                            formatString(R.string.AIEditorToneCreatedTitle, newTone.title),
-                            getString(R.string.AIEditorToneCreatedText)
-                        )
-                        .show();
+                    if (newTone.emoji_id != 0L) {
+                        BulletinFactory.of(bulletinContainer, resourcesProvider)
+                            .createEmojiBulletin(
+                                newTone.emoji_id,
+                                formatString(R.string.AIEditorToneCreatedTitle, newTone.title),
+                                getString(R.string.AIEditorToneCreatedText)
+                            )
+                            .show();
+                    } else {
+                        BulletinFactory.of(bulletinContainer, resourcesProvider)
+                            .createSimpleBulletin(
+                                R.raw.contact_check,
+                                formatString(R.string.AIEditorToneCreatedTitle, newTone.title),
+                                getString(R.string.AIEditorToneCreatedText)
+                            )
+                            .show();
+                    }
                 })
                 .show();
             return;
@@ -1075,7 +1085,7 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
             final TL_iv.RichMessage rich = getResultRich();
             return rich == null ? null : formatStyled(rich);
         }
-        if (loading) return null;
+        if (loading || errored) return null;
         final int tab = tabs.getSelectedTab();
         if (tab == TAB_TRANSLATE) {
             if (translatedTextLoading) return null;
@@ -1092,7 +1102,7 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
     }
 
     private TL_iv.RichMessage getResultRich() {
-        if (loading) return null;
+        if (loading || errored) return null;
         final int tab = tabs.getSelectedTab();
         if (tab == TAB_TRANSLATE) {
             if (translatedTextLoading) return null;
@@ -1109,7 +1119,7 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
     }
 
     private void copyResult(View view) {
-        if (loading) return;
+        if (loading || errored) return;
         AndroidUtilities.addToClipboard(getResultText());
     }
 
@@ -1187,7 +1197,7 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
             adapter.whiteSectionStart();
             items.add(UItem.asCustom(20, alwaysCell));
             adapter.whiteSectionEnd();
-            items.add(UItem.asShadow(22, ALWAYS_FOOTER));
+            items.add(UItem.asShadow(22, getString(R.string.AIEditorAlwaysUseInfo)));
             return;
         }
         items.add(UItem.asShadow(null));
@@ -1195,8 +1205,6 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
 
     // ---------------------------------------------------------------- [AI-ALWAYS] "Always use in this chat"
 
-    private static final String ALWAYS_TITLE = "Always use in this chat";
-    private static final String ALWAYS_FOOTER = "Every message you send in this chat will be rewritten with these settings.";
     private AlwaysCell alwaysCell;
     private Runnable onAlwaysChanged;
     private boolean alwaysRestored;
@@ -1258,7 +1266,7 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
         } else {
             s.label = getString(R.string.AIEditorTabFix);
         }
-        if (s.emojify) s.label += " + Emoji";
+        if (s.emojify) s.label += " + " + getString(R.string.AIEditorPlusEmoji);
         return s;
     }
 
@@ -1392,7 +1400,7 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
         // text first (keeps the switch where it is), then the switch animates to the new state
         if (!alwaysCell.inited) {
             alwaysCell.inited = true;
-            alwaysCell.setTextAndValueAndCheck(ALWAYS_TITLE, "", false, false, false);
+            alwaysCell.setTextAndValueAndCheck(getString(R.string.AIEditorAlwaysUse), "", false, false, false);
         }
         CharSequence sub = null;
         if (shown != null) {
@@ -1708,7 +1716,7 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
         final TLRPC.TL_messages_composeMessageWithAI req = new TLRPC.TL_messages_composeMessageWithAI();
         if (tab == TAB_TRANSLATE) {
             req.translate_to_lang = normalizeLanguage(to_lang);
-            req.tone = translateToneObj != null ? TL_aicompose.InputAiComposeTone.from(translateToneObj) : TL_aicompose.InputAiComposeTone.fromDefault(translateTone);
+            req.tone = translateToneObj != null ? TL_aicompose.InputAiComposeTone.from(translateToneObj) : (translateTone != null ? TL_aicompose.InputAiComposeTone.fromDefault(translateTone) : null);
             req.emojify = emojify;
         } else if (tab == TAB_STYLE) {
             final TL_aicompose.AiComposeTone tone = styleTabs.getSelectedTone();
@@ -1731,6 +1739,35 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
             req.proofread = true;
         }
         return req;
+    }
+
+    private void resetLoadingForTab(int tab, CharSequence prevTranslated, CharSequence prevStyled, CharSequence prevFixed) {
+        if (tab == TAB_TRANSLATE) {
+            translatedTextLoading = false;
+            translatedText = prevTranslated != null ? prevTranslated : text;
+        } else if (tab == TAB_STYLE) {
+            styledTextLoading = false;
+            styledText = prevStyled != null ? prevStyled : text;
+        } else if (tab == TAB_FIX) {
+            fixedTextLoading = false;
+            fixedText = prevFixed != null ? prevFixed : text;
+        }
+        if (adapter != null) {
+            adapter.update(true);
+        }
+    }
+
+    private void resetRichLoadingForTab(int tab) {
+        if (tab == TAB_TRANSLATE) {
+            translatedTextLoading = false;
+        } else if (tab == TAB_STYLE) {
+            styledTextLoading = false;
+        } else if (tab == TAB_FIX) {
+            fixedTextLoading = false;
+        }
+        if (adapter != null) {
+            adapter.update(true);
+        }
     }
 
     private int requestId = -1;
@@ -1783,6 +1820,9 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
             loadingText.append(getString(R.string.Loading));
             loadingText.setSpan(new LoadingSpan(null, w, 0).setHeight(dp(6)).setAlpha(0.5f).setFullWidth(true), from, loadingText.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
+        final CharSequence prevTranslated = translatedTextLoading ? null : translatedText;
+        final CharSequence prevStyled = styledTextLoading ? null : styledText;
+        final CharSequence prevFixed = fixedTextLoading ? null : fixedText;
         if (tab == TAB_TRANSLATE) {
             translatedTextLoading = true;
             translatedText = loadingText;
@@ -1798,11 +1838,14 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
             requestId = -1;
 
             loading = false;
-            if (err != null && ("SUMMARY_FLOOD_PREMIUM".equalsIgnoreCase(err.text) || "AICOMPOSE_FLOOD_PREMIUM".equalsIgnoreCase(err.text))) {
+            if (err != null && ("SUMMARY_FLOOD_PREMIUM".equalsIgnoreCase(err.text) || "AICOMPOSE_FLOOD_PREMIUM".equalsIgnoreCase(err.text) || "AI_DAILY_LIMIT_EXCEEDED".equalsIgnoreCase(err.text))) {
                 BulletinFactory.of(bulletinContainer, resourcesProvider)
                     .createSimpleBulletin(R.raw.error, getString(R.string.AIEditorLimitTitle), AndroidUtilities.replaceTags(getString(R.string.AIEditorLimitText)))
                     .show();
+                actionBarTitleTextView.setRightDrawable(null);
+                errored = true;
                 showLimit = true;
+                resetLoadingForTab(tab, prevTranslated, prevStyled, prevFixed);
                 updateButton();
                 return;
             } else if (err != null) {
@@ -1811,6 +1854,7 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
                 actionBarTitleTextView.setRightDrawable(null);
                 errored = true;
                 showLimit = false;
+                resetLoadingForTab(tab, prevTranslated, prevStyled, prevFixed);
                 updateButton();
                 return;
             }
@@ -1819,6 +1863,7 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
 
                 errored = true;
                 showLimit = false;
+                resetLoadingForTab(tab, prevTranslated, prevStyled, prevFixed);
                 updateButton();
                 return;
             }
@@ -1857,7 +1902,7 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
         req.text = toInput(textRich);
         if (tab == TAB_TRANSLATE) {
             req.translate_to_lang = normalizeLanguage(to_lang);
-            req.tone = translateToneObj != null ? TL_aicompose.InputAiComposeTone.from(translateToneObj) : TL_aicompose.InputAiComposeTone.fromDefault(translateTone);
+            req.tone = translateToneObj != null ? TL_aicompose.InputAiComposeTone.from(translateToneObj) : (translateTone != null ? TL_aicompose.InputAiComposeTone.fromDefault(translateTone) : null);
             req.emojify = emojify;
         } else if (tab == TAB_STYLE) {
             final TL_aicompose.AiComposeTone tone = styleTabs.getSelectedTone();
@@ -1912,11 +1957,14 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
             requestId = -1;
 
             loading = false;
-            if (err != null && ("SUMMARY_FLOOD_PREMIUM".equalsIgnoreCase(err.text) || "AICOMPOSE_FLOOD_PREMIUM".equalsIgnoreCase(err.text))) {
+            if (err != null && ("SUMMARY_FLOOD_PREMIUM".equalsIgnoreCase(err.text) || "AICOMPOSE_FLOOD_PREMIUM".equalsIgnoreCase(err.text) || "AI_DAILY_LIMIT_EXCEEDED".equalsIgnoreCase(err.text))) {
                 BulletinFactory.of(bulletinContainer, resourcesProvider)
                     .createSimpleBulletin(R.raw.error, getString(R.string.AIEditorLimitTitle), AndroidUtilities.replaceTags(getString(R.string.AIEditorLimitText)))
                     .show();
+                actionBarTitleTextView.setRightDrawable(null);
+                errored = true;
                 showLimit = true;
+                resetRichLoadingForTab(tab);
                 updateButton();
                 return;
             } else if (err != null) {
@@ -1925,6 +1973,7 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
                 actionBarTitleTextView.setRightDrawable(null);
                 errored = true;
                 showLimit = false;
+                resetRichLoadingForTab(tab);
                 updateButton();
                 return;
             }
@@ -1933,6 +1982,7 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
 
                 errored = true;
                 showLimit = false;
+                resetRichLoadingForTab(tab);
                 updateButton();
                 return;
             }
@@ -2148,6 +2198,22 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
             return tab;
         }
 
+        public static String defaultEmojiForTone(TL_aicompose.AiComposeTone tone) {
+            if (tone instanceof TL_aicompose.TL_aiComposeToneDefault) {
+                final String key = ((TL_aicompose.TL_aiComposeToneDefault) tone).tone;
+                if (key != null) {
+                    switch (key.toLowerCase(java.util.Locale.ROOT)) {
+                        case "formal": return "💼";
+                        case "casual": return "😎";
+                        case "concise": return "⚡";
+                        case "friendly": return "😊";
+                        case "neutral": return "🏳";
+                    }
+                }
+            }
+            return "✨";
+        }
+
         public Tab addTab(TL_aicompose.AiComposeTone tone, Utilities.Callback<TL_aicompose.AiComposeTone> onClick) {
             final Tab tab = new Tab(getContext(), currentAccount, resourcesProvider);
             tab.tone = tone;
@@ -2160,8 +2226,10 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
                 tab.accent = false;
                 tab.updateColors();
                 tab.set(R.drawable.iv_prompt, getString(R.string.AIEditorStylePrompt));
-            } else {
+            } else if (tone.emoji_id != 0L) {
                 tab.set(null, tone.title, tone.emoji_id);
+            } else {
+                tab.set(defaultEmojiForTone(tone), tone.title, 0L);
             }
             tab.setOnClickListener(v -> onClick.run(tone));
             tab.setOnLongClickListener(v -> {
@@ -2308,8 +2376,10 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
 
             public void set(final String emoji, CharSequence text, Long documentId) {
                 isEmoji = true;
+                imageView.setAnimatedEmojiDrawable(null);
                 imageView.setColorFilter(null);
-                imageView.setImageDrawable(Emoji.getEmojiDrawable(emoji));
+                final String fallbackEmoji = !TextUtils.isEmpty(emoji) ? emoji : "✨";
+                imageView.setImageDrawable(Emoji.getEmojiDrawable(fallbackEmoji));
                 textView.setText(text);
 
                 int accountForEmoji = currentAccount;
@@ -2322,10 +2392,10 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
                     }
                 }
 
-                if (documentId != null) {
+                if (documentId != null && documentId != 0L) {
                     final AnimatedEmojiDrawable icon = new AnimatedEmojiDrawable(AnimatedEmojiDrawable.CACHE_TYPE_ALERT_EMOJI_STATUS, currentAccount, documentId);
                     imageView.setAnimatedEmojiDrawable(icon);
-                } else if (!TextUtils.isEmpty(emoji)) {
+                } else if (documentId == null && !TextUtils.isEmpty(emoji)) {
                     final TLRPC.TL_inputStickerSetShortName inputStickerSetShortName = new TLRPC.TL_inputStickerSetShortName();
                     inputStickerSetShortName.short_name = "RestrictedEmoji";
                     MediaDataController.getInstance(accountForEmoji).getStickerSet(inputStickerSetShortName, null, false, set -> {
@@ -2653,7 +2723,7 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
                                 onToneCreated.run(tone);
                             }
                         } else if (err != null) {
-                            if ("TONES_SAVED_TOO_MANY".equalsIgnoreCase(err.text)) {
+                            if ("TONES_SAVED_TOO_MANY".equalsIgnoreCase(err.text) || "AICOMPOSE_TONES_TOO_MUCH".equalsIgnoreCase(err.text)) {
                                 showStylesLimitToast(BulletinFactory.of(bulletinContainer, resourcesProvider), currentAccount);
                             } else {
                                 BulletinFactory.of(bulletinContainer, resourcesProvider)
@@ -2749,7 +2819,8 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
 
         private void updateIcon() {
             themedIconColor = 0;
-            if (emoji_id == null) {
+            if (emoji_id == null || emoji_id == 0L) {
+                icon.setAnimatedEmojiDrawable(null);
                 icon.setImageResource(R.drawable.menu_smile_add);
                 icon.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_dialogEmptyImage, resourcesProvider), PorterDuff.Mode.SRC_IN));
             } else {
@@ -2915,7 +2986,11 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
             ThemeBind.fillBackground(iconButton, Theme.createCircleDrawable(dp(100), Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider)), ThemeBind.of(Theme.key_windowBackgroundWhite), resourcesProvider);
             iconCell.addView(iconButton, LayoutHelper.createFrame(100, 100, Gravity.CENTER, 0, 0, 0, 0));
             icon = new BackupImageView(context);
-            icon.setAnimatedEmojiDrawable(new AnimatedEmojiDrawable(AnimatedEmojiDrawable.CACHE_TYPE_ALERT_PREVIEW_LARGE, currentAccount, tone.emoji_id));
+            if (tone.emoji_id != 0L) {
+                icon.setAnimatedEmojiDrawable(new AnimatedEmojiDrawable(AnimatedEmojiDrawable.CACHE_TYPE_ALERT_PREVIEW_LARGE, currentAccount, tone.emoji_id));
+            } else {
+                icon.setImageDrawable(Emoji.getEmojiDrawable(Tabs.defaultEmojiForTone(tone)));
+            }
             iconButton.addView(icon, LayoutHelper.createFrame(64, 64, Gravity.CENTER));
 
             title = new TextView(context);
@@ -3005,7 +3080,7 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
                     if (!isShowing()) return;
 
                     if (err != null) {
-                        if ("TONES_SAVED_TOO_MANY".equalsIgnoreCase(err.text)) {
+                        if ("TONES_SAVED_TOO_MANY".equalsIgnoreCase(err.text) || "AICOMPOSE_TONES_TOO_MUCH".equalsIgnoreCase(err.text)) {
                             showStylesLimitToast(BulletinFactory.of(bulletinContainer, resourcesProvider), currentAccount);
                             return;
                         }
@@ -3017,13 +3092,23 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
 
                         BaseFragment lastFragment = LaunchActivity.getSafeLastFragment();
                         if (lastFragment != null) {
-                            BulletinFactory.of(lastFragment)
-                                .createEmojiBulletin(
-                                    tone.emoji_id,
-                                    getString(R.string.AIEditorToneAddedTitle),
-                                    formatString(R.string.AIEditorToneAddedText, tone.title)
-                                )
-                                .show();
+                            if (tone.emoji_id != 0L) {
+                                BulletinFactory.of(lastFragment)
+                                    .createEmojiBulletin(
+                                        tone.emoji_id,
+                                        getString(R.string.AIEditorToneAddedTitle),
+                                        formatString(R.string.AIEditorToneAddedText, tone.title)
+                                    )
+                                    .show();
+                            } else {
+                                BulletinFactory.of(lastFragment)
+                                    .createSimpleBulletin(
+                                        R.raw.contact_check,
+                                        getString(R.string.AIEditorToneAddedTitle),
+                                        formatString(R.string.AIEditorToneAddedText, tone.title)
+                                    )
+                                    .show();
+                            }
                         }
                     }
                 });

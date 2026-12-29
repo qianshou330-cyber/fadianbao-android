@@ -5490,6 +5490,7 @@ public class MessagesController extends BaseController implements NotificationCe
                     }
                 }
             }
+            return null;
         }
         return array.get(uid);
     }
@@ -5507,6 +5508,7 @@ public class MessagesController extends BaseController implements NotificationCe
                     }
                 }
             }
+            return false;
         }
         final TLRPC.ChannelParticipant participant = array.get(uid);
         return participant instanceof TLRPC.TL_channelParticipantAdmin || participant instanceof TLRPC.TL_channelParticipantCreator;
@@ -5527,6 +5529,7 @@ public class MessagesController extends BaseController implements NotificationCe
                     }
                 }
             }
+            return false;
         }
         final TLRPC.ChannelParticipant participant = array.get(uid);
         return participant instanceof TLRPC.TL_channelParticipantCreator;
@@ -22140,8 +22143,8 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public boolean richEditorAvailable() {
-        if (BuildVars.DEBUG_VERSION) return true;
-        return !TextUtils.equals("disabled", config.richMessagePosting.get());
+        // FaDianBao: RichMessage / Article posting (sendRichMessage) is not supported on private server; hide the Telegram Premium paywall tab.
+        return false;
     }
 
     public boolean richEditorAllowed() {

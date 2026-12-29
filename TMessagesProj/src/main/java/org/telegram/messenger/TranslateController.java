@@ -997,13 +997,23 @@ public class TranslateController extends BaseController {
                 loadingSummarizations.remove(id);
                 callback.run(res);
             } else if (err != null) {
-                if ("SUMMARY_FLOOD_PREMIUM".equalsIgnoreCase(err.text)) {
-                    final BaseFragment lastFragment = LaunchActivity.getSafeLastFragment();
-                    if (lastFragment != null) {
+                final BaseFragment lastFragment = LaunchActivity.getSafeLastFragment();
+                if (lastFragment != null) {
+                    if ("SUMMARY_FLOOD_PREMIUM".equalsIgnoreCase(err.text) || "AI_DAILY_LIMIT_EXCEEDED".equalsIgnoreCase(err.text)) {
                         BulletinFactory.of(lastFragment)
                             .createSimpleBulletin(R.raw.error, getString(R.string.AIEditorLimitTitle), getString(R.string.SummaryLimit))
                             .setDuration(Bulletin.DURATION_PROLONG)
                             .show(true);
+                    } else {
+                        final String mapped = FdbConfig.mapFdbError(err.text);
+                        if (mapped != null) {
+                            BulletinFactory.of(lastFragment)
+                                .createSimpleBulletin(R.raw.error, mapped)
+                                .setDuration(Bulletin.DURATION_PROLONG)
+                                .show(true);
+                        } else {
+                            BulletinFactory.of(lastFragment).showForError(err);
+                        }
                     }
                 }
                 loadingSummarizations.remove(id);

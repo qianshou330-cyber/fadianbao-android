@@ -21913,6 +21913,7 @@ public class ChatActivity extends BaseFragment implements
                 }
             }
             if (chatListView != null) {
+                final boolean isGroupChat = currentChat != null && !ChatObject.isChannelAndNotMegaGroup(currentChat);
                 for (int i = 0, n = chatListView.getChildCount(); i < n; i++) {
                     View child = chatListView.getChildAt(i);
                     if (child instanceof ChatMessageCell) {
@@ -21924,7 +21925,12 @@ public class ChatActivity extends BaseFragment implements
                                 }
                                 msg.updateTranslation(true);
                                 msg.forceUpdate = true;
-                            } else if (msg.isPoll() || msg.summarized || (msg.messageOwner != null && (msg.messageOwner.summarizedOpen || msg.messageOwner.summary_from_language != null))) {
+                            } else if (msg.isPoll()
+                                    || msg.isVoice()
+                                    || msg.isRoundVideo()
+                                    || isGroupChat
+                                    || msg.summarized
+                                    || (msg.messageOwner != null && (msg.messageOwner.summarizedOpen || msg.messageOwner.summary_from_language != null || !TextUtils.isEmpty(msg.messageOwner.from_rank)))) {
                                 msg.forceUpdate = true;
                             }
                         }
@@ -37643,7 +37649,7 @@ public class ChatActivity extends BaseFragment implements
     }
 
 
-    public void sendPoll(TLRPC.TL_messageMediaPoll poll, CharSequence caption, PollAttachedMediaPack media, ArrayList<Integer> correctAnswers, boolean notify, int scheduleDate, long payStars) {
+    public void sendPoll(TLRPC.TL_messageMediaPoll poll, CharSequence caption, PollAttachedMediaPack media, ArrayList<Integer> correctAnswers, boolean notify, int scheduleDate, int scheduleRepeatPeriod, long payStars) {
         if (checkSlowModeAlert()) {
             final long groupId = Utilities.random.nextLong();
             String captionStr = null;
@@ -37655,14 +37661,14 @@ public class ChatActivity extends BaseFragment implements
             }
 
             final PollSendParams pollSendParams = new PollSendParams(media, poll, groupId, captionStr, entities, correctAnswers);
-            SendMessagesHelper.prepareSendingPoll(getAccountInstance(), pollSendParams, dialog_id, replyingMessageObject, getThreadMessage(), null, replyingQuote, notify, scheduleDate, getMessageChatSendParams(), payStars, getSendMonoForumPeerId(), messageSuggestionParams);
+            SendMessagesHelper.prepareSendingPoll(getAccountInstance(), pollSendParams, dialog_id, replyingMessageObject, getThreadMessage(), null, replyingQuote, notify, scheduleDate, scheduleRepeatPeriod, getMessageChatSendParams(), payStars, getSendMonoForumPeerId(), messageSuggestionParams);
             afterMessageSend();
         }
     }
 
-    public void sendTodo(TLRPC.TL_messageMediaToDo todo, boolean notify, int scheduleDate, long payStars) {
+    public void sendTodo(TLRPC.TL_messageMediaToDo todo, boolean notify, int scheduleDate, int scheduleRepeatPeriod, long payStars) {
         if (checkSlowModeAlert()) {
-            final SendMessagesHelper.SendMessageParams params2 = SendMessagesHelper.SendMessageParams.of((TLRPC.TL_messageMediaPoll) null, dialog_id, replyingMessageObject, getThreadMessage(), null, null, notify, scheduleDate, 0);
+            final SendMessagesHelper.SendMessageParams params2 = SendMessagesHelper.SendMessageParams.of((TLRPC.TL_messageMediaPoll) null, dialog_id, replyingMessageObject, getThreadMessage(), null, null, notify, scheduleDate, scheduleRepeatPeriod);
             params2.todo = todo;
             params2.sendMessageChatArguments = getMessageChatSendParams();
             params2.payStars = payStars;
@@ -44039,9 +44045,15 @@ public class ChatActivity extends BaseFragment implements
             }
 
             if (currentChat != null && !ChatObject.isChannelAndNotMegaGroup(currentChat)) {
-                String rank = getMessagesController().getAdminRank(currentChat.id, uid);
-                if (rank != null) {
-                    return rank;
+                if (FdbConfig.getInstance(currentAccount).allowMemberTags()) {
+                    String rank = getMessagesController().getAdminRank(currentChat.id, uid);
+                    if (rank != null) {
+                        return rank;
+                    }
+                } else {
+                    if (getMessagesController().isOwner(currentChat.id, uid) || getMessagesController().isAdmin(currentChat.id, uid)) {
+                        return "";
+                    }
                 }
             }
             if (forumTopic != null && forumTopic.from_id != null && (forumTopic.from_id.user_id == uid || forumTopic.from_id.channel_id == uid || forumTopic.from_id.chat_id == uid)) {
@@ -44056,6 +44068,7 @@ public class ChatActivity extends BaseFragment implements
             if (!AndroidUtilities.isContextSafe(getContext())) return;
             if (currentChat == null || user == null) return;
             if (ChatObject.isChannelAndNotMegaGroup(currentChat)) return;
+            if (!FdbConfig.getInstance(currentAccount).allowMemberTags()) return;
 
             final boolean canEdit;
             final String rank;
@@ -44133,6 +44146,7 @@ public class ChatActivity extends BaseFragment implements
             if (!AndroidUtilities.isContextSafe(getContext())) return;
             if (currentChat == null || user == null) return;
             if (ChatObject.isChannelAndNotMegaGroup(currentChat)) return;
+            if (!FdbConfig.getInstance(currentAccount).allowMemberTags()) return;
 
             didPressAdmin(cell, getMessagesController().getParticipant(currentChat.id, user.id));
         }

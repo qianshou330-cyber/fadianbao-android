@@ -1291,6 +1291,48 @@ public class FdbConfig {
         if (text.contains("CHANNEL_PRIVATE") || text.contains("CHAT_RESTRICTED")) {
             return "该群组或频道无法访问";
         }
+        if (text.contains("FRESH_CHANGE_AUTHORISATION_FORBIDDEN")) {
+            return "新设备登录未满 24 小时，暂不允许修改安全设置";
+        }
+        if (text.contains("AI_DAILY_LIMIT_EXCEEDED")) {
+            return "今日 AI 使用次数已达上限，请明天再试";
+        }
+        if (text.contains("AI_NOT_CONFIGURED")) {
+            return "服务端尚未配置 AI 服务，请联系管理员";
+        }
+        if (text.contains("AI_DISABLED_BY_ADMIN")) {
+            return "管理员已关闭 AI 功能";
+        }
+        if (text.contains("AI_UPSTREAM_FAILED")) {
+            return "AI 服务暂时不可用，请稍后重试";
+        }
+        if (text.contains("AICOMPOSE_TONES_TOO_MUCH")) {
+            return "自定义风格数量已达上限";
+        }
+        if (text.contains("POLL_EXTENSIONS_DISABLED_BY_ADMIN")) {
+            return "管理员已关闭高级投票功能";
+        }
+        if (text.contains("WELCOME_MESSAGES_DISABLED_BY_ADMIN")) {
+            return "管理员已关闭欢迎消息功能";
+        }
+        if (text.contains("MEMBER_TAGS_DISABLED_BY_ADMIN")) {
+            return "管理员已关闭成员头衔功能";
+        }
+        if (text.contains("TRANSCRIPTION_DISABLED_BY_ADMIN")) {
+            return "管理员已关闭语音转文字功能";
+        }
+        if (text.contains("TRANSCRIPTION_FAILED")) {
+            return "语音转文字失败，请稍后重试";
+        }
+        if (text.contains("FILE_REFERENCE_EXPIRED")) {
+            return "文件引用已过期，请刷新后重试";
+        }
+        if (text.contains("OPTION_INVALID")) {
+            return "投票选项无效，请刷新后重试";
+        }
+        if (text.contains("POLL_ANSWERS_INVALID")) {
+            return "无法删除测验的正确答案选项";
+        }
         return null;
     }
 
