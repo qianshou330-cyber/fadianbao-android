@@ -1,0 +1,85 @@
+name: Record FaDianBao Android Promo Raw Clips (KVM x86_64)
+
+on:
+  push:
+    branches:
+      - 'promo/r30-capture'
+  workflow_dispatch:
+    inputs:
+      source_run_id:
+        description: "Run ID containing fadianbao-android-x86_64-test-4.0.30"
+        required: false
+        default: "52485394462"
+      version_name:
+        description: "Version string"
+        required: false
+        default: "4.0.30"
+
+concurrency:
+  group: record-promo-android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  record-android-promo:
+    name: Record 9 Raw Promo Chapters on Android 14 KVM (0s APK Rebuild)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Checkout capture scripts
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Download already-built v4.0.30 x86_64 test APK (0s Gradle build)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.source_run_id || '52485394462' }}
+          VER: ${{ inputs.version_name || '4.0.30' }}
+        run: |
+          mkdir -p emulator_apk_out
+          gh run download "$RUN_ID" \
+            -n "fadianbao-android-x86_64-test-${VER}" \
+            -D emulator_apk_out
+          ls -lh emulator_apk_out
+
+      - name: Enable KVM & install ffmpeg for raw clip validation
+        run: |
+          if [ -e /dev/kvm ]; then
+            sudo chmod 666 /dev/kvm || true
+          fi
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+          ffmpeg -version | head -n 1
+
+      - name: Run Android 14 KVM Emulator & Record 9 Raw Promo Video Chapters
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          FDB_APK_PATH: emulator_apk_out/FaDianBao-Android-${{ inputs.version_name || '4.0.30' }}-x86_64-test.apk
+          FDB_PROMO_DIR: promo_raw_android
+          FDB_CI_TEST_USER: ${{ secrets.FDB_CI_TEST_USER }}
+          FDB_CI_TEST_PASS: ${{ secrets.FDB_CI_TEST_PASS }}
+          FDB_CI_PEER_USER: test02
+        with:
+          api-level: 34
+          arch: x86_64
+          target: default
+          profile: pixel_6
+          ram-size: 4096M
+          heap-size: 512M
+          disk-size: 4096M
+          force-avd-creation: false
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -no-metrics
+          disable-animations: false
+          script: |
+            python3 -u scripts/ci_record_promo_video.py
+
+      - name: Upload Android Promo Raw Clips Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: promo-raw-android-v${{ inputs.version_name || '4.0.30' }}
+          path: promo_raw_android/*
+          retention-days: 14
+          if-no-files-found: warn
