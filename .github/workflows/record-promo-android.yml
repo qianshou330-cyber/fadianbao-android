@@ -70,7 +70,7 @@ jobs:
           heap-size: 512M
           disk-size: 4096M
           force-avd-creation: false
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -no-metrics
+          emulator-options: -no-window -gpu software -no-snapshot -noaudio -no-boot-anim -camera-back none -no-metrics
           disable-animations: false
           script: |
             python3 -u scripts/ci_record_promo_video.py

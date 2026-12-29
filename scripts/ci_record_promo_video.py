@@ -73,15 +73,8 @@ def ffprobe_info(path: Path) -> dict:
 
 
 def probe_best_screenrecord_size(w: int, h: int, out_dir: Path) -> Optional[str]:
-    """Find highest 9:20 resolution supported by Android 14 emulator MediaCodec (avoids >2048px codec rejection)."""
-    candidates = [f"{w}x{h}", "864x1920", "720x1600", "540x1200"]
-    seen = set()
-    ordered = []
-    for c in candidates:
-        if c not in seen:
-            seen.add(c)
-            ordered.append(c)
-
+    """Pick optimal 9:20 resolution for high-FPS smooth software KVM screenrecord (phone viewport is 414x920)."""
+    ordered = ["540x1200", "720x1600", f"{w}x{h}"]
     for size_str in ordered:
         remote = "/sdcard/_fdb_probe.mp4"
         local = out_dir / "_fdb_probe.mp4"
@@ -89,11 +82,10 @@ def probe_best_screenrecord_size(w: int, h: int, out_dir: Path) -> Optional[str]
         local.unlink(missing_ok=True)
         print(f"[PROBE] Testing adb screenrecord --size {size_str} ...")
         proc = subprocess.Popen(
-            ["adb", "shell", "screenrecord", "--size", size_str, "--bit-rate", "12000000", "--time-limit", "3", remote],
+            ["adb", "shell", "screenrecord", "--size", size_str, "--bit-rate", "8000000", "--time-limit", "3", remote],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         )
         time.sleep(1.2)
-        # Generate a tiny UI update so encoder emits frames
         run_adb(["shell", "input", "swipe", str(w // 2), str(int(h * 0.52)), str(w // 2), str(int(h * 0.48)), "300"])
         try:
             out, err = proc.communicate(timeout=10)
@@ -117,7 +109,7 @@ def probe_best_screenrecord_size(w: int, h: int, out_dir: Path) -> Optional[str]
 class ScreenRecorder:
     """Graceful SIGINT-terminated Android screenrecord context manager."""
 
-    def __init__(self, name: str, out_dir: Path, rec_size: str, bitrate: int = 12000000, max_sec: int = 180):
+    def __init__(self, name: str, out_dir: Path, rec_size: str, bitrate: int = 8000000, max_sec: int = 180):
         self.name = name
         self.out_dir = out_dir
         self.rec_size = rec_size
@@ -149,17 +141,18 @@ class ScreenRecorder:
         time.sleep(0.5)
         # Always send SIGINT inside device so MP4 moov atom finalizes cleanly
         run_adb(["shell", "pkill", "-2", "screenrecord"])
+        out_txt = err_txt = ""
         if self.proc is not None:
             try:
-                self.proc.communicate(timeout=10)
+                out_txt, err_txt = self.proc.communicate(timeout=10)
             except subprocess.TimeoutExpired:
                 run_adb(["shell", "pkill", "-9", "screenrecord"])
                 try:
                     self.proc.kill()
-                    self.proc.communicate(timeout=3)
+                    out_txt, err_txt = self.proc.communicate(timeout=3)
                 except Exception:
                     pass
-        time.sleep(0.9)
+        time.sleep(1.5)
         run_adb(["pull", self.remote, str(self.local)], timeout=60)
         run_adb(["shell", "rm", "-f", self.remote])
         elapsed = time.monotonic() - self.t0
@@ -171,6 +164,8 @@ class ScreenRecorder:
             f"[REC DONE]  {self.name}.mp4 wall={elapsed:.1f}s dur={dur:.2f}s "
             f"bytes={sz} res={st.get('width')}x{st.get('height')} fps={st.get('avg_frame_rate')}"
         )
+        if sz == 0 and (out_txt.strip() or err_txt.strip()):
+            print(f"[REC ERR]   {self.name}: out={out_txt.strip()[:200]} err={err_txt.strip()[:200]}")
 
 
 def smooth_swipe(x1: int, y1: int, x2: int, y2: int, duration_ms: int = 520, wait: float = 0.8) -> None:
