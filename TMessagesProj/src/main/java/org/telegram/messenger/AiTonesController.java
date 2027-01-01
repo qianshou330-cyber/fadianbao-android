@@ -2,12 +2,13 @@ package org.telegram.messenger;
 
 
 
+import android.util.Base64;
+
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.SerializedData;
 import org.telegram.tgnet.tl.TL_aicompose;
 
 import java.util.ArrayList;
-import java.util.Base64;
 
 public final class AiTonesController {
 
@@ -77,7 +78,7 @@ public final class AiTonesController {
             try {
                 final String base64 = MessagesController.getInstance(currentAccount).getMainSettings().getString("ai_styles", null);
                 if (base64 != null) {
-                    final SerializedData data = new SerializedData(Base64.getDecoder().decode(base64));
+                    final SerializedData data = new SerializedData(Base64.decode(base64, Base64.DEFAULT));
                     final TL_aicompose.Tones tones = TL_aicompose.Tones.TLdeserialize(data, data.readInt32(true), true);
                     if (tones instanceof TL_aicompose.TL_tones) {
                         hash = ((TL_aicompose.TL_tones) tones).hash;
@@ -99,7 +100,7 @@ public final class AiTonesController {
         final SerializedData data = new SerializedData(tones.getObjectSize());
         tones.serializeToStream(data);
         MessagesController.getInstance(currentAccount).getMainSettings().edit()
-            .putString("ai_styles", Base64.getEncoder().encodeToString(data.toByteArray()))
+            .putString("ai_styles", Base64.encodeToString(data.toByteArray(), Base64.NO_WRAP))
             .apply();
     }
 

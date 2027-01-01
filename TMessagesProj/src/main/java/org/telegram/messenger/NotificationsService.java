@@ -38,10 +38,7 @@ public class NotificationsService extends Service {
         super.onCreate();
         if (!org.telegram.ui.FdbPrivacyConsentDialog.hasConsented() || !ApplicationLoader.isPushServiceEnabled()) {
             startFailedInCreate = true;
-            try {
-                stopSelf();
-            } catch (Throwable ignore) {
-            }
+            stopSafelyWhenDisabled();
             return;
         }
         if (!ensureKeepAliveForeground()) {
@@ -54,10 +51,7 @@ public class NotificationsService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (!org.telegram.ui.FdbPrivacyConsentDialog.hasConsented() || !ApplicationLoader.isPushServiceEnabled()) {
-            try {
-                stopSelf();
-            } catch (Throwable ignore) {
-            }
+            stopSafelyWhenDisabled();
             return START_NOT_STICKY;
         }
         if (startFailedInCreate) {
@@ -69,6 +63,24 @@ public class NotificationsService extends Service {
         }
         FdbKeepAliveRecoveryJob.resetBackoff(this);
         return START_STICKY;
+    }
+
+    private void stopSafelyWhenDisabled() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                ensureKeepAliveForeground();
+            } catch (Throwable ignore) {
+            }
+            try {
+                stopForeground(true);
+            } catch (Throwable ignore) {
+            }
+            foregroundStarted = false;
+        }
+        try {
+            stopSelf();
+        } catch (Throwable ignore) {
+        }
     }
 
     @Override
@@ -153,7 +165,9 @@ public class NotificationsService extends Service {
             if (BuildVars.LOGS_ENABLED) {
                 FileLog.e("NotificationsService startForeground failed", e);
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP
+                    && org.telegram.ui.FdbPrivacyConsentDialog.hasConsented()
+                    && ApplicationLoader.isPushServiceEnabled()) {
                 FdbKeepAliveRecoveryJob.scheduleExponentialBackoff(this);
             }
             try {

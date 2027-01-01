@@ -3396,6 +3396,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                                         } else if (url.contains("premium_sms")) {
                                             open_settings = 13;
                                         } else if (url.contains("login_email")) {
+                                            // FaDianBao: official login_email route is disabled.
                                             open_settings = 15;
                                         } else {
                                             open_settings = 1;
@@ -3932,11 +3933,21 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                 if (open_settings == 1) {
                     fragment = new SettingsActivity();
                 } else if (open_settings == 2) {
-                    fragment = new ThemeActivity(ThemeActivity.THEME_TYPE_BASIC);
+                    if (!FdbConfig.getInstance(currentAccount).allowChatThemes()) {
+                        FdbConfig.showRestrictedToast(this, "管理员已关闭聊天主题功能");
+                        fragment = null;
+                    } else {
+                        fragment = new ThemeActivity(ThemeActivity.THEME_TYPE_BASIC);
+                    }
                 } else if (open_settings == 3) {
                     fragment = new SessionsActivity(0);
                 } else if (open_settings == 4) {
-                    fragment = FdbConfig.getInstance(currentAccount).allowChatFolders() ? new FiltersSetupActivity() : null;
+                    if (!FdbConfig.getInstance(currentAccount).allowChatFolders()) {
+                        FdbConfig.showRestrictedToast(this, "管理员已关闭聊天分组功能");
+                        fragment = null;
+                    } else {
+                        fragment = new FiltersSetupActivity();
+                    }
                 } else if (open_settings == 5) {
                     FdbConfig.showRestrictedToast(this, "如需更换绑定手机号，请联系管理员协助处理");
                     fragment = null;
@@ -3945,28 +3956,32 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                 } else if (open_settings == 10) {
                     fragment = new LanguageSelectActivity();
                 } else if (open_settings == 11) {
-                    fragment = FdbConfig.getInstance(currentAccount).allowAutoDelete() ? new AutoDeleteMessagesActivity() : null;
+                    if (!FdbConfig.getInstance(currentAccount).allowAutoDelete()) {
+                        FdbConfig.showRestrictedToast(this, "管理员已关闭自动删除消息功能");
+                        fragment = null;
+                    } else {
+                        fragment = new AutoDeleteMessagesActivity();
+                    }
                 } else if (open_settings == 12) {
                     fragment = new PrivacySettingsActivity();
+                } else if (open_settings == 13) {
+                    fragment = null;
                 } else if (open_settings == 14) {
                     fragment = new PrivacyControlActivity(ContactsController.PRIVACY_RULES_TYPE_PHONE);
                 } else if (open_settings == 16) {
-                    fragment = new ChangeUsernameActivity();
+                    if (!FdbConfig.getInstance(currentAccount).allowChangeUsername()) {
+                        FdbConfig.showRestrictedToast(this, "管理员已关闭修改用户名功能");
+                        fragment = null;
+                    } else {
+                        fragment = new ChangeUsernameActivity();
+                    }
                 } else if (open_settings == 17) {
                     fragment = new DataSettingsActivity();
                 } else if (open_settings == 18) {
                     fragment = new NotificationsSettingsActivity();
                 } else if (open_settings == 15) {
-
-                    ConnectionsManager.getInstance(currentAccount).sendRequest(new TL_account.getPassword(), (response, error) -> {
-                        if (response != null) {
-                            TL_account.Password password = (TL_account.Password) response;
-                            AndroidUtilities.runOnUIThread(() -> {
-                                openEmailSettings(password);
-                            });
-                        }
-                    }, ConnectionsManager.RequestFlagFailOnServerErrors | ConnectionsManager.RequestFlagWithoutLogin);
-
+                    // FaDianBao: official login_email route is disabled.
+                    FdbConfig.showRestrictedToast(this, "当前版本暂不支持登录邮箱设置");
                     fragment = null;
                 } else if (ApplicationLoader.applicationLoaderInstance != null) {
                     fragment = ApplicationLoader.applicationLoaderInstance.openSettings(open_settings);

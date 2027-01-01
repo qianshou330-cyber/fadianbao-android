@@ -674,10 +674,10 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
             return;
         }
 
-        doneButton.setLoading(true, true);
         TLRPC.User user = getUserConfig().getCurrentUser();
         TLRPC.UserFull userFull = getMessagesController().getUserFull(getUserConfig().getClientUserId());
         if (user == null || userFull == null) return;
+        doneButton.setLoading(true, true);
 
         ArrayList<TLObject> requests = new ArrayList<TLObject>();
 
@@ -740,6 +740,7 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
         }
 
         if (requests.isEmpty()) {
+            doneButton.setLoading(false, true);
             finishFragment();
             return;
         }
@@ -761,13 +762,18 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
                             );
                         }
                     } else {
-                        BulletinFactory.showError(err);
+                        final String mapped = org.telegram.messenger.FdbConfig.mapFdbError(err.text);
+                        if (mapped != null) {
+                            BulletinFactory.of(this).createErrorBulletin(mapped).show();
+                        } else {
+                            BulletinFactory.of(this).showForError(err);
+                        }
                     }
                     if (req instanceof TL_account.updateBirthday) {
                         if (oldBirthday != null) {
-                            userFull.flags |= 32;
+                            userFull.flags2 |= 32;
                         } else {
-                            userFull.flags &=~ 32;
+                            userFull.flags2 &= ~32;
                         }
                         userFull.birthday = oldBirthday;
                         getMessagesStorage().updateUserInfo(userFull, false);
@@ -775,6 +781,15 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
                 } else if (res instanceof TLRPC.TL_boolFalse) {
                     doneButton.setLoading(false, true);
                     BulletinFactory.of(this).createErrorBulletin(LocaleController.getString(R.string.UnknownError)).show();
+                    if (req instanceof TL_account.updateBirthday) {
+                        if (oldBirthday != null) {
+                            userFull.flags2 |= 32;
+                        } else {
+                            userFull.flags2 &= ~32;
+                        }
+                        userFull.birthday = oldBirthday;
+                        getMessagesStorage().updateUserInfo(userFull, false);
+                    }
                 } else {
                     wasSaved = true;
                     requestsReceived[0]++;

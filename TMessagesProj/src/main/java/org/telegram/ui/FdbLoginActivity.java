@@ -18,6 +18,7 @@ import android.text.InputFilter;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.text.TextWatcher;
+import android.text.method.PasswordTransformationMethod;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -30,6 +31,7 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
@@ -47,9 +49,12 @@ import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.MessagesStorage;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
+import org.telegram.messenger.SRPHelper;
 import org.telegram.messenger.UserConfig;
+import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tgnet.tl.TL_account;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.CubicBezierInterpolator;
@@ -71,6 +76,7 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
     private static final int PAGE_PHONE = 0;
     private static final int PAGE_OTP = 1;
     private static final int PAGE_PASSWORD = 2;
+    private static final int PAGE_2FA = 3;
 
     private static final long AUTH_TIMEOUT_MS = 15000L;
     private static final long SMS_TIMEOUT_MS = 15000L;
@@ -83,6 +89,7 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
     private static final int ERR_CTX_SMS = 0;
     private static final int ERR_CTX_OTP = 1;
     private static final int ERR_CTX_PASSWORD = 2;
+    private static final int ERR_CTX_2FA = 3;
 
     private boolean newAccount = false;
     private int currentPage = PAGE_PHONE;
@@ -95,8 +102,15 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
 
     private boolean otpSubmitting = false;
     private boolean passwordSubmitting = false;
+    private boolean twoFaSubmitting = false;
     private int authRequestId = 0;
     private Runnable authTimeoutRunnable = null;
+    private int twoFaOriginPage = PAGE_PASSWORD;
+    private int twoFaRequestId = 0;
+    private int twoFaGeneration = 0;
+    private Runnable twoFaTimeoutRunnable = null;
+    private TL_account.Password currentTwoFaPassword = null;
+    private boolean twoFaPasswordVisible = false;
     private int appConfigRequestId = 0;
 
     private String pendingPhone = "";
@@ -117,6 +131,7 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
     private ScrollView phonePage;
     private ScrollView otpPage;
     private ScrollView passwordPage;
+    private ScrollView twoFaPage;
     private AnimatorSet pageTransitionAnimator;
 
     // Palette
@@ -178,6 +193,19 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
     private TextView passwordSubmitBtn;
     private TextView backToPhoneLink;
     private TextView passwordVersionFooter;
+
+    // Step 3: Two-Step Verification (2FA Cloud Password SRP)
+    private RLottieImageView twoFaLogoView;
+    private RLottieDrawable twoFaLogoDrawable;
+    private TextView twoFaHintView;
+    private LinearLayout twoFaInputBox;
+    private EditText twoFaPasswordField;
+    private ImageView twoFaEyeBtn;
+    private TextView twoFaErrorView;
+    private FrameLayout twoFaSubmitContainer;
+    private TextView twoFaSubmitBtnText;
+    private ProgressBar twoFaSubmitProgress;
+    private TextView twoFaVersionFooter;
 
     private final Runnable fdbListener = () -> {
         refreshVersionFooters();
@@ -313,12 +341,21 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
                 passwordLogoView.stopAnimation();
             }
         }
+        if (twoFaLogoView != null) {
+            if (shouldPlay && currentPage == PAGE_2FA) {
+                twoFaLogoView.playAnimation();
+            } else {
+                twoFaLogoView.stopAnimation();
+            }
+        }
     }
 
     @Override
     public void onFragmentDestroy() {
         cancelAppConfigRequest();
         cancelAuthRequest();
+        cancelTwoFaRequest();
+        currentTwoFaPassword = null;
         cancelSmsRequest();
         stopSmsCountdown();
         cancelOtpErrorClear();
@@ -353,6 +390,15 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
             passwordLogoDrawable.recycle(true);
             passwordLogoDrawable = null;
         }
+        if (twoFaLogoView != null) {
+            twoFaLogoView.stopAnimation();
+            twoFaLogoView.clearAnimationDrawable();
+            twoFaLogoView = null;
+        }
+        if (twoFaLogoDrawable != null) {
+            twoFaLogoDrawable.recycle(true);
+            twoFaLogoDrawable = null;
+        }
         themedPrimaryTexts.clear();
         themedSubTexts.clear();
         themedMutedTexts.clear();
@@ -366,6 +412,12 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
 
     @Override
     public boolean onBackPressed(boolean invoked) {
+        if (currentPage == PAGE_2FA) {
+            if (invoked) {
+                navigateBackFromTwoFa();
+            }
+            return false;
+        }
         if (currentPage == PAGE_OTP) {
             if (invoked) {
                 navigateBackFromOtp();
@@ -375,6 +427,9 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         if (currentPage == PAGE_PASSWORD) {
             if (org.telegram.messenger.FdbConfig.getInstance(currentAccount).isSmsRegisterEnabled()) {
                 if (invoked) {
+                    cancelAuthRequest();
+                    cancelTwoFaRequest();
+                    setPasswordBusy(false);
                     navigateToPage(PAGE_PHONE, false);
                 }
                 return false;
@@ -457,19 +512,24 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
 
     private void onServerSwitched() {
         cancelAuthRequest();
+        cancelTwoFaRequest();
+        currentTwoFaPassword = null;
         cancelSmsRequest();
         stopSmsCountdown();
         cancelOtpErrorClear();
         setPhoneBusy(false);
         setOtpSubmitting(false);
         setPasswordBusy(false);
+        setTwoFaBusy(false);
         showPhoneError(null);
         showOtpError(null);
         showPasswordError(null);
+        showTwoFaError(null);
         refreshVersionFooters();
         refreshInviteHint();
-        if (currentPage == PAGE_OTP) {
-            navigateToPage(PAGE_PHONE, false);
+        if (currentPage == PAGE_OTP || currentPage == PAGE_2FA) {
+            int fallback = FdbConfig.getInstance(currentAccount).isSmsRegisterEnabled() ? PAGE_PHONE : PAGE_PASSWORD;
+            navigateToPage(fallback, false);
         }
         fetchPreLoginAppConfig();
     }
@@ -488,6 +548,26 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         }
         otpSubmitting = false;
         passwordSubmitting = false;
+    }
+
+    private void cancelTwoFaTimeout() {
+        if (twoFaTimeoutRunnable != null) {
+            AndroidUtilities.cancelRunOnUIThread(twoFaTimeoutRunnable);
+            twoFaTimeoutRunnable = null;
+        }
+    }
+
+    private void cancelTwoFaRequest() {
+        twoFaGeneration++;
+        cancelTwoFaTimeout();
+        if (twoFaRequestId != 0) {
+            try {
+                ConnectionsManager.getInstance(currentAccount).cancelRequest(twoFaRequestId, true);
+            } catch (Throwable ignored) {
+            }
+            twoFaRequestId = 0;
+        }
+        twoFaSubmitting = false;
     }
 
     private void cancelSmsRequest() {
@@ -536,6 +616,7 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         phonePage = buildPhonePage(context);
         otpPage = buildOtpPage(context);
         passwordPage = buildPasswordPage(context);
+        twoFaPage = buildTwoFaPage(context);
 
         FrameLayout.LayoutParams fullLp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -544,10 +625,12 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         pagesContainer.addView(phonePage, fullLp);
         pagesContainer.addView(otpPage, new FrameLayout.LayoutParams(fullLp));
         pagesContainer.addView(passwordPage, new FrameLayout.LayoutParams(fullLp));
+        pagesContainer.addView(twoFaPage, new FrameLayout.LayoutParams(fullLp));
 
         phonePage.setVisibility(View.VISIBLE);
         otpPage.setVisibility(View.GONE);
         passwordPage.setVisibility(View.GONE);
+        twoFaPage.setVisibility(View.GONE);
         currentPage = PAGE_PHONE;
 
         refreshVersionFooters();
@@ -598,6 +681,9 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         }
         if (passwordPage != null) {
             passwordPage.setBackgroundColor(colorBg);
+        }
+        if (twoFaPage != null) {
+            twoFaPage.setBackgroundColor(colorBg);
         }
         for (int i = 0; i < themedPrimaryTexts.size(); i++) {
             TextView tv = themedPrimaryTexts.get(i);
@@ -659,6 +745,18 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
             passwordField.setHintTextColor(colorMutedText);
             passwordField.setBackground(makeInputBgDrawable(passwordField.isFocused(), false));
         }
+        if (twoFaPasswordField != null) {
+            twoFaPasswordField.setTextColor(colorText);
+            twoFaPasswordField.setHintTextColor(colorMutedText);
+        }
+        if (twoFaInputBox != null) {
+            boolean twoFaFocused = twoFaPasswordField != null && twoFaPasswordField.isFocused();
+            boolean twoFaErr = twoFaErrorView != null && twoFaErrorView.getVisibility() == View.VISIBLE;
+            twoFaInputBox.setBackground(makeInputBgDrawable(twoFaFocused, twoFaErr));
+        }
+        if (twoFaEyeBtn != null) {
+            twoFaEyeBtn.setColorFilter(new PorterDuffColorFilter(twoFaPasswordVisible ? colorBorderFocus : colorSubText, PorterDuff.Mode.SRC_IN));
+        }
         for (int i = 0; i < OTP_LENGTH; i++) {
             if (otpBoxes[i] != null) {
                 otpBoxes[i].setTextColor(colorText);
@@ -674,11 +772,17 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         if (passwordSubmitBtn != null) {
             passwordSubmitBtn.setBackground(makePrimaryButtonBg());
         }
+        if (twoFaSubmitContainer != null) {
+            twoFaSubmitContainer.setBackground(makePrimaryButtonBg());
+        }
         if (phoneErrorView != null) {
             phoneErrorView.setTextColor(colorBorderError);
         }
         if (passwordErrorView != null) {
             passwordErrorView.setTextColor(colorBorderError);
+        }
+        if (twoFaErrorView != null) {
+            twoFaErrorView.setTextColor(colorBorderError);
         }
         if (otpErrorView != null) {
             otpErrorView.setTextColor(otpErrorIsStatus ? colorSubText : colorBorderError);
@@ -900,6 +1004,7 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         if (newAccount) {
             LinearLayout topBar = makeBackBar(context, "取消", v -> {
                 cancelAuthRequest();
+                cancelTwoFaRequest();
                 cancelSmsRequest();
                 stopSmsCountdown();
                 AndroidUtilities.hideKeyboard(fragmentView);
@@ -1056,6 +1161,8 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         switchToPasswordBtn.setGravity(Gravity.CENTER);
         switchToPasswordBtn.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(14), AndroidUtilities.dp(16), AndroidUtilities.dp(14));
         switchToPasswordBtn.setOnClickListener(v -> {
+            cancelSmsRequest();
+            setPhoneBusy(false);
             showPhoneError(null);
             showPasswordError(null);
             navigateToPage(PAGE_PASSWORD, true);
@@ -1322,6 +1429,7 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         otpSwitchToPasswordBtn.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(12), AndroidUtilities.dp(18), AndroidUtilities.dp(12));
         otpSwitchToPasswordBtn.setOnClickListener(v -> {
             cancelAuthRequest();
+            cancelTwoFaRequest();
             cancelOtpErrorClear();
             setOtpSubmitting(false);
             showOtpError(null);
@@ -1351,7 +1459,12 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         root.setPadding(sidePad, getSafeTopPadding(8), sidePad, AndroidUtilities.dp(20));
         scroll.addView(root, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        passwordBackBar = makeBackBar(context, null, v -> navigateToPage(PAGE_PHONE, false));
+        passwordBackBar = makeBackBar(context, null, v -> {
+            cancelAuthRequest();
+            cancelTwoFaRequest();
+            setPasswordBusy(false);
+            navigateToPage(PAGE_PHONE, false);
+        });
         root.addView(passwordBackBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         int passLogoSize = AndroidUtilities.dp(72);
@@ -1430,7 +1543,12 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         themedSubTexts.add(backToPhoneLink);
         backToPhoneLink.setGravity(Gravity.CENTER);
         backToPhoneLink.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(14), AndroidUtilities.dp(16), AndroidUtilities.dp(14));
-        backToPhoneLink.setOnClickListener(v -> navigateToPage(PAGE_PHONE, false));
+        backToPhoneLink.setOnClickListener(v -> {
+            cancelAuthRequest();
+            cancelTwoFaRequest();
+            setPasswordBusy(false);
+            navigateToPage(PAGE_PHONE, false);
+        });
         LinearLayout.LayoutParams linkLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         linkLp.topMargin = AndroidUtilities.dp(14);
         root.addView(backToPhoneLink, linkLp);
@@ -1440,6 +1558,190 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
 
         passwordVersionFooter = makeVersionFooter(context);
         root.addView(passwordVersionFooter, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        return scroll;
+    }
+
+    // ── Page 3: Two-Step Verification (2FA Cloud Password SRP) ──────────────
+
+    private ScrollView buildTwoFaPage(Context context) {
+        ScrollView scroll = new ScrollView(context);
+        scroll.setFillViewport(true);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setBackgroundColor(colorBg);
+
+        LinearLayout root = new LinearLayout(context);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setGravity(Gravity.CENTER_HORIZONTAL);
+        int sidePad = AndroidUtilities.dp(28);
+        root.setPadding(sidePad, getSafeTopPadding(8), sidePad, AndroidUtilities.dp(20));
+        scroll.addView(root, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        LinearLayout topBar = makeBackBar(context, null, v -> navigateBackFromTwoFa());
+        root.addView(topBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        int logoSize = AndroidUtilities.dp(80);
+        twoFaLogoView = new RLottieImageView(context);
+        try {
+            RLottieDrawable lockAnim = new RLottieDrawable(R.raw.tsv_setup_intro, logoSize, logoSize, true, null);
+            if (lockAnim.getFramesCount() > 0) {
+                lockAnim.setAutoRepeat(1);
+                lockAnim.setAllowDecodeSingleFrame(true);
+                twoFaLogoDrawable = lockAnim;
+            } else {
+                lockAnim.recycle(true);
+            }
+        } catch (Throwable e) {
+            FileLog.e(e);
+            twoFaLogoDrawable = null;
+        }
+        if (twoFaLogoDrawable == null) {
+            twoFaLogoDrawable = createLoginLogoDrawable(logoSize);
+        }
+        bindLoginLogo(twoFaLogoView, twoFaLogoDrawable, false);
+        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(logoSize, logoSize);
+        logoLp.topMargin = AndroidUtilities.dp(18);
+        root.addView(twoFaLogoView, logoLp);
+
+        TextView title = new TextView(context);
+        title.setText("两步验证");
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 24);
+        title.setTextColor(colorText);
+        themedPrimaryTexts.add(title);
+        title.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        titleLp.topMargin = AndroidUtilities.dp(14);
+        root.addView(title, titleLp);
+
+        TextView subtitle = new TextView(context);
+        subtitle.setText("当前账号已开启两步验证，请输入云密码以完成登录");
+        subtitle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
+        subtitle.setTextColor(colorSubText);
+        themedSubTexts.add(subtitle);
+        subtitle.setGravity(Gravity.CENTER);
+        subtitle.setLineSpacing(AndroidUtilities.dp(3), 1.0f);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subLp.topMargin = AndroidUtilities.dp(6);
+        subLp.bottomMargin = AndroidUtilities.dp(14);
+        root.addView(subtitle, subLp);
+
+        twoFaHintView = new TextView(context);
+        twoFaHintView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
+        twoFaHintView.setTextColor(colorSubText);
+        themedSubTexts.add(twoFaHintView);
+        twoFaHintView.setGravity(Gravity.CENTER);
+        twoFaHintView.setVisibility(View.GONE);
+        LinearLayout.LayoutParams hintLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hintLp.bottomMargin = AndroidUtilities.dp(18);
+        root.addView(twoFaHintView, hintLp);
+
+        twoFaInputBox = new LinearLayout(context);
+        twoFaInputBox.setOrientation(LinearLayout.HORIZONTAL);
+        twoFaInputBox.setGravity(Gravity.CENTER_VERTICAL);
+        twoFaInputBox.setBackground(makeInputBgDrawable(false, false));
+        twoFaInputBox.setPadding(AndroidUtilities.dp(16), 0, AndroidUtilities.dp(6), 0);
+
+        twoFaPasswordField = new EditText(context);
+        twoFaPasswordField.setHint("请输入两步验证密码");
+        twoFaPasswordField.setSingleLine(true);
+        twoFaPasswordField.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        twoFaPasswordField.setTransformationMethod(PasswordTransformationMethod.getInstance());
+        twoFaPasswordField.setBackground(null);
+        twoFaPasswordField.setTextColor(colorText);
+        twoFaPasswordField.setHintTextColor(colorMutedText);
+        twoFaPasswordField.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15.5f);
+        twoFaPasswordField.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        twoFaPasswordField.setPadding(0, AndroidUtilities.dp(12), AndroidUtilities.dp(8), AndroidUtilities.dp(12));
+        twoFaPasswordField.setOnFocusChangeListener((v, hasFocus) -> {
+            boolean hasErr = twoFaErrorView != null && twoFaErrorView.getVisibility() == View.VISIBLE;
+            twoFaInputBox.setBackground(makeInputBgDrawable(hasFocus, hasErr));
+        });
+        twoFaPasswordField.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {}
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                if (twoFaErrorView != null && twoFaErrorView.getVisibility() == View.VISIBLE) {
+                    showTwoFaError(null);
+                    twoFaInputBox.setBackground(makeInputBgDrawable(twoFaPasswordField.isFocused(), false));
+                }
+            }
+        });
+        twoFaPasswordField.setOnEditorActionListener((v, actionId, event) -> {
+            boolean isEnter = event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER && event.getAction() == KeyEvent.ACTION_DOWN;
+            if (actionId == EditorInfo.IME_ACTION_DONE || actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_SEND || isEnter) {
+                onTwoFaSubmitPressed();
+                return true;
+            }
+            return false;
+        });
+        twoFaInputBox.addView(twoFaPasswordField, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+
+        twoFaEyeBtn = new ImageView(context);
+        twoFaEyeBtn.setImageResource(R.drawable.msg_stories_views);
+        twoFaEyeBtn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        twoFaEyeBtn.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(8), AndroidUtilities.dp(8), AndroidUtilities.dp(8));
+        twoFaEyeBtn.setColorFilter(new PorterDuffColorFilter(colorSubText, PorterDuff.Mode.SRC_IN));
+        twoFaEyeBtn.setContentDescription("显示密码");
+        twoFaEyeBtn.setOnClickListener(v -> toggleTwoFaPasswordVisibility());
+        twoFaInputBox.addView(twoFaEyeBtn, new LinearLayout.LayoutParams(AndroidUtilities.dp(40), AndroidUtilities.dp(40)));
+
+        LinearLayout.LayoutParams inputLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, AndroidUtilities.dp(52));
+        inputLp.topMargin = AndroidUtilities.dp(12);
+        root.addView(twoFaInputBox, inputLp);
+
+        twoFaErrorView = new TextView(context);
+        twoFaErrorView.setTextColor(colorBorderError);
+        twoFaErrorView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+        twoFaErrorView.setVisibility(View.GONE);
+        LinearLayout.LayoutParams errLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        errLp.topMargin = AndroidUtilities.dp(10);
+        root.addView(twoFaErrorView, errLp);
+
+        twoFaSubmitContainer = new FrameLayout(context);
+        twoFaSubmitContainer.setBackground(makePrimaryButtonBg());
+        twoFaSubmitContainer.setClickable(true);
+        twoFaSubmitContainer.setFocusable(true);
+        twoFaSubmitContainer.setOnClickListener(v -> onTwoFaSubmitPressed());
+
+        LinearLayout btnContent = new LinearLayout(context);
+        btnContent.setOrientation(LinearLayout.HORIZONTAL);
+        btnContent.setGravity(Gravity.CENTER);
+
+        twoFaSubmitProgress = new ProgressBar(context);
+        twoFaSubmitProgress.setIndeterminate(true);
+        if (twoFaSubmitProgress.getIndeterminateDrawable() != null) {
+            twoFaSubmitProgress.getIndeterminateDrawable().setColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN);
+        }
+        twoFaSubmitProgress.setVisibility(View.GONE);
+        LinearLayout.LayoutParams progLp = new LinearLayout.LayoutParams(AndroidUtilities.dp(18), AndroidUtilities.dp(18));
+        progLp.rightMargin = AndroidUtilities.dp(8);
+        btnContent.addView(twoFaSubmitProgress, progLp);
+
+        twoFaSubmitBtnText = new TextView(context);
+        twoFaSubmitBtnText.setText("确认登录");
+        twoFaSubmitBtnText.setGravity(Gravity.CENTER);
+        twoFaSubmitBtnText.setTextColor(Color.WHITE);
+        twoFaSubmitBtnText.setTypeface(Typeface.DEFAULT_BOLD);
+        twoFaSubmitBtnText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
+        btnContent.addView(twoFaSubmitBtnText, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        twoFaSubmitContainer.addView(btnContent, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+
+        LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, AndroidUtilities.dp(52));
+        btnLp.topMargin = AndroidUtilities.dp(20);
+        root.addView(twoFaSubmitContainer, btnLp);
+
+        View spacer = new View(context);
+        root.addView(spacer, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        twoFaVersionFooter = makeVersionFooter(context);
+        root.addView(twoFaVersionFooter, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         return scroll;
     }
@@ -1466,6 +1768,7 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
     private View getPageView(int page) {
         if (page == PAGE_OTP) return otpPage;
         if (page == PAGE_PASSWORD) return passwordPage;
+        if (page == PAGE_2FA) return twoFaPage;
         return phonePage;
     }
 
@@ -1482,8 +1785,8 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         final View inView = getPageView(targetPage);
         currentPage = targetPage;
 
-        // Hide the third unused page immediately
-        for (int p = 0; p <= PAGE_PASSWORD; p++) {
+        // Hide all other unused pages immediately
+        for (int p = 0; p <= PAGE_2FA; p++) {
             if (p != fromPage && p != targetPage) {
                 View other = getPageView(p);
                 if (other != null) {
@@ -1500,6 +1803,8 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
             otpLottieView.stopAnimation();
         } else if (fromPage == PAGE_PASSWORD && passwordLogoView != null) {
             passwordLogoView.stopAnimation();
+        } else if (fromPage == PAGE_2FA && twoFaLogoView != null) {
+            twoFaLogoView.stopAnimation();
         }
         if (targetPage == PAGE_PHONE && phoneLogoView != null) {
             phoneLogoView.playAnimation();
@@ -1510,6 +1815,11 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
             otpLottieView.playAnimation();
         } else if (targetPage == PAGE_PASSWORD && passwordLogoView != null) {
             passwordLogoView.playAnimation();
+        } else if (targetPage == PAGE_2FA && twoFaLogoView != null) {
+            if (twoFaLogoDrawable != null) {
+                twoFaLogoDrawable.setCurrentFrame(0);
+            }
+            twoFaLogoView.playAnimation();
         }
 
         int width = pagesContainer.getWidth();
@@ -1582,11 +1892,17 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
             if (usernameField != null) {
                 usernameField.requestFocus();
             }
+        } else if (page == PAGE_2FA) {
+            if (twoFaPasswordField != null) {
+                twoFaPasswordField.requestFocus();
+                AndroidUtilities.showKeyboard(twoFaPasswordField);
+            }
         }
     }
 
     private void navigateBackFromOtp() {
         cancelAuthRequest();
+        cancelTwoFaRequest();
         cancelOtpErrorClear();
         otpSentViaApp = false;
         canFallbackSms = false;
@@ -1596,6 +1912,35 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         showOtpError(null);
         AndroidUtilities.hideKeyboard(fragmentView);
         navigateToPage(PAGE_PHONE, false);
+    }
+
+    private void navigateBackFromTwoFa() {
+        cancelTwoFaRequest();
+        currentTwoFaPassword = null;
+        setTwoFaBusy(false);
+        showTwoFaError(null);
+        if (twoFaPasswordField != null) {
+            twoFaPasswordField.setText("");
+        }
+        resetTwoFaPasswordVisibility();
+        if (twoFaInputBox != null) {
+            twoFaInputBox.setBackground(makeInputBgDrawable(false, false));
+        }
+        AndroidUtilities.hideKeyboard(fragmentView);
+        int target = twoFaOriginPage;
+        if (target == PAGE_OTP && !FdbConfig.getInstance(currentAccount).isSmsRegisterEnabled()) {
+            target = PAGE_PASSWORD;
+        }
+        if (target == PAGE_OTP) {
+            clearOtpBoxes(false);
+            setOtpSubmitting(false);
+            showOtpError(null);
+        } else {
+            target = PAGE_PASSWORD;
+            setPasswordBusy(false);
+            showPasswordError(null);
+        }
+        navigateToPage(target, false);
     }
 
     // ── OTP 6-Box Helpers ────────────────────────────────────────────────────
@@ -1771,6 +2116,9 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         if (passwordVersionFooter != null) {
             passwordVersionFooter.setText(text);
         }
+        if (twoFaVersionFooter != null) {
+            twoFaVersionFooter.setText(text);
+        }
     }
 
     private void refreshInviteHint() {
@@ -1863,6 +2211,66 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         }
     }
 
+    private void showTwoFaError(String msg) {
+        if (twoFaErrorView == null) return;
+        if (TextUtils.isEmpty(msg)) {
+            twoFaErrorView.setVisibility(View.GONE);
+            twoFaErrorView.setText("");
+        } else {
+            twoFaErrorView.setTextColor(colorBorderError);
+            twoFaErrorView.setText(msg);
+            twoFaErrorView.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private void updateTwoFaHint(String hint) {
+        if (twoFaHintView == null) return;
+        if (!TextUtils.isEmpty(hint)) {
+            twoFaHintView.setText("密码提示：" + hint);
+            twoFaHintView.setVisibility(View.VISIBLE);
+        } else {
+            twoFaHintView.setText("");
+            twoFaHintView.setVisibility(View.GONE);
+        }
+    }
+
+    private void resetTwoFaPasswordVisibility() {
+        twoFaPasswordVisible = false;
+        if (twoFaPasswordField != null) {
+            twoFaPasswordField.setTransformationMethod(PasswordTransformationMethod.getInstance());
+        }
+        if (twoFaEyeBtn != null) {
+            twoFaEyeBtn.setColorFilter(new PorterDuffColorFilter(colorSubText, PorterDuff.Mode.SRC_IN));
+            twoFaEyeBtn.setContentDescription("显示密码");
+        }
+    }
+
+    private void toggleTwoFaPasswordVisibility() {
+        if (twoFaPasswordField == null) return;
+        int selStart = twoFaPasswordField.getSelectionStart();
+        int selEnd = twoFaPasswordField.getSelectionEnd();
+        twoFaPasswordVisible = !twoFaPasswordVisible;
+        if (twoFaPasswordVisible) {
+            twoFaPasswordField.setTransformationMethod(null);
+            if (twoFaEyeBtn != null) {
+                twoFaEyeBtn.setColorFilter(new PorterDuffColorFilter(colorBorderFocus, PorterDuff.Mode.SRC_IN));
+                twoFaEyeBtn.setContentDescription("隐藏密码");
+            }
+        } else {
+            twoFaPasswordField.setTransformationMethod(PasswordTransformationMethod.getInstance());
+            if (twoFaEyeBtn != null) {
+                twoFaEyeBtn.setColorFilter(new PorterDuffColorFilter(colorSubText, PorterDuff.Mode.SRC_IN));
+                twoFaEyeBtn.setContentDescription("显示密码");
+            }
+        }
+        int len = twoFaPasswordField.length();
+        if (selStart >= 0 && selEnd >= 0) {
+            twoFaPasswordField.setSelection(Math.min(selStart, len), Math.min(selEnd, len));
+        } else {
+            twoFaPasswordField.setSelection(len);
+        }
+    }
+
     private void setPhoneBusy(boolean busy) {
         if (nextStepBtn != null) {
             nextStepBtn.setEnabled(!busy);
@@ -1901,6 +2309,26 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
             passwordSubmitBtn.setEnabled(!busy);
             passwordSubmitBtn.setAlpha(busy ? 0.65f : 1f);
             passwordSubmitBtn.setText(busy ? "正在登录..." : "登录");
+        }
+    }
+
+    private void setTwoFaBusy(boolean busy) {
+        twoFaSubmitting = busy;
+        if (twoFaSubmitContainer != null) {
+            twoFaSubmitContainer.setEnabled(!busy);
+            twoFaSubmitContainer.setAlpha(busy ? 0.65f : 1f);
+        }
+        if (twoFaSubmitProgress != null) {
+            twoFaSubmitProgress.setVisibility(busy ? View.VISIBLE : View.GONE);
+        }
+        if (twoFaSubmitBtnText != null) {
+            twoFaSubmitBtnText.setText(busy ? "正在验证..." : "确认登录");
+        }
+        if (twoFaPasswordField != null) {
+            twoFaPasswordField.setEnabled(!busy);
+        }
+        if (twoFaEyeBtn != null) {
+            twoFaEyeBtn.setEnabled(!busy);
         }
     }
 
@@ -2275,6 +2703,7 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
     private void submitOtpCode(final String code) {
         if (otpSubmitting || code == null || code.length() != OTP_LENGTH) return;
         cancelAuthRequest();
+        cancelTwoFaRequest();
         cancelOtpErrorClear();
         setOtpSubmitting(true);
         otpHasError = false;
@@ -2309,6 +2738,15 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
                 authTimeoutRunnable = null;
             }
             authRequestId = 0;
+
+            if (error != null && isSessionPasswordNeeded(error)) {
+                showOtpInviteRecovery(false);
+                otpHasError = false;
+                updateOtpBoxStyles();
+                AndroidUtilities.hideKeyboard(fragmentView);
+                beginTwoFaChallenge(PAGE_OTP);
+                return;
+            }
             setOtpSubmitting(false);
 
             if (error != null) {
@@ -2367,6 +2805,7 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         AndroidUtilities.hideKeyboard(fragmentView);
         showPasswordError(null);
         cancelAuthRequest();
+        cancelTwoFaRequest();
         setPasswordBusy(true);
         MessagesController.getInstance(currentAccount).bumpLogoutGenerationAndCancelPending();
         FdbConfig.applySavedServerToNative();
@@ -2397,6 +2836,11 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
                 authTimeoutRunnable = null;
             }
             authRequestId = 0;
+
+            if (error != null && isSessionPasswordNeeded(error)) {
+                beginTwoFaChallenge(PAGE_PASSWORD);
+                return;
+            }
             setPasswordBusy(false);
 
             if (error != null) {
@@ -2408,6 +2852,252 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
             }
         }), ConnectionsManager.RequestFlagWithoutLogin | ConnectionsManager.RequestFlagFailOnServerErrors);
         authRequestId = reqIdHolder[0];
+    }
+
+    // ── Step 3 Action: Two-Step Verification (2FA SRP Challenge & Verify) ────
+
+    private static boolean isSessionPasswordNeeded(TLRPC.TL_error error) {
+        return error != null && error.text != null && error.text.toUpperCase(Locale.US).contains("SESSION_PASSWORD_NEEDED");
+    }
+
+    private void showOriginPageError(int originPage, String msg) {
+        if (originPage == PAGE_OTP) {
+            setOtpSubmitting(false);
+            showOtpError(msg);
+        } else {
+            setPasswordBusy(false);
+            showPasswordError(msg);
+        }
+    }
+
+    private void beginTwoFaChallenge(final int originPage) {
+        cancelTwoFaRequest();
+        twoFaOriginPage = originPage;
+        currentTwoFaPassword = null;
+        if (originPage == PAGE_OTP) {
+            setOtpSubmitting(true);
+            showOtpStatus("需要两步验证，正在加载验证信息...");
+        } else {
+            setPasswordBusy(true);
+            showPasswordError(null);
+        }
+
+        final int gen = ++twoFaGeneration;
+        twoFaTimeoutRunnable = () -> {
+            if (isFinished || gen != twoFaGeneration) {
+                return;
+            }
+            cancelTwoFaRequest();
+            showOriginPageError(originPage, "网络连接超时，请检查网络后重试");
+        };
+        AndroidUtilities.runOnUIThread(twoFaTimeoutRunnable, AUTH_TIMEOUT_MS);
+
+        TL_account.getPassword req = new TL_account.getPassword();
+        final int[] reqIdHolder = new int[1];
+        reqIdHolder[0] = ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+            if (isFinished || gen != twoFaGeneration || currentPage != originPage || twoFaRequestId == 0 || twoFaRequestId != reqIdHolder[0]) {
+                return;
+            }
+            cancelTwoFaTimeout();
+            twoFaRequestId = 0;
+
+            if (error != null) {
+                showOriginPageError(originPage, mapAuthError(error.text, ERR_CTX_2FA));
+                return;
+            }
+            if (!(response instanceof TL_account.Password)) {
+                showOriginPageError(originPage, "获取两步验证信息失败，请重试");
+                return;
+            }
+            TL_account.Password password = (TL_account.Password) response;
+            TwoStepVerificationActivity.initPasswordNewAlgo(password);
+            if (!(password.current_algo instanceof TLRPC.TL_passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow)
+                    || password.srp_B == null || password.srp_B.length == 0 || password.srp_id == 0) {
+                showOriginPageError(originPage, "当前客户端暂不支持该两步验证方式，请更新后重试");
+                return;
+            }
+
+            currentTwoFaPassword = password;
+            if (originPage == PAGE_OTP) {
+                setOtpSubmitting(false);
+                showOtpError(null);
+            } else {
+                setPasswordBusy(false);
+                showPasswordError(null);
+            }
+            if (twoFaPasswordField != null) {
+                twoFaPasswordField.setText("");
+            }
+            resetTwoFaPasswordVisibility();
+            setTwoFaBusy(false);
+            showTwoFaError(null);
+            if (twoFaInputBox != null) {
+                twoFaInputBox.setBackground(makeInputBgDrawable(false, false));
+            }
+            updateTwoFaHint(password.hint);
+            navigateToPage(PAGE_2FA, true);
+        }), ConnectionsManager.RequestFlagWithoutLogin | ConnectionsManager.RequestFlagFailOnServerErrors);
+        twoFaRequestId = reqIdHolder[0];
+    }
+
+    private void onTwoFaSubmitPressed() {
+        if (twoFaSubmitting || currentPage != PAGE_2FA) {
+            return;
+        }
+        String passwordStr = twoFaPasswordField != null && twoFaPasswordField.getText() != null
+                ? twoFaPasswordField.getText().toString()
+                : "";
+        if (passwordStr.isEmpty()) {
+            showTwoFaError("请输入两步验证密码");
+            if (twoFaInputBox != null) {
+                twoFaInputBox.setBackground(makeInputBgDrawable(true, true));
+            }
+            if (twoFaPasswordField != null) {
+                twoFaPasswordField.requestFocus();
+            }
+            return;
+        }
+        AndroidUtilities.hideKeyboard(fragmentView);
+        showTwoFaError(null);
+        submitTwoFaPassword(passwordStr, false);
+    }
+
+    private void submitTwoFaPassword(final String passwordStr, final boolean srpRetried) {
+        cancelTwoFaRequest();
+        setTwoFaBusy(true);
+
+        if (currentTwoFaPassword == null
+                || !(currentTwoFaPassword.current_algo instanceof TLRPC.TL_passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow)
+                || currentTwoFaPassword.srp_B == null
+                || currentTwoFaPassword.srp_B.length == 0
+                || currentTwoFaPassword.srp_id == 0) {
+            if (!srpRetried) {
+                refreshTwoFaPasswordAndRetry(passwordStr);
+            } else {
+                setTwoFaBusy(false);
+                showTwoFaError("两步验证会话已失效，请返回重试");
+            }
+            return;
+        }
+
+        final int gen = ++twoFaGeneration;
+        twoFaTimeoutRunnable = () -> {
+            if (isFinished || !twoFaSubmitting || gen != twoFaGeneration) {
+                return;
+            }
+            cancelTwoFaRequest();
+            setTwoFaBusy(false);
+            showTwoFaError("网络连接超时，请检查网络后重试");
+        };
+        AndroidUtilities.runOnUIThread(twoFaTimeoutRunnable, AUTH_TIMEOUT_MS);
+
+        final TL_account.Password pwdSnapshot = currentTwoFaPassword;
+        final TLRPC.TL_passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow algo =
+                (TLRPC.TL_passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow) pwdSnapshot.current_algo;
+
+        Utilities.globalQueue.postRunnable(() -> {
+            TLRPC.TL_inputCheckPasswordSRP computedSrp = null;
+            try {
+                byte[] passwordBytes = AndroidUtilities.getStringBytes(passwordStr);
+                byte[] x_bytes = SRPHelper.getX(passwordBytes, algo);
+                computedSrp = SRPHelper.startCheck(x_bytes, pwdSnapshot.srp_id, pwdSnapshot.srp_B, algo);
+            } catch (Throwable e) {
+                FileLog.e(e);
+            }
+            final TLRPC.TL_inputCheckPasswordSRP srp = computedSrp;
+            AndroidUtilities.runOnUIThread(() -> {
+                if (isFinished || gen != twoFaGeneration || currentPage != PAGE_2FA) {
+                    return;
+                }
+                if (srp == null) {
+                    if (!srpRetried) {
+                        refreshTwoFaPasswordAndRetry(passwordStr);
+                    } else {
+                        cancelTwoFaTimeout();
+                        setTwoFaBusy(false);
+                        showTwoFaError("两步验证加密校验失败，请重试");
+                    }
+                    return;
+                }
+
+                TLRPC.TL_auth_checkPassword req = new TLRPC.TL_auth_checkPassword();
+                req.password = srp;
+                final int[] reqIdHolder = new int[1];
+                reqIdHolder[0] = ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+                    if (isFinished || gen != twoFaGeneration || twoFaRequestId == 0 || twoFaRequestId != reqIdHolder[0]) {
+                        return;
+                    }
+                    cancelTwoFaTimeout();
+                    twoFaRequestId = 0;
+
+                    if (error == null && response instanceof TLRPC.TL_auth_authorization) {
+                        setTwoFaBusy(false);
+                        currentTwoFaPassword = null;
+                        if (twoFaPasswordField != null) {
+                            twoFaPasswordField.setText("");
+                        }
+                        resetTwoFaPasswordVisibility();
+                        AndroidUtilities.hideKeyboard(fragmentView);
+                        completeAuth((TLRPC.TL_auth_authorization) response, false);
+                        return;
+                    }
+                    if (error != null && error.text != null && error.text.toUpperCase(Locale.US).contains("SRP_ID_INVALID") && !srpRetried) {
+                        refreshTwoFaPasswordAndRetry(passwordStr);
+                        return;
+                    }
+                    setTwoFaBusy(false);
+                    if (error != null) {
+                        showTwoFaError(mapAuthError(error.text, ERR_CTX_2FA));
+                    } else {
+                        showTwoFaError("两步验证失败，请重试");
+                    }
+                    if (twoFaInputBox != null) {
+                        twoFaInputBox.setBackground(makeInputBgDrawable(twoFaPasswordField != null && twoFaPasswordField.isFocused(), true));
+                    }
+                }), ConnectionsManager.RequestFlagWithoutLogin | ConnectionsManager.RequestFlagFailOnServerErrors);
+                twoFaRequestId = reqIdHolder[0];
+            });
+        });
+    }
+
+    private void refreshTwoFaPasswordAndRetry(final String passwordStr) {
+        cancelTwoFaRequest();
+        setTwoFaBusy(true);
+        final int gen = ++twoFaGeneration;
+        twoFaTimeoutRunnable = () -> {
+            if (isFinished || !twoFaSubmitting || gen != twoFaGeneration) {
+                return;
+            }
+            cancelTwoFaRequest();
+            setTwoFaBusy(false);
+            showTwoFaError("网络连接超时，请检查网络后重试");
+        };
+        AndroidUtilities.runOnUIThread(twoFaTimeoutRunnable, AUTH_TIMEOUT_MS);
+
+        TL_account.getPassword req = new TL_account.getPassword();
+        final int[] reqIdHolder = new int[1];
+        reqIdHolder[0] = ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+            if (isFinished || gen != twoFaGeneration || currentPage != PAGE_2FA || twoFaRequestId == 0 || twoFaRequestId != reqIdHolder[0]) {
+                return;
+            }
+            cancelTwoFaTimeout();
+            twoFaRequestId = 0;
+
+            if (error == null && response instanceof TL_account.Password) {
+                TL_account.Password refreshed = (TL_account.Password) response;
+                TwoStepVerificationActivity.initPasswordNewAlgo(refreshed);
+                if (refreshed.current_algo instanceof TLRPC.TL_passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow
+                        && refreshed.srp_B != null && refreshed.srp_B.length > 0 && refreshed.srp_id != 0) {
+                    currentTwoFaPassword = refreshed;
+                    updateTwoFaHint(refreshed.hint);
+                    submitTwoFaPassword(passwordStr, true);
+                    return;
+                }
+            }
+            setTwoFaBusy(false);
+            showTwoFaError(error != null ? mapAuthError(error.text, ERR_CTX_2FA) : "两步验证会话已过期，请重试");
+        }), ConnectionsManager.RequestFlagWithoutLogin | ConnectionsManager.RequestFlagFailOnServerErrors);
+        twoFaRequestId = reqIdHolder[0];
     }
 
     // ── Consumer-Friendly Error Mapping (Zero Technical Jargon) ──────────────
@@ -2423,8 +3113,20 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         if (upper.contains("PHONE_CODE_INVALID")) {
             return ctx == ERR_CTX_PASSWORD ? "账号或密码不正确" : "验证码不正确，请重新输入";
         }
-        if (upper.contains("PASSWORD_HASH_INVALID") || upper.contains("INVALID_CREDENTIALS")) {
-            return "账号或密码不正确";
+        if (upper.contains("PASSWORD_HASH_INVALID")) {
+            return ctx == ERR_CTX_2FA ? "两步验证密码不正确，请重试" : "账号或密码不正确";
+        }
+        if (upper.contains("INVALID_CREDENTIALS")) {
+            return ctx == ERR_CTX_2FA ? "两步验证密码不正确，请重试" : "账号或密码不正确";
+        }
+        if (upper.contains("SRP_ID_INVALID")) {
+            return "两步验证会话已过期，请重试";
+        }
+        if (upper.contains("PASSWORD_EMPTY") || upper.contains("PASSWORD_MISSING")) {
+            return "当前账号未启用两步验证，请返回重新登录";
+        }
+        if (upper.contains("SESSION_PASSWORD_NEEDED")) {
+            return "该账号已开启两步验证，请输入两步验证密码";
         }
         if (upper.contains("SMS_DISABLED")) {
             return "暂未开启短信登录，请使用账号密码登录";
@@ -2473,6 +3175,9 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         if (ctx == ERR_CTX_OTP) {
             return "验证失败，请核对验证码后重试";
         }
+        if (ctx == ERR_CTX_2FA) {
+            return "两步验证失败，请稍后重试";
+        }
         return "登录失败，请稍后重试";
     }
 
@@ -2480,7 +3185,9 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
 
     private void completeAuth(TLRPC.TL_auth_authorization res, boolean afterSignup) {
         if (res == null || res.user == null) {
-            if (currentPage == PAGE_OTP) {
+            if (currentPage == PAGE_2FA) {
+                showTwoFaError("登录信息异常，请重试");
+            } else if (currentPage == PAGE_OTP) {
                 showOtpError("登录信息异常，请重试");
             } else if (currentPage == PAGE_PASSWORD) {
                 showPasswordError("登录信息异常，请重试");
@@ -2491,6 +3198,8 @@ public class FdbLoginActivity extends BaseFragment implements NotificationCenter
         }
         MessagesController.getInstance(currentAccount).bumpLogoutGenerationAndCancelPending();
         cancelAppConfigRequest();
+        cancelTwoFaRequest();
+        currentTwoFaPassword = null;
         cancelSmsRequest();
         stopSmsCountdown();
         cancelOtpErrorClear();

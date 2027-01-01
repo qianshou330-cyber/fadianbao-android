@@ -9475,7 +9475,7 @@ public class ChatActivityEnterView extends FrameLayout implements
         if (aiFx != null) aiFx.setBusy(false);
         aiEndFlow();
         if (error && parentFragment != null) {
-            BulletinFactory.of(parentFragment).createSimpleBulletin(R.raw.error, "Couldn't rewrite the message. It wasn't sent.").show();
+            BulletinFactory.of(parentFragment).createSimpleBulletin(R.raw.error, "消息润色失败，尚未发送").show();
         }
     }
 

@@ -230,9 +230,18 @@ public class StoriesViewPager extends ViewPager {
 
     public void checkAllowScreenshots() {
         boolean allowScreenshots = true;
+        final int currentItem = getCurrentItem();
         for (int i = 0; i < getChildCount(); i++) {
-            PageLayout layout = (PageLayout) getChildAt(i);
-            if (layout.isVisible && !layout.peerStoryView.currentStory.allowScreenshots()) {
+            View child = getChildAt(i);
+            if (!(child instanceof PageLayout)) {
+                continue;
+            }
+            PageLayout layout = (PageLayout) child;
+            boolean isCurrent = layout.getTag() instanceof Integer && ((Integer) layout.getTag()) == currentItem;
+            if ((layout.isVisible || isCurrent)
+                    && layout.peerStoryView != null
+                    && layout.peerStoryView.currentStory != null
+                    && !layout.peerStoryView.currentStory.allowScreenshots()) {
                 allowScreenshots = false;
                 break;
             }

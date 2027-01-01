@@ -568,9 +568,12 @@ public class TodoItemMenu extends Dialog {
         final MessageObject message = messageObject;
 
         List<TLRPC.TL_availableReaction> availableReacts = chatActivity.getMediaDataController().getEnabledReactionsList();
-        final boolean isReactionsViewAvailable = !chatActivity.isSecretChat() && !chatActivity.isInScheduleMode() && chatActivity.currentUser == null && message.hasReactions() && (!ChatObject.isChannel(chatActivity.currentChat) || chatActivity.currentChat.megagroup) && !ChatObject.isMonoForum(chatActivity.currentChat) && !availableReacts.isEmpty() && message.messageOwner.reactions.can_see_list && !message.isSecretMedia();
+        final boolean fdbAllowReactions = org.telegram.messenger.FdbConfig.getInstance(chatActivity.getCurrentAccount()).allowReactions();
+        final boolean isReactionsViewAvailable = fdbAllowReactions && !chatActivity.isSecretChat() && !chatActivity.isInScheduleMode() && chatActivity.currentUser == null && message.hasReactions() && (!ChatObject.isChannel(chatActivity.currentChat) || chatActivity.currentChat.megagroup) && !ChatObject.isMonoForum(chatActivity.currentChat) && !availableReacts.isEmpty() && message.messageOwner.reactions.can_see_list && !message.isSecretMedia();
         final boolean isReactionsAvailable;
-        if (message.isForwardedChannelPost()) {
+        if (!fdbAllowReactions) {
+            isReactionsAvailable = false;
+        } else if (message.isForwardedChannelPost()) {
             TLRPC.ChatFull chatInfo = chatActivity.getMessagesController().getChatFull(-message.getFromChatId());
             if (chatInfo == null) {
                 isReactionsAvailable = true;

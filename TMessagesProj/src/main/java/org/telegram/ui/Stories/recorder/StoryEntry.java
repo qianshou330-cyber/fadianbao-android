@@ -999,7 +999,8 @@ public class StoryEntry {
             if (e.isVideo) {
                 entry.isVideo = true;
                 e.videoLeft = 0;
-                e.videoRight = Math.min(1.0f, 59_000.0f / e.duration);
+                long maxStoryDurationMs = org.telegram.messenger.FdbConfig.getMaxStoryVideoDurationMs(e.currentAccount);
+                e.videoRight = e.duration > 0 ? Math.min(1.0f, (float) maxStoryDurationMs / e.duration) : 1.0f;
             }
         }
         if (entry.isVideo) {

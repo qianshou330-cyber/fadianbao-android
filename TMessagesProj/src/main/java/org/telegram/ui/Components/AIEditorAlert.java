@@ -158,6 +158,7 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
         // [AI-ALWAYS] stackFromEnd: the sheet's bottom (Apply row) stays put; content changes (loading -> result, the
         // 50/60dp Always cell) grow / shrink the sheet upward, the item animator moves the top edge smoothly
         super(context, null, true, false, false, true, ActionBarType.SLIDING, resourcesProvider);
+        bulletinContainer = new FrameLayout(context);
 
         tonesController = MessagesController.getInstance(currentAccount).getTonesController();
         tonesController.load();
@@ -242,10 +243,12 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
                                             bulletinFactory.createSimpleBulletin(R.raw.saved_messages, AndroidUtilities.replaceTags(LocaleController.formatString(R.string.AIEditorStyleSharedToSavedMessages)), Bulletin.DURATION_PROLONG).hideAfterBottomSheet(false).show();
                                         } else if (did < 0) {
                                             final TLRPC.Chat chat = MessagesController.getInstance(currentAccount).getChat(-did);
-                                            bulletinFactory.createSimpleBulletin(R.raw.forward, AndroidUtilities.replaceTags(LocaleController.formatString(R.string.AIEditorStyleSharedTo, topic != null ? topic.title : chat.title)), Bulletin.DURATION_PROLONG).hideAfterBottomSheet(false).show();
+                                            final String title = topic != null && topic.title != null ? topic.title : (chat != null && chat.title != null ? chat.title : "");
+                                            bulletinFactory.createSimpleBulletin(R.raw.forward, AndroidUtilities.replaceTags(LocaleController.formatString(R.string.AIEditorStyleSharedTo, title)), Bulletin.DURATION_PROLONG).hideAfterBottomSheet(false).show();
                                         } else {
                                             final TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(did);
-                                            bulletinFactory.createSimpleBulletin(R.raw.forward, AndroidUtilities.replaceTags(LocaleController.formatString(R.string.AIEditorStyleSharedTo, user.first_name)), Bulletin.DURATION_PROLONG).hideAfterBottomSheet(false).show();
+                                            final String name = user != null && user.first_name != null ? user.first_name : "";
+                                            bulletinFactory.createSimpleBulletin(R.raw.forward, AndroidUtilities.replaceTags(LocaleController.formatString(R.string.AIEditorStyleSharedTo, name)), Bulletin.DURATION_PROLONG).hideAfterBottomSheet(false).show();
                                         }
                                     } else {
                                         bulletinFactory.createSimpleBulletin(R.raw.forward, AndroidUtilities.replaceTags(LocaleController.formatPluralString("AIEditorStyleSharedToManyChats", dids.size(), dids.size()))).hideAfterBottomSheet(false).show();
@@ -273,9 +276,22 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
                                 req.tone = TL_aicompose.InputAiComposeTone.from(tone);
                                 ConnectionsManager.getInstance(currentAccount).sendRequestTyped(req, AndroidUtilities::runOnUIThread, (bool, err) -> {
                                     progress.end();
+                                    if (err != null) {
+                                        if (isShowing() && bulletinContainer != null) {
+                                            final String mapped = FdbConfig.mapFdbError(err.text);
+                                            if (mapped != null) {
+                                                BulletinFactory.of(bulletinContainer, resourcesProvider).createErrorBulletin(mapped).show();
+                                            } else {
+                                                BulletinFactory.of(bulletinContainer, resourcesProvider).showForError(err);
+                                            }
+                                        }
+                                        return;
+                                    }
 
                                     MessagesController.getInstance(currentAccount).getTonesController().remove(tone);
-                                    updateStyles();
+                                    if (isShowing()) {
+                                        updateStyles();
+                                    }
                                 });
                             })
                             .makeRed(AlertDialog.BUTTON_POSITIVE)
@@ -355,7 +371,6 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
         allButtonLayoutParams.rightMargin += backgroundPaddingLeft;
         containerView.addView(allButton, allButtonLayoutParams);
 
-        bulletinContainer = new FrameLayout(context);
         final FrameLayout.LayoutParams bulletinContainerLayoutParams = LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 200, Gravity.BOTTOM, 0, 0, 0, 12 + 48);
         bulletinContainerLayoutParams.leftMargin += backgroundPaddingLeft;
         bulletinContainerLayoutParams.rightMargin += backgroundPaddingLeft;
@@ -635,6 +650,7 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
         if (styleHint != null) {
             styleHint.hide();
         }
+        cancelRequest();
         tabs.selectTab(tab);
         request();
         adapter.update(true);
@@ -656,7 +672,9 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
             styleHint.hide();
         }
         if (tone instanceof PromptTone) {
+            cancelRequest();
             styleTabs.selectTone(tone);
+            updateButton();
             adapter.update(true);
             AndroidUtilities.runOnUIThread(() -> {
                 AndroidUtilities.showKeyboard(promptCell.editText);
@@ -704,6 +722,7 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
             deselectStyle(); // [AI-ALWAYS] second tap on the selected chip deselects it
             return;
         }
+        cancelRequest();
         styleTabs.selectTone(tone);
         request();
         adapter.update(true);
@@ -711,7 +730,7 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
 
     /** [AI-ALWAYS] Back to the initial "no style" state: Original preview, "Always" off + its subtitle gone. */
     private void deselectStyle() {
-        if (loading || styledTextLoading) cancelRequest();
+        cancelRequest();
         styleTabs.selectTab(-1);
         styledTextLoading = false;
         styledText = null;
@@ -731,6 +750,7 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
         if (styleHint != null) {
             styleHint.hide();
         }
+        cancelRequest();
         styleTabs.selectTab(tab);
         request();
         adapter.update(true);
@@ -1771,6 +1791,9 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
     }
 
     private int requestId = -1;
+    private int requestGeneration = 0;
+    private int inFlightTab = -1;
+    private CharSequence inFlightPrevText;
 
     private boolean loading;
     private TLRPC.TL_messages_composeMessageWithAI[] lastRequest = new TLRPC.TL_messages_composeMessageWithAI[3];
@@ -1781,6 +1804,7 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
             requestRich();
             return;
         }
+        cancelRequest();
         final TLRPC.TL_textWithEntities fromText = new TLRPC.TL_textWithEntities();
         final CharSequence[] message = new CharSequence[] { text };
         fromText.entities = MediaDataController.getInstance(currentAccount).getEntities(message, true);
@@ -1798,8 +1822,10 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
             TL_aicompose.InputAiComposeTone.equals(lastRequest.tone, req.tone) &&
             TextUtils.equals(lastRequest.translate_to_lang, req.translate_to_lang)
         )) {
+            updateButton();
             return;
         } else if (!req.emojify && !req.proofread && req.tone == null && req.translate_to_lang == null) {
+            updateButton();
             return;
         }
 
@@ -1823,19 +1849,32 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
         final CharSequence prevTranslated = translatedTextLoading ? null : translatedText;
         final CharSequence prevStyled = styledTextLoading ? null : styledText;
         final CharSequence prevFixed = fixedTextLoading ? null : fixedText;
+        inFlightTab = tab;
         if (tab == TAB_TRANSLATE) {
+            inFlightPrevText = prevTranslated;
             translatedTextLoading = true;
             translatedText = loadingText;
         } else if (tab == TAB_STYLE) {
+            inFlightPrevText = prevStyled;
             styledTextLoading = true;
             styledText = loadingText;
         } else if (tab == TAB_FIX) {
+            inFlightPrevText = prevFixed;
             fixedTextLoading = true;
             fixedText = loadingText;
+        } else {
+            inFlightTab = -1;
+            inFlightPrevText = null;
         }
 
+        final int gen = ++requestGeneration;
         requestId = ConnectionsManager.getInstance(currentAccount).sendRequestTyped(req, AndroidUtilities::runOnUIThread, (res, err) -> {
+            if (gen != requestGeneration) {
+                return;
+            }
             requestId = -1;
+            inFlightTab = -1;
+            inFlightPrevText = null;
 
             loading = false;
             if (err != null && ("SUMMARY_FLOOD_PREMIUM".equalsIgnoreCase(err.text) || "AICOMPOSE_FLOOD_PREMIUM".equalsIgnoreCase(err.text) || "AI_DAILY_LIMIT_EXCEEDED".equalsIgnoreCase(err.text))) {
@@ -1895,6 +1934,7 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
         adapter.update(true);
     }
     private void requestRich() {
+        cancelRequest();
         final int tab = tabs.getSelectedTab();
 
         final TLRPC.TL_messages_composeRichMessageWithAI req = new TLRPC.TL_messages_composeRichMessageWithAI();
@@ -1932,8 +1972,10 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
             TL_aicompose.InputAiComposeTone.equals(lastRequest.tone, req.tone) &&
             TextUtils.equals(lastRequest.translate_to_lang, req.translate_to_lang)
         )) {
+            updateButton();
             return;
         } else if (!req.emojify && !req.proofread && req.tone == null && req.translate_to_lang == null) {
+            updateButton();
             return;
         }
 
@@ -1945,16 +1987,26 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
         actionBarTitleTextView.setRightDrawable(titleLoadingDrawable);
         titleLoadingDrawable.start();
 
+        inFlightTab = tab;
+        inFlightPrevText = null;
         if (tab == TAB_TRANSLATE) {
             translatedTextLoading = true;
         } else if (tab == TAB_STYLE) {
             styledTextLoading = true;
         } else if (tab == TAB_FIX) {
             fixedTextLoading = true;
+        } else {
+            inFlightTab = -1;
         }
 
+        final int gen = ++requestGeneration;
         requestId = ConnectionsManager.getInstance(currentAccount).sendRequestTyped(req, AndroidUtilities::runOnUIThread, (res, err) -> {
+            if (gen != requestGeneration) {
+                return;
+            }
             requestId = -1;
+            inFlightTab = -1;
+            inFlightPrevText = null;
 
             loading = false;
             if (err != null && ("SUMMARY_FLOOD_PREMIUM".equalsIgnoreCase(err.text) || "AICOMPOSE_FLOOD_PREMIUM".equalsIgnoreCase(err.text) || "AI_DAILY_LIMIT_EXCEEDED".equalsIgnoreCase(err.text))) {
@@ -2009,11 +2061,38 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
     }
 
     private void cancelRequest() {
+        requestGeneration++;
         if (requestId >= 0) {
             ConnectionsManager.getInstance(currentAccount).cancelRequest(requestId, true);
             requestId = -1;
         }
         loading = false;
+        if (inFlightTab >= 0) {
+            final int prevTab = inFlightTab;
+            final CharSequence prevText = inFlightPrevText;
+            inFlightTab = -1;
+            inFlightPrevText = null;
+            if (isRich()) {
+                if (prevTab == TAB_TRANSLATE) {
+                    translatedTextLoading = false;
+                } else if (prevTab == TAB_STYLE) {
+                    styledTextLoading = false;
+                } else if (prevTab == TAB_FIX) {
+                    fixedTextLoading = false;
+                }
+            } else {
+                if (prevTab == TAB_TRANSLATE) {
+                    translatedTextLoading = false;
+                    translatedText = prevText != null ? prevText : text;
+                } else if (prevTab == TAB_STYLE) {
+                    styledTextLoading = false;
+                    styledText = prevText != null ? prevText : text;
+                } else if (prevTab == TAB_FIX) {
+                    fixedTextLoading = false;
+                    fixedText = prevText != null ? prevText : text;
+                }
+            }
+        }
         final SimpleTextView actionBarTitleTextView = actionBar != null ? actionBar.getTitleTextView() : null;
         if (actionBarTitleTextView != null) {
             actionBarTitleTextView.setRightDrawable(null);
@@ -2497,6 +2576,7 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
 
         public CreateAiStyleAlert(Context context, Theme.ResourcesProvider resourcesProvider) {
             super(context, null, true, false, false, false, ActionBarType.SLIDING, resourcesProvider);
+            bulletinContainer = new FrameLayout(context);
 
             closeView = new ImageView(context);
             closeView.setScaleType(ImageView.ScaleType.CENTER);
@@ -2606,6 +2686,17 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
                                 activeReqId = -1;
                                 progress.end();
                                 di.dismiss();
+                                if (err != null) {
+                                    if (isShowing() && bulletinContainer != null) {
+                                        final String mapped = FdbConfig.mapFdbError(err.text);
+                                        if (mapped != null) {
+                                            BulletinFactory.of(bulletinContainer, resourcesProvider).createErrorBulletin(mapped).show();
+                                        } else {
+                                            BulletinFactory.of(bulletinContainer, resourcesProvider).showForError(err);
+                                        }
+                                    }
+                                    return;
+                                }
                                 if (!isShowing()) return;
                                 dismiss();
 
@@ -2655,7 +2746,6 @@ public class AIEditorAlert extends BottomSheetWithRecyclerListView implements No
             buttonContainerLayoutParams.rightMargin += backgroundPaddingLeft;
             containerView.addView(buttonContainer, buttonContainerLayoutParams);
 
-            bulletinContainer = new FrameLayout(context);
             FrameLayout.LayoutParams bulletinContainerLayoutParams = LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.BOTTOM, 6, 0, 6, 48 + 12);
             bulletinContainerLayoutParams.leftMargin += backgroundPaddingLeft;
             bulletinContainerLayoutParams.rightMargin += backgroundPaddingLeft;

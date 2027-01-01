@@ -1333,6 +1333,12 @@ public class FdbConfig {
         if (text.contains("POLL_ANSWERS_INVALID")) {
             return "无法删除测验的正确答案选项";
         }
+        if (text.contains("SRP_ID_INVALID")) {
+            return "两步验证会话已过期，请重试";
+        }
+        if (text.contains("ALGO_INVALID")) {
+            return "两步验证加密校验失败，请重试";
+        }
         return null;
     }
 
@@ -2743,6 +2749,7 @@ public class FdbConfig {
 
         private static final AtomicBoolean FAILOVER_IN_FLIGHT = new AtomicBoolean(false);
         private static final AtomicLong LAST_FAILOVER_ATTEMPT_MS = new AtomicLong(0L);
+        private static final Object FAILOVER_STATE_LOCK = new Object();
         private static final long[] DISCONNECT_START_MS = new long[UserConfig.MAX_ACCOUNT_COUNT];
         private static final int[] BACKOFF_STEPS = new int[UserConfig.MAX_ACCOUNT_COUNT];
         private static final Runnable[] PENDING_CHECKS = new Runnable[UserConfig.MAX_ACCOUNT_COUNT];
@@ -2839,65 +2846,87 @@ public class FdbConfig {
             if (account < 0 || account >= UserConfig.MAX_ACCOUNT_COUNT) {
                 return;
             }
-            if (!isFailoverEligibleAccount(account)) {
-                DISCONNECT_START_MS[account] = 0L;
-                BACKOFF_STEPS[account] = 0;
-                cancelScheduledCheck(account);
-                return;
-            }
-            if (state == ConnectionsManager.ConnectionStateConnected
-                    || state == ConnectionsManager.ConnectionStateUpdating) {
-                DISCONNECT_START_MS[account] = 0L;
-                BACKOFF_STEPS[account] = 0;
-                cancelScheduledCheck(account);
-                return;
-            }
-            if (state == ConnectionsManager.ConnectionStateWaitingForNetwork) {
-                DISCONNECT_START_MS[account] = 0L;
-                BACKOFF_STEPS[account] = 0;
-                cancelScheduledCheck(account);
+            if (!isFailoverEligibleAccount(account)
+                    || state == ConnectionsManager.ConnectionStateConnected
+                    || state == ConnectionsManager.ConnectionStateUpdating
+                    || state == ConnectionsManager.ConnectionStateWaitingForNetwork) {
+                Runnable toCancel;
+                synchronized (FAILOVER_STATE_LOCK) {
+                    DISCONNECT_START_MS[account] = 0L;
+                    BACKOFF_STEPS[account] = 0;
+                    toCancel = PENDING_CHECKS[account];
+                    PENDING_CHECKS[account] = null;
+                }
+                if (toCancel != null) {
+                    AndroidUtilities.cancelRunOnUIThread(toCancel);
+                }
                 return;
             }
             // ConnectionStateConnecting or ConnectionStateConnectingToProxy
             long now = SystemClock.elapsedRealtime();
-            if (DISCONNECT_START_MS[account] == 0L) {
-                DISCONNECT_START_MS[account] = now;
-                BACKOFF_STEPS[account] = 0;
+            synchronized (FAILOVER_STATE_LOCK) {
+                if (DISCONNECT_START_MS[account] == 0L) {
+                    DISCONNECT_START_MS[account] = now;
+                    BACKOFF_STEPS[account] = 0;
+                }
             }
             scheduleNextFailoverPoll(account);
         }
 
         private static void scheduleNextFailoverPoll(final int account) {
-            if (!isFailoverEligibleAccount(account) || PENDING_CHECKS[account] != null) {
+            if (account < 0 || account >= UserConfig.MAX_ACCOUNT_COUNT || !isFailoverEligibleAccount(account)) {
                 return;
             }
-            int step = Math.max(0, Math.min(BACKOFF_STEPS[account], FAILOVER_BACKOFF_DELAYS_MS.length - 1));
-            long delayMs = FAILOVER_BACKOFF_DELAYS_MS[step];
+            final Runnable[] checkRef = new Runnable[1];
             Runnable check = () -> {
-                PENDING_CHECKS[account] = null;
+                synchronized (FAILOVER_STATE_LOCK) {
+                    if (PENDING_CHECKS[account] != checkRef[0]) {
+                        return;
+                    }
+                    PENDING_CHECKS[account] = null;
+                }
                 if (!org.telegram.ui.FdbPrivacyConsentDialog.hasConsented() || !isFailoverEligibleAccount(account)) {
-                    DISCONNECT_START_MS[account] = 0L;
-                    BACKOFF_STEPS[account] = 0;
+                    synchronized (FAILOVER_STATE_LOCK) {
+                        DISCONNECT_START_MS[account] = 0L;
+                        BACKOFF_STEPS[account] = 0;
+                    }
                     return;
                 }
                 int curState = ConnectionsManager.getInstance(account).getConnectionState();
                 if (curState == ConnectionsManager.ConnectionStateConnected
                         || curState == ConnectionsManager.ConnectionStateUpdating
                         || curState == ConnectionsManager.ConnectionStateWaitingForNetwork) {
-                    DISCONNECT_START_MS[account] = 0L;
-                    BACKOFF_STEPS[account] = 0;
+                    synchronized (FAILOVER_STATE_LOCK) {
+                        DISCONNECT_START_MS[account] = 0L;
+                        BACKOFF_STEPS[account] = 0;
+                    }
                     return;
                 }
-                long started = DISCONNECT_START_MS[account];
+                long started;
+                synchronized (FAILOVER_STATE_LOCK) {
+                    started = DISCONNECT_START_MS[account];
+                }
                 if (started > 0L && SystemClock.elapsedRealtime() - started >= FAILOVER_MIN_DISCONNECT_MS) {
                     triggerFailoverAsync(account);
                 }
-                if (BACKOFF_STEPS[account] < FAILOVER_BACKOFF_DELAYS_MS.length - 1) {
-                    BACKOFF_STEPS[account]++;
+                synchronized (FAILOVER_STATE_LOCK) {
+                    if (BACKOFF_STEPS[account] < FAILOVER_BACKOFF_DELAYS_MS.length - 1) {
+                        BACKOFF_STEPS[account]++;
+                    }
                 }
                 scheduleNextFailoverPoll(account);
             };
-            PENDING_CHECKS[account] = check;
+            checkRef[0] = check;
+
+            final long delayMs;
+            synchronized (FAILOVER_STATE_LOCK) {
+                if (PENDING_CHECKS[account] != null) {
+                    return;
+                }
+                int step = Math.max(0, Math.min(BACKOFF_STEPS[account], FAILOVER_BACKOFF_DELAYS_MS.length - 1));
+                delayMs = FAILOVER_BACKOFF_DELAYS_MS[step];
+                PENDING_CHECKS[account] = check;
+            }
             AndroidUtilities.runOnUIThread(check, delayMs);
         }
 
@@ -2913,10 +2942,16 @@ public class FdbConfig {
         }
 
         private static void cancelScheduledCheck(int account) {
-            Runnable r = PENDING_CHECKS[account];
+            if (account < 0 || account >= UserConfig.MAX_ACCOUNT_COUNT) {
+                return;
+            }
+            Runnable r;
+            synchronized (FAILOVER_STATE_LOCK) {
+                r = PENDING_CHECKS[account];
+                PENDING_CHECKS[account] = null;
+            }
             if (r != null) {
                 AndroidUtilities.cancelRunOnUIThread(r);
-                PENDING_CHECKS[account] = null;
             }
         }
 
@@ -2948,7 +2983,10 @@ public class FdbConfig {
         private static void runFailoverRace(int account) {
             if (!isFailoverEligibleAccount(account) || isAnyActiveAccountHealthy()) {
                 if (account >= 0 && account < UserConfig.MAX_ACCOUNT_COUNT) {
-                    DISCONNECT_START_MS[account] = 0L;
+                    synchronized (FAILOVER_STATE_LOCK) {
+                        DISCONNECT_START_MS[account] = 0L;
+                        BACKOFF_STEPS[account] = 0;
+                    }
                 }
                 return;
             }
@@ -2981,7 +3019,10 @@ public class FdbConfig {
             // already connected while the HTTP/DoH race was in flight, do not disturb active sockets.
             if (isAccountStateHealthy(account) || isAnyActiveAccountHealthy()) {
                 if (account >= 0 && account < UserConfig.MAX_ACCOUNT_COUNT) {
-                    DISCONNECT_START_MS[account] = 0L;
+                    synchronized (FAILOVER_STATE_LOCK) {
+                        DISCONNECT_START_MS[account] = 0L;
+                        BACKOFF_STEPS[account] = 0;
+                    }
                 }
                 SharedPreferences p = getServerPrefs();
                 if (p != null && manifest.revision > persistedRev) {
@@ -3016,7 +3057,10 @@ public class FdbConfig {
 
             hotApplyFailoverRoute(winner.mtprotoHost, winner.mtprotoPort, winner.apiUrl, manifest.revision);
             if (account >= 0 && account < UserConfig.MAX_ACCOUNT_COUNT) {
-                DISCONNECT_START_MS[account] = SystemClock.elapsedRealtime();
+                long now = SystemClock.elapsedRealtime();
+                synchronized (FAILOVER_STATE_LOCK) {
+                    DISCONNECT_START_MS[account] = now;
+                }
             }
         }
 

@@ -2977,7 +2977,13 @@ public class StoryViewer implements NotificationCenter.NotificationCenterDelegat
                 close(false);
                 return;
             }
-            allowScreenshots(!fdbStory.shouldBlockScreenshots());
+            if (storiesViewPager != null) {
+                storiesViewPager.checkAllowScreenshots();
+            } else {
+                PeerStoriesView pv = getCurrentPeerView();
+                boolean storyAllows = pv == null || pv.currentStory == null || pv.currentStory.allowScreenshots();
+                allowScreenshots(storyAllows && !fdbStory.shouldBlockScreenshots());
+            }
             return;
         }
         if (id == NotificationCenter.storiesListUpdated) {

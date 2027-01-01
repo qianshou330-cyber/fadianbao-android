@@ -215,7 +215,7 @@ public class Browser {
     private static final java.util.Set<String> FDB_RESERVED_ROOT_PATHS = new java.util.HashSet<>(java.util.Arrays.asList(
             "admin", "api", "assets", "data", "uploads", "privacy", "terms",
             "about", "news", "download", "downloads", "index", "robots", "sitemap",
-            "joinchat", "contact", "addlist", "folder", "addstickers", "addemoji", "addtheme", "boost", "login", "share"
+            "joinchat", "contact", "addlist", "folder", "addstickers", "addemoji", "addtheme", "addstyle", "boost", "login", "share"
     ));
 
     public static String extractFdbRootUsernamePath(String path) {
@@ -282,6 +282,7 @@ public class Browser {
                 || pathLower.startsWith("/joinchat/") || pathLower.startsWith("/addlist/")
                 || pathLower.startsWith("/folder/") || pathLower.startsWith("/addstickers/")
                 || pathLower.startsWith("/addemoji/") || pathLower.startsWith("/addtheme/")
+                || pathLower.startsWith("/addstyle/")
                 || pathLower.startsWith("/bg/") || pathLower.startsWith("/c/")) {
             return true;
         }

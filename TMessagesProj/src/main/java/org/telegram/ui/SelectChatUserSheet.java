@@ -547,6 +547,10 @@ public class SelectChatUserSheet extends BottomSheetWithRecyclerListView {
 
     private Context context;
     private void initTransfer(TLRPC.User user, TLRPC.InputCheckPasswordSRP srp, TwoStepVerificationActivity passwordFragment) {
+        initTransfer(user, srp, passwordFragment, false);
+    }
+
+    private void initTransfer(TLRPC.User user, TLRPC.InputCheckPasswordSRP srp, TwoStepVerificationActivity passwordFragment, boolean srpRetried) {
         if (getContext() != null) {
             context = getContext();
         }
@@ -559,7 +563,7 @@ public class SelectChatUserSheet extends BottomSheetWithRecyclerListView {
             MessagesController.getInstance(currentAccount).convertToMegaGroup(context, chat.id, lastFragment, param -> {
                 if (param != 0) {
                     chat = MessagesController.getInstance(currentAccount).getChat(param);
-                    initTransfer(user, srp, passwordFragment);
+                    initTransfer(user, srp, passwordFragment, srpRetried);
                 }
             });
             return;
@@ -597,8 +601,16 @@ public class SelectChatUserSheet extends BottomSheetWithRecyclerListView {
                             button.setLoading(false);
                         });
                         builder.show();
+                    } else {
+                        if (passwordFragment != null) {
+                            passwordFragment.needHideProgress();
+                        }
+                        if (button != null) {
+                            button.setLoading(false);
+                        }
+                        org.telegram.messenger.FdbConfig.showRestrictedToast(context, "两步验证密码不正确，请重试");
                     }
-                } else if ("PASSWORD_MISSING".equals(error.text) || error.text.startsWith("PASSWORD_TOO_FRESH_") || error.text.startsWith("SESSION_TOO_FRESH_")) {
+                } else if ("PASSWORD_MISSING".equals(error.text) || (error.text != null && (error.text.startsWith("PASSWORD_TOO_FRESH_") || error.text.startsWith("SESSION_TOO_FRESH_")))) {
                     if (passwordFragment != null) {
                         passwordFragment.needHideProgress();
                     }
@@ -690,26 +702,44 @@ public class SelectChatUserSheet extends BottomSheetWithRecyclerListView {
                     }
                     builder.show();
                 } else if ("SRP_ID_INVALID".equals(error.text)) {
-                    TL_account.getPassword getPasswordReq = new TL_account.getPassword();
-                    ConnectionsManager.getInstance(currentAccount).sendRequest(getPasswordReq, (response2, error2) -> AndroidUtilities.runOnUIThread(() -> {
-                        if (error2 == null && response2 instanceof TL_account.Password && passwordFragment != null) {
-                            TL_account.Password currentPassword = (TL_account.Password) response2;
-                            passwordFragment.setCurrentPasswordInfo(null, currentPassword);
-                            TwoStepVerificationActivity.initPasswordNewAlgo(currentPassword);
-                            initTransfer(user, passwordFragment.getNewSrpPassword(), passwordFragment);
-                        } else {
-                            if (passwordFragment != null) {
-                                passwordFragment.needHideProgress();
+                    if (srpRetried || passwordFragment == null) {
+                        if (passwordFragment != null) {
+                            passwordFragment.needHideProgress();
+                        }
+                        if (button != null) {
+                            button.setLoading(false);
+                        }
+                        String mapped = org.telegram.messenger.FdbConfig.mapFdbError(error.text);
+                        org.telegram.messenger.FdbConfig.showRestrictedToast(context, mapped != null ? mapped : "两步验证会话已过期，请重试");
+                    } else {
+                        TL_account.getPassword getPasswordReq = new TL_account.getPassword();
+                        ConnectionsManager.getInstance(currentAccount).sendRequest(getPasswordReq, (response2, error2) -> AndroidUtilities.runOnUIThread(() -> {
+                            if (error2 == null && response2 instanceof TL_account.Password) {
+                                TL_account.Password currentPassword = (TL_account.Password) response2;
+                                passwordFragment.setCurrentPasswordInfo(null, currentPassword);
+                                TwoStepVerificationActivity.initPasswordNewAlgo(currentPassword);
+                                TLRPC.InputCheckPasswordSRP newSrp = passwordFragment.getNewSrpPassword();
+                                if (newSrp != null) {
+                                    initTransfer(user, newSrp, passwordFragment, true);
+                                    return;
+                                }
                             }
+                            passwordFragment.needHideProgress();
                             if (button != null) {
                                 button.setLoading(false);
                             }
                             String errText = error2 != null ? error2.text : null;
                             String mapped = org.telegram.messenger.FdbConfig.mapFdbError(errText);
                             org.telegram.messenger.FdbConfig.showRestrictedToast(context, mapped != null ? mapped : "验证失败，请稍后重试");
-                        }
-                    }), ConnectionsManager.RequestFlagWithoutLogin);
-                } else if (error.text.equals("CHANNELS_TOO_MUCH")) {
+                        }), ConnectionsManager.RequestFlagFailOnServerErrors | ConnectionsManager.RequestFlagWithoutLogin);
+                    }
+                } else if ("CHANNELS_TOO_MUCH".equals(error.text)) {
+                    if (passwordFragment != null) {
+                        passwordFragment.needHideProgress();
+                    }
+                    if (button != null) {
+                        button.setLoading(false);
+                    }
                     if (context != null && !AccountInstance.getInstance(currentAccount).getUserConfig().isPremium()) {
                         final BaseFragment lastFragment = LaunchActivity.getSafeLastFragment();
                         if (lastFragment == null) return;
@@ -725,6 +755,9 @@ public class SelectChatUserSheet extends BottomSheetWithRecyclerListView {
                     if (passwordFragment != null) {
                         passwordFragment.needHideProgress();
                         passwordFragment.finishFragment();
+                    }
+                    if (button != null) {
+                        button.setLoading(false);
                     }
                     final BaseFragment lastFragment = LaunchActivity.getSafeLastFragment();
                     if (lastFragment == null) return;

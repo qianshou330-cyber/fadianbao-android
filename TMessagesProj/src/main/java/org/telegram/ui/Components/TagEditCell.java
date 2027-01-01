@@ -39,6 +39,7 @@ import org.telegram.messenger.FdbConfig;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
+import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
@@ -328,6 +329,7 @@ public class TagEditCell extends LinearLayout {
 
         final BottomSheet sheet = b.create();
         final java.lang.ref.WeakReference<BottomSheet> sheetRef = new java.lang.ref.WeakReference<>(sheet);
+        final int[] reqIdHolder = new int[] { -1 };
         final Runnable[] flagsListenerHolder = new Runnable[1];
         flagsListenerHolder[0] = () -> {
             BottomSheet s = sheetRef.get();
@@ -337,11 +339,21 @@ public class TagEditCell extends LinearLayout {
             }
             if (!FdbConfig.getInstance(currentAccount).allowMemberTags()) {
                 FdbConfig.removeListener(flagsListenerHolder[0]);
+                if (reqIdHolder[0] >= 0) {
+                    ConnectionsManager.getInstance(currentAccount).cancelRequest(reqIdHolder[0], true);
+                    reqIdHolder[0] = -1;
+                }
                 FdbConfig.showRestrictedToast(s.getContext(), "管理员已关闭成员标签功能");
                 s.dismiss();
             }
         };
-        sheet.setOnDismissListener((android.content.DialogInterface.OnDismissListener) d -> FdbConfig.removeListener(flagsListenerHolder[0]));
+        sheet.setOnDismissListener((android.content.DialogInterface.OnDismissListener) d -> {
+            FdbConfig.removeListener(flagsListenerHolder[0]);
+            if (reqIdHolder[0] >= 0) {
+                ConnectionsManager.getInstance(currentAccount).cancelRequest(reqIdHolder[0], true);
+                reqIdHolder[0] = -1;
+            }
+        });
 
         sheet.smoothKeyboardAnimationEnabled = true;
         sheet.setBackgroundColorKey(Theme.key_windowBackgroundGray);
@@ -363,10 +375,16 @@ public class TagEditCell extends LinearLayout {
             req.peer = m.getInputPeer(dialogId);
             req.participant = MessagesController.getInputPeer(user);
             req.rank = currentRank[0];
-            ConnectionsManager.getInstance(currentAccount).sendRequestTyped(req, AndroidUtilities::runOnUIThread, (res, err) -> {
+            if (reqIdHolder[0] >= 0) {
+                ConnectionsManager.getInstance(currentAccount).cancelRequest(reqIdHolder[0], true);
+                reqIdHolder[0] = -1;
+            }
+            reqIdHolder[0] = ConnectionsManager.getInstance(currentAccount).sendRequestTyped(req, AndroidUtilities::runOnUIThread, (res, err) -> {
+                reqIdHolder[0] = -1;
                 if (res != null) {
                     m.updateRank(-dialogId, user.id, req.rank);
                     m.processUpdates(res, false);
+                    if (!sheet.isShowing()) return;
                     sheet.dismiss();
 
                     final BaseFragment lastFragment = LaunchActivity.getSafeLastFragment();
@@ -377,6 +395,7 @@ public class TagEditCell extends LinearLayout {
                             .show();
                     }
                 } else if (err != null) {
+                    if (!sheet.isShowing()) return;
                     BulletinFactory.of(sheet.topBulletinContainer, resourcesProvider).showForError(err);
                     button.setLoading(false);
                 }
@@ -398,6 +417,10 @@ public class TagEditCell extends LinearLayout {
     }
 
     public static void showInfoSheet(Context context, int currentAccount, long dialogId, TLRPC.User user, String rank, boolean admin, boolean owner, boolean admin_can_edit, Theme.ResourcesProvider resourcesProvider) {
+        if (!FdbConfig.getInstance(currentAccount).allowMemberTags()) {
+            FdbConfig.showRestrictedToast(context, "管理员已关闭成员标签功能");
+            return;
+        }
         final MessagesController m = MessagesController.getInstance(currentAccount);
         final TLRPC.Chat chat = m.getChat(-dialogId);
         if (chat == null) return;
@@ -592,7 +615,31 @@ public class TagEditCell extends LinearLayout {
 
         sheet.smoothKeyboardAnimationEnabled = true;
         sheet.setBackgroundColorKey(Theme.key_windowBackgroundWhite);
+
+        if (MessagesController.getGlobalMainSettings().getInt("showchattagsinfo", 3) <= 0 && canEdit) {
+            showSheet(context, currentAccount, dialogId, user, rank, admin, owner, resourcesProvider);
+            return;
+        }
+
+        final java.lang.ref.WeakReference<BottomSheet> infoSheetRef = new java.lang.ref.WeakReference<>(sheet);
+        final NotificationCenter.NotificationCenterDelegate[] infoFlagsObserverHolder = new NotificationCenter.NotificationCenterDelegate[1];
+        infoFlagsObserverHolder[0] = (id, account, args) -> {
+            if (id != NotificationCenter.fdbFlagsUpdated) {
+                return;
+            }
+            BottomSheet s = infoSheetRef.get();
+            if (s == null || !s.isShowing()) {
+                NotificationCenter.getInstance(currentAccount).removeObserver(infoFlagsObserverHolder[0], NotificationCenter.fdbFlagsUpdated);
+                return;
+            }
+            if (!FdbConfig.getInstance(currentAccount).allowMemberTags()) {
+                NotificationCenter.getInstance(currentAccount).removeObserver(infoFlagsObserverHolder[0], NotificationCenter.fdbFlagsUpdated);
+                FdbConfig.showRestrictedToast(s.getContext(), "管理员已关闭成员标签功能");
+                s.dismiss();
+            }
+        };
         sheet.setOnDismissListener(() -> {
+            NotificationCenter.getInstance(currentAccount).removeObserver(infoFlagsObserverHolder[0], NotificationCenter.fdbFlagsUpdated);
             if (!updatedPref[0]) {
                 final SharedPreferences p = MessagesController.getGlobalMainSettings();
                 p.edit().putInt("showchattagsinfo", p.getInt("showchattagsinfo", 3) - 1).apply();
@@ -600,32 +647,9 @@ public class TagEditCell extends LinearLayout {
             }
         });
 
-        if (MessagesController.getGlobalMainSettings().getInt("showchattagsinfo", 3) <= 0 && canEdit) {
-            showSheet(context, currentAccount, dialogId, user, rank, admin, owner, resourcesProvider);
-            return;
-        }
-
-        final Runnable[] infoFlagsListenerHolder = canEdit ? new Runnable[1] : null;
-        if (canEdit) {
-            final java.lang.ref.WeakReference<BottomSheet> infoSheetRef = new java.lang.ref.WeakReference<>(sheet);
-            infoFlagsListenerHolder[0] = () -> {
-                BottomSheet s = infoSheetRef.get();
-                if (s == null || !s.isShowing()) {
-                    FdbConfig.removeListener(infoFlagsListenerHolder[0]);
-                    return;
-                }
-                if (!FdbConfig.getInstance(currentAccount).allowMemberTags()) {
-                    FdbConfig.removeListener(infoFlagsListenerHolder[0]);
-                    FdbConfig.showRestrictedToast(s.getContext(), "管理员已关闭成员标签功能");
-                    s.dismiss();
-                }
-            };
-            sheet.setOnDismissListener((android.content.DialogInterface.OnDismissListener) d -> FdbConfig.removeListener(infoFlagsListenerHolder[0]));
-        }
-
         sheet.show();
-        if (canEdit && sheet.isShowing()) {
-            FdbConfig.addListener(infoFlagsListenerHolder[0]);
+        if (sheet.isShowing()) {
+            NotificationCenter.getInstance(currentAccount).addObserver(infoFlagsObserverHolder[0], NotificationCenter.fdbFlagsUpdated);
         }
 
     }

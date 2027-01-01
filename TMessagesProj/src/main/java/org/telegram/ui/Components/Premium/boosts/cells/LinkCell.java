@@ -19,7 +19,10 @@ import androidx.annotation.NonNull;
 import androidx.core.graphics.ColorUtils;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.FdbConfig;
+import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
+import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.Utilities;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
@@ -33,6 +36,7 @@ import org.telegram.ui.Components.spoilers.SpoilersTextView;
 @SuppressLint("ViewConstructor")
 public class LinkCell extends FrameLayout {
 
+    private final int currentAccount;
     private SpoilersTextView linkView;
     private FrameLayout linkContainer;
     private String slug;
@@ -41,6 +45,7 @@ public class LinkCell extends FrameLayout {
 
     public LinkCell(@NonNull Context context, BaseFragment fragment, Theme.ResourcesProvider resourcesProvider) {
         super(context);
+        this.currentAccount = fragment != null ? fragment.getCurrentAccount() : UserConfig.selectedAccount;
 
         linkContainer = new FrameLayout(context);
         linkView = new SpoilersTextView(context);
@@ -66,10 +71,19 @@ public class LinkCell extends FrameLayout {
         imageView.setOnClickListener(v -> AndroidUtilities.addToClipboard(link));
     }
 
+    private String getLinkHost() {
+        String host = MessagesController.getLinkHost(MessagesController.getInstance(currentAccount).linkPrefix);
+        if (TextUtils.isEmpty(host)) {
+            host = FdbConfig.getShareDomain();
+        }
+        return host;
+    }
+
     public void setSlug(String slug) {
         this.slug = slug;
-        this.link = "https://t.me/giftcode/" + slug;
-        linkView.setText("t.me/giftcode/" + slug);
+        final String host = getLinkHost();
+        this.link = "https://" + host + "/giftcode/" + slug;
+        linkView.setText(host + "/giftcode/" + slug);
     }
 
     public void hideSlug(Runnable onHiddenLinkClicked) {
@@ -77,7 +91,7 @@ public class LinkCell extends FrameLayout {
         linkView.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(14), AndroidUtilities.dp(14), AndroidUtilities.dp(18));
         TextStyleSpan.TextStyleRun run = new TextStyleSpan.TextStyleRun();
         run.flags |= TextStyleSpan.FLAG_STYLE_SPOILER;
-        SpannableStringBuilder builder = new SpannableStringBuilder("t.me/giftcode/" + slug);
+        SpannableStringBuilder builder = new SpannableStringBuilder(getLinkHost() + "/giftcode/" + (slug != null ? slug : ""));
         if (slug == null) {
             String stub = "1234567891011123654897566536223";
             builder.append(stub);

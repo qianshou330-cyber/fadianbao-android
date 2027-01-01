@@ -191,6 +191,7 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
     private final int currentAccount;
 
     private boolean isShown;
+    private boolean pendingCloseOnStoriesDisabled;
     private boolean prepareClosing;
 
     private final WindowManager windowManager;
@@ -506,6 +507,7 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
 
         isReposting = false;
         prepareClosing = false;
+        pendingCloseOnStoriesDisabled = false;
         forceBackgroundVisible = false;
 
         if (windowManager != null && windowView != null && windowView.getParent() == null) {
@@ -568,9 +570,14 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
             AccountFrozenAlert.show(currentAccount);
             return;
         }
+        if (botId == 0 && !org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowStories()) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(activity, "管理员已关闭动态功能");
+            return;
+        }
 
         isReposting = false;
         prepareClosing = false;
+        pendingCloseOnStoriesDisabled = false;
 //        privacySelectorHintOpened = false;
         forceBackgroundVisible = false;
         videoTextureHolder.active = false;
@@ -633,9 +640,14 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
             AccountFrozenAlert.show(currentAccount);
             return;
         }
+        if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowStories()) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(activity, "管理员已关闭动态功能");
+            return;
+        }
 
         isReposting = false;
         prepareClosing = false;
+        pendingCloseOnStoriesDisabled = false;
         forceBackgroundVisible = false;
 
         if (windowManager != null && windowView != null && windowView.getParent() == null) {
@@ -698,9 +710,14 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
             AccountFrozenAlert.show(currentAccount);
             return;
         }
+        if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowStories()) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(activity, "管理员已关闭动态功能");
+            return;
+        }
 
         isReposting = false;
         prepareClosing = false;
+        pendingCloseOnStoriesDisabled = false;
         forceBackgroundVisible = false;
 
         if (windowManager != null && windowView != null && windowView.getParent() == null) {
@@ -764,9 +781,14 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
             AccountFrozenAlert.show(currentAccount);
             return;
         }
+        if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowStories()) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(activity, "管理员已关闭动态功能");
+            return;
+        }
 
         isReposting = true;
         prepareClosing = false;
+        pendingCloseOnStoriesDisabled = false;
         forceBackgroundVisible = false;
 
         if (windowManager != null && windowView != null && windowView.getParent() == null) {
@@ -971,6 +993,12 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
     private void onOpenDone() {
         isShown = true;
         wasSend = false;
+        if (pendingCloseOnStoriesDisabled || (botId == 0 && !org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowStories())) {
+            pendingCloseOnStoriesDisabled = false;
+            org.telegram.messenger.FdbConfig.showRestrictedToast(activity, "管理员已关闭动态功能");
+            close(false);
+            return;
+        }
         if (openType == 1) {
             previewContainer.setAlpha(1f);
             previewContainer.setTranslationX(0);
@@ -1004,6 +1032,8 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
 
     private void onCloseDone() {
         isShown = false;
+        pendingCloseOnStoriesDisabled = false;
+        botId = 0;
         AndroidUtilities.unlockOrientation(activity);
         if (cameraView != null) {
             if (takingVideo) {
@@ -7500,6 +7530,48 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
 
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
+        if (id == NotificationCenter.fdbFlagsUpdated) {
+            org.telegram.messenger.FdbConfig fdb = org.telegram.messenger.FdbConfig.getInstance(currentAccount);
+            if (botId == 0 && !fdb.allowStories()) {
+                if (isShown) {
+                    org.telegram.messenger.FdbConfig.showRestrictedToast(activity, "管理员已关闭动态功能");
+                    close(false);
+                } else {
+                    pendingCloseOnStoriesDisabled = true;
+                }
+                return;
+            }
+            if (botId == 0 && fdb.allowStories()) {
+                pendingCloseOnStoriesDisabled = false;
+            }
+            long maxDurationMs = org.telegram.messenger.FdbConfig.getMaxStoryVideoDurationMs(currentAccount);
+            if (outputEntry != null) {
+                if (outputEntry.isVideo && outputEntry.duration > 0) {
+                    float maxRatio = Math.min(1f, (float) maxDurationMs / outputEntry.duration);
+                    if (outputEntry.right - outputEntry.left > maxRatio) {
+                        outputEntry.right = Math.min(1f, outputEntry.left + maxRatio);
+                    }
+                }
+                if (outputEntry.isCollage() && outputEntry.collageContent != null) {
+                    for (int i = 0; i < outputEntry.collageContent.size(); i++) {
+                        StoryEntry ce = outputEntry.collageContent.get(i);
+                        if (ce != null && ce.isVideo && ce.duration > 0) {
+                            float ceMaxRatio = Math.min(1f, (float) maxDurationMs / ce.duration);
+                            if (ce.videoRight - ce.videoLeft > ceMaxRatio) {
+                                ce.videoRight = Math.min(1f, ce.videoLeft + ceMaxRatio);
+                            }
+                        }
+                    }
+                }
+            }
+            if (timelineView != null) {
+                timelineView.clampSelectionToMaxDuration();
+            }
+            if (recordControl != null) {
+                recordControl.invalidate();
+            }
+            return;
+        }
         if (id == NotificationCenter.storiesDraftsUpdated) {
             if (recordControl != null && !showSavedDraftHint) {
                 recordControl.updateGalleryImage();
@@ -7537,12 +7609,14 @@ public class StoryRecorder implements NotificationCenter.NotificationCenterDeleg
         GalleryStore.getInstance().addListener(galleryListener);
         NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.storiesDraftsUpdated);
         NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.storiesLimitUpdate);
+        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.fdbFlagsUpdated);
     }
 
     public void removeNotificationObservers() {
         GalleryStore.getInstance().removeListener(galleryListener);
         NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.storiesDraftsUpdated);
         NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.storiesLimitUpdate);
+        NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.fdbFlagsUpdated);
     }
 
     private boolean shownLimitReached;

@@ -104,7 +104,7 @@ public class LinkManager {
         if ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
             return handleHttp(uri);
 
-        if ("tg".equalsIgnoreCase(scheme))
+        if ("tg".equalsIgnoreCase(scheme) || "fdb".equalsIgnoreCase(scheme))
             return handleTg(uri);
 
         if ("ton".equalsIgnoreCase(scheme))
@@ -127,10 +127,12 @@ public class LinkManager {
         final String configuredHost = MessagesController.getLinkHost(MessagesController.getInstance(currentAccount).linkPrefix).toLowerCase(Locale.US);
         final String pubBase = org.telegram.messenger.FdbConfig.getPublicBaseUrl();
         final String pubHost = !TextUtils.isEmpty(pubBase) ? Uri.parse(pubBase).getHost() : null;
+        final String srvHost = org.telegram.messenger.FdbConfig.getServerHost();
         final boolean isFdbHost = "aiwl2027.com".equals(lowerHost) || "www.aiwl2027.com".equals(lowerHost)
                 || "fdb.im".equals(lowerHost) || "fadianbao.im".equals(lowerHost)
                 || (!TextUtils.isEmpty(configuredHost) && lowerHost.equals(configuredHost))
-                || (!TextUtils.isEmpty(pubHost) && lowerHost.equalsIgnoreCase(pubHost));
+                || (!TextUtils.isEmpty(pubHost) && lowerHost.equalsIgnoreCase(pubHost))
+                || (!TextUtils.isEmpty(srvHost) && lowerHost.equalsIgnoreCase(srvHost));
         if (!isFdbHost)
             return false;
 
@@ -138,8 +140,15 @@ public class LinkManager {
         if (path == null || path.length() <= 1) return false;
         path = path.substring(1);
 
-        final List<String> segments = uri.getPathSegments();
-        if (segments == null || segments.isEmpty()) return false;
+        final List<String> rawSegments = uri.getPathSegments();
+        if (rawSegments == null || rawSegments.isEmpty()) return false;
+        final ArrayList<String> segments = new ArrayList<>(rawSegments);
+        if ("u".equalsIgnoreCase(segments.get(0)) && segments.size() > 1) {
+            segments.remove(0);
+            if (path.startsWith("u/") || path.startsWith("U/")) {
+                path = path.substring(2);
+            }
+        }
 
         final String first = segments.get(0);
         final String second = segments.size() > 1 ? segments.get(1) : null;
@@ -187,7 +196,7 @@ public class LinkManager {
     }
 
     private boolean handleTg(Uri uri) {
-        uri = Uri.parse(uri.toString().replaceFirst("(?i)^tg:(//)?sendgrams&", "tg://sendgrams?"));
+        uri = Uri.parse(uri.toString().replaceFirst("(?i)^(tg|fdb):(//)?sendgrams&", "$1://sendgrams?"));
         uri = normalizeTgUri(uri);
 
         final List<String> _segments = uri.getPathSegments();
@@ -315,8 +324,16 @@ public class LinkManager {
             return true;
         }
 
-        if ("addstyle".equalsIgnoreCase(first))
-            return handleAiStyle(uri.getQueryParameter("slug"));
+        if ("addstyle".equalsIgnoreCase(first)) {
+            String slug = uri.getQueryParameter("slug");
+            if (TextUtils.isEmpty(slug)) {
+                slug = second;
+            }
+            return handleAiStyle(slug);
+        }
+        if ("u".equalsIgnoreCase(first) && "addstyle".equalsIgnoreCase(second) && segments.size() > 2) {
+            return handleAiStyle(segments.get(2));
+        }
 
         return false;
     }
@@ -360,14 +377,30 @@ public class LinkManager {
 
         // legacy paths:
         if ("username".equalsIgnoreCase(first)) { // open_settings = 16;
+            if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowChangeUsername()) {
+                org.telegram.messenger.FdbConfig.showRestrictedToast(activity, "管理员已关闭修改用户名功能");
+                return true;
+            }
             presentFragment(new ChangeUsernameActivity());
             return true;
         }
+        if ("data_storage".equalsIgnoreCase(first)) { // open_settings = 17;
+            presentFragment(new DataSettingsActivity());
+            return true;
+        }
         if ("theme".equalsIgnoreCase(first) || "themes".equalsIgnoreCase(first)) { // open_settings = 2;
+            if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowChatThemes()) {
+                org.telegram.messenger.FdbConfig.showRestrictedToast(activity, "管理员已关闭聊天主题功能");
+                return true;
+            }
             presentFragment(new ThemeActivity(ThemeActivity.THEME_TYPE_BASIC));
             return true;
         }
         if ("devices".equalsIgnoreCase(first)) { // open_settings = 3;
+            if ("link-desktop".equalsIgnoreCase(second) && !org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowQrLogin()) {
+                org.telegram.messenger.FdbConfig.showRestrictedToast(activity, "管理员已关闭扫码登录功能");
+                return true;
+            }
             final SessionsActivity f = new SessionsActivity(0);
             if ("link-desktop".equalsIgnoreCase(second))
                 f.setHighlightLinkDesktopDevice();
@@ -396,11 +429,13 @@ public class LinkManager {
         }
         if ("change_number".equalsIgnoreCase(first)) { // open_settings = 5;
             // FaDianBao: official phone number change route is disabled.
+            org.telegram.messenger.FdbConfig.showRestrictedToast(activity, "如需更换绑定手机号，请联系管理员协助处理");
             return true;
         }
         if ("language".equalsIgnoreCase(first)) { // open_settings = 10;
             if ("do-not-translate".equalsIgnoreCase(second)) {
                 if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowMessageTranslate()) {
+                    org.telegram.messenger.FdbConfig.showRestrictedToast(activity, "管理员已关闭消息翻译功能");
                     return true;
                 }
                 presentFragment(new RestrictedLanguagesSelectActivity());
@@ -408,15 +443,20 @@ public class LinkManager {
             }
             presentFragment(new LanguageSelectActivity());
             if ("show-button".equalsIgnoreCase(second)) {
-                scrollTo("manualTranslationPosition");
+                if (org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowMessageTranslate()) {
+                    scrollTo("manualTranslationPosition");
+                }
             }
             if ("translate-chats".equalsIgnoreCase(second)) {
-                scrollTo("autoTranslationPosition");
+                if (org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowMessageTranslate()) {
+                    scrollTo("autoTranslationPosition");
+                }
             }
             return true;
         }
         if ("auto_delete".equalsIgnoreCase(first)) { // open_settings = 11;
             if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowAutoDelete()) {
+                org.telegram.messenger.FdbConfig.showRestrictedToast(activity, "管理员已关闭自动删除消息功能");
                 return true;
             }
             presentFragment(new AutoDeleteMessagesActivity());
@@ -432,6 +472,7 @@ public class LinkManager {
         }
         if ("login_email".equalsIgnoreCase(first)) { // open_settings = 15;
             // FaDianBao: official login email route is disabled.
+            org.telegram.messenger.FdbConfig.showRestrictedToast(activity, "当前版本暂不支持登录邮箱设置");
             return true;
         }
 
@@ -572,7 +613,12 @@ public class LinkManager {
         }
 
         if ("edit".equalsIgnoreCase(first)) {
-            if ("birthday".equalsIgnoreCase(second)) {
+            if ("username".equalsIgnoreCase(second) && !org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowChangeUsername()) {
+                org.telegram.messenger.FdbConfig.showRestrictedToast(activity, "管理员已关闭修改用户名功能");
+                return true;
+            }
+            if ("add-account".equalsIgnoreCase(second) && !org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowMultiAccount()) {
+                org.telegram.messenger.FdbConfig.showRestrictedToast(activity, "管理员已关闭多账号功能");
                 return true;
             }
             presentFragment(new UserInfoActivity());
@@ -582,6 +628,8 @@ public class LinkManager {
                 scrollTo("lastNameRow");
             if ("bio".equalsIgnoreCase(second))
                 scrollTo("bioRow");
+            if ("birthday".equalsIgnoreCase(second))
+                scrollTo("birthdayRow");
             if ("change-number".equalsIgnoreCase(second))
                 scrollTo("numberRow");
             if ("username".equalsIgnoreCase(second))
@@ -796,8 +844,7 @@ public class LinkManager {
                     || "voice".equalsIgnoreCase(second)
                     || "messages".equalsIgnoreCase(second)
                     || "login-email".equalsIgnoreCase(second)
-                    || "gifts".equalsIgnoreCase(second)
-                    || "birthday".equalsIgnoreCase(second)) {
+                    || "gifts".equalsIgnoreCase(second)) {
                 // FaDianBao: unsupported official Privacy & Security sub-routes are disabled.
                 return true;
             }
@@ -807,18 +854,25 @@ public class LinkManager {
                     return true;
                 }
             }
-            if (!TextUtils.isEmpty(third) && "auto-delete".equalsIgnoreCase(second) && getUserConfig().getGlobalTTl() >= 0) {
-                presentFragment(new AutoDeleteMessagesActivity());
+            if ("auto-delete".equalsIgnoreCase(second)) {
+                if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowAutoDelete()) {
+                    org.telegram.messenger.FdbConfig.showRestrictedToast(activity, "管理员已关闭自动删除消息功能");
+                    return true;
+                }
+                if (!TextUtils.isEmpty(third) && getUserConfig().getGlobalTTl() >= 0) {
+                    presentFragment(new AutoDeleteMessagesActivity());
 //                // TODO
 //                if ("set-custom".equalsIgnoreCase(third))
 //                    scrollTo("");
-                return true;
+                    return true;
+                }
             }
             if (!TextUtils.isEmpty(third) && (
                 "phone-number".equalsIgnoreCase(second) ||
                 "last-seen".equalsIgnoreCase(second) ||
                 "profile-photos".equalsIgnoreCase(second) ||
                 "bio".equalsIgnoreCase(second) ||
+                "birthday".equalsIgnoreCase(second) ||
                 "forwards".equalsIgnoreCase(second) ||
                 "calls".equalsIgnoreCase(second) ||
                 "invites".equalsIgnoreCase(second)
@@ -828,6 +882,7 @@ public class LinkManager {
                 else if ("last-seen".equalsIgnoreCase(second))      type = ContactsController.PRIVACY_RULES_TYPE_LASTSEEN;
                 else if ("profile-photos".equalsIgnoreCase(second)) type = ContactsController.PRIVACY_RULES_TYPE_PHOTO;
                 else if ("bio".equalsIgnoreCase(second))            type = ContactsController.PRIVACY_RULES_TYPE_BIO;
+                else if ("birthday".equalsIgnoreCase(second))       type = ContactsController.PRIVACY_RULES_TYPE_BIRTHDAY;
                 else if ("forwards".equalsIgnoreCase(second))       type = ContactsController.PRIVACY_RULES_TYPE_FORWARDS;
                 else if ("calls".equalsIgnoreCase(second))
                     if ("p2p".equalsIgnoreCase(third))             type = ContactsController.PRIVACY_RULES_TYPE_P2P;
@@ -1002,19 +1057,22 @@ public class LinkManager {
                 return true;
             }
 
-            if (!TextUtils.isEmpty(third) && "proxy".equalsIgnoreCase(second)) {
-                if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowCustomProxy()) {
+            if ("proxy".equalsIgnoreCase(second)) {
+                if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowCustomProxy()
+                        || !org.telegram.messenger.FdbConfig.isCustomProxyAllowed()) {
                     org.telegram.messenger.FdbConfig.showRestrictedToast(activity, "管理员已关闭自定义代理功能");
                     return true;
                 }
-                presentFragment(new ProxyListActivity());
+                if (!TextUtils.isEmpty(third)) {
+                    presentFragment(new ProxyListActivity());
 
-                if ("use-proxy".equalsIgnoreCase(third))
-                    scrollTo("useProxyRow");
-                if ("add-proxy".equalsIgnoreCase(third))
-                    scrollTo("proxyAddRow");
+                    if ("use-proxy".equalsIgnoreCase(third))
+                        scrollTo("useProxyRow");
+                    if ("add-proxy".equalsIgnoreCase(third))
+                        scrollTo("proxyAddRow");
 
-                return true;
+                    return true;
+                }
             }
 
             if ("pause-music".equalsIgnoreCase(second)) {
@@ -1065,63 +1123,85 @@ public class LinkManager {
 
         if ("appearance".equalsIgnoreCase(first)) {
             if ("themes".equalsIgnoreCase(second) || "theme".equalsIgnoreCase(second)) {
+                if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowChatThemes()) {
+                    org.telegram.messenger.FdbConfig.showRestrictedToast(activity, "管理员已关闭聊天主题功能");
+                    return true;
+                }
                 presentFragment(new ThemeActivity(ThemeActivity.THEME_TYPE_THEMES_BROWSER));
                 if ("create".equalsIgnoreCase(third))
                     scrollTo("createNewThemeRow");
                 return true;
             }
-            if (!TextUtils.isEmpty(third) && ("wallpaper".equalsIgnoreCase(second) || "wallpapers".equalsIgnoreCase(second))) {
-                presentFragment(new WallpapersListActivity(WallpapersListActivity.TYPE_ALL));
-                if ("set".equalsIgnoreCase(third) || "choose-photo".equalsIgnoreCase(third))
-                    scrollTo("uploadImageRow");
-                return true;
+            if ("wallpaper".equalsIgnoreCase(second) || "wallpapers".equalsIgnoreCase(second)) {
+                if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowChatThemes()) {
+                    org.telegram.messenger.FdbConfig.showRestrictedToast(activity, "管理员已关闭聊天背景与主题设置");
+                    return true;
+                }
+                if (!TextUtils.isEmpty(third)) {
+                    presentFragment(new WallpapersListActivity(WallpapersListActivity.TYPE_ALL));
+                    if ("set".equalsIgnoreCase(third) || "choose-photo".equalsIgnoreCase(third))
+                        scrollTo("uploadImageRow");
+                    return true;
+                }
             }
-            if (!TextUtils.isEmpty(third) && ("your-color".equalsIgnoreCase(second) || "color".equalsIgnoreCase(second))) {
+            if ("your-color".equalsIgnoreCase(second) || "color".equalsIgnoreCase(second)) {
+                if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowChatThemes()) {
+                    org.telegram.messenger.FdbConfig.showRestrictedToast(activity, "管理员已关闭聊天主题功能");
+                    return true;
+                }
                 if (getMessagesController().premiumFeaturesBlocked()) {
                     return true;
                 }
-                final PeerColorActivity f = new PeerColorActivity(0);
-                // TODO
-                presentFragment(f);
-                return true;
-            }
-            if (!TextUtils.isEmpty(third) && "stickers-and-emoji".equalsIgnoreCase(second)) {
-                if (!TextUtils.isEmpty(fourth) && "archived".equalsIgnoreCase(third)) {
-                    presentFragment(new ArchivedStickersActivity(MediaDataController.TYPE_IMAGE));
+                if (!TextUtils.isEmpty(third)) {
+                    final PeerColorActivity f = new PeerColorActivity(0);
+                    // TODO
+                    presentFragment(f);
                     return true;
                 }
-                if (
-                    "emoji".equalsIgnoreCase(third) &&
-                    !TextUtils.isEmpty(fourth) &&
-                    !"large".equalsIgnoreCase(fourth) &&
-                    !"dynamic-order".equalsIgnoreCase(fourth)
-                ) {
-                    if (!TextUtils.isEmpty(fifth) && "archived".equalsIgnoreCase(fourth)) {
-                        presentFragment(new ArchivedStickersActivity(MediaDataController.TYPE_EMOJIPACKS));
+            }
+            if ("stickers-and-emoji".equalsIgnoreCase(second)) {
+                if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).allowStickersAndGif()) {
+                    org.telegram.messenger.FdbConfig.showRestrictedToast(activity, "管理员已关闭贴纸与动图功能");
+                    return true;
+                }
+                if (!TextUtils.isEmpty(third)) {
+                    if (!TextUtils.isEmpty(fourth) && "archived".equalsIgnoreCase(third)) {
+                        presentFragment(new ArchivedStickersActivity(MediaDataController.TYPE_IMAGE));
+                        return true;
+                    }
+                    if (
+                        "emoji".equalsIgnoreCase(third) &&
+                        !TextUtils.isEmpty(fourth) &&
+                        !"large".equalsIgnoreCase(fourth) &&
+                        !"dynamic-order".equalsIgnoreCase(fourth)
+                    ) {
+                        if (!TextUtils.isEmpty(fifth) && "archived".equalsIgnoreCase(fourth)) {
+                            presentFragment(new ArchivedStickersActivity(MediaDataController.TYPE_EMOJIPACKS));
+                            return true;
+                        }
+
+                        presentFragment(new StickersActivity(MediaDataController.TYPE_EMOJIPACKS, null));
+                        if ("suggest".equalsIgnoreCase(fourth))
+                            scrollTo("suggestRow");
+
                         return true;
                     }
 
-                    presentFragment(new StickersActivity(MediaDataController.TYPE_EMOJIPACKS, null));
-                    if ("suggest".equalsIgnoreCase(fourth))
-                        scrollTo("suggestRow");
+                    presentFragment(new StickersActivity(MediaDataController.TYPE_IMAGE, null));
+
+                    if ("trending".equalsIgnoreCase(third))
+                        scrollTo("featuredRow");
+                    if ("archived".equalsIgnoreCase(third))
+                        scrollTo("archivedRow");
+                    if ("emoji".equalsIgnoreCase(third) && "large".equalsIgnoreCase(fourth))
+                        scrollTo("largeEmojiRow");
+                    else if ("emoji".equalsIgnoreCase(third) && "dynamic-order".equalsIgnoreCase(fourth))
+                        scrollTo("dynamicPackOrder");
+                    else if ("emoji".equalsIgnoreCase(third))
+                        scrollTo("emojiPacksRow");
 
                     return true;
                 }
-
-                presentFragment(new StickersActivity(MediaDataController.TYPE_IMAGE, null));
-
-                if ("trending".equalsIgnoreCase(third))
-                    scrollTo("featuredRow");
-                if ("archived".equalsIgnoreCase(third))
-                    scrollTo("archivedRow");
-                if ("emoji".equalsIgnoreCase(third) && "large".equalsIgnoreCase(fourth))
-                    scrollTo("largeEmojiRow");
-                else if ("emoji".equalsIgnoreCase(third) && "dynamic-order".equalsIgnoreCase(fourth))
-                    scrollTo("dynamicPackOrder");
-                else if ("emoji".equalsIgnoreCase(third))
-                    scrollTo("emojiPacksRow");
-
-                return true;
             }
 
             presentFragment(new ThemeActivity(ThemeActivity.THEME_TYPE_BASIC));
@@ -1310,7 +1390,50 @@ public class LinkManager {
     }
 
     private boolean handleAiStyle(String slug) {
-        // FaDianBao: AI tone styles are disabled.
+        if (!org.telegram.messenger.FdbConfig.getInstance(currentAccount).isAiComposeEnabled()) {
+            org.telegram.messenger.FdbConfig.showRestrictedToast(activity, "管理员已关闭 AI 写作工具");
+            return true;
+        }
+        if (TextUtils.isEmpty(slug)) return false;
+        final TL_aicompose.getTone req = new TL_aicompose.getTone();
+        final TL_aicompose.inputAiComposeToneSlug input = new TL_aicompose.inputAiComposeToneSlug();
+        input.slug = slug;
+        req.tone = input;
+        init();
+        setRequestId(ConnectionsManager.getInstance(currentAccount).sendRequestTyped(req, AndroidUtilities::runOnUIThread, (tones, err) -> {
+            currentRequestId = -1;
+            done();
+            if (activity.isFinishing() || activity.isDestroyed()) return;
+
+            if (tones instanceof TL_aicompose.TL_tones) {
+                final TL_aicompose.TL_tones t = (TL_aicompose.TL_tones) tones;
+                MessagesController.getInstance(currentAccount).putUsers(t.users, false);
+
+                final BaseFragment fragment = LaunchActivity.getSafeLastFragment();
+                if (fragment == null || fragment.getContext() == null) return;
+                if (t.tones.isEmpty()) return;
+                final TL_aicompose.AiComposeTone tone = t.tones.get(0);
+
+                new AIEditorAlert.AiStyleAlert(fragment.getContext(), tone, fragment.getResourceProvider())
+                    .show();
+            } else if (err != null) {
+                if ("AICOMPOSE_TONE_SLUG_INVALID".equalsIgnoreCase(err.text)
+                        || "TONE_INVALID".equalsIgnoreCase(err.text)) {
+                    getBulletinFactory()
+                        .createSimpleBulletin(R.raw.error, getString(R.string.AIEditorStyleNotFound))
+                        .show();
+                } else {
+                    final String mapped = org.telegram.messenger.FdbConfig.mapFdbError(err.text);
+                    if (mapped != null) {
+                        getBulletinFactory()
+                            .createSimpleBulletin(R.raw.error, mapped)
+                            .show();
+                    } else {
+                        getBulletinFactory().showForError(err);
+                    }
+                }
+            }
+        }));
         return true;
     }
 
@@ -1635,6 +1758,7 @@ public class LinkManager {
                                     case "contact":
                                     case "folder":
                                     case "addlist":
+                                    case "addstyle":
                                     case "miniapps":
                                     case "api":
                                     case "admin":

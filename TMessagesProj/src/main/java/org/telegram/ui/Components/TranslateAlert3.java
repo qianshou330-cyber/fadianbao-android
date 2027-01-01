@@ -359,22 +359,39 @@ public class TranslateAlert3 extends BottomSheetWithRecyclerListView {
         requestTranslate();
 
         if (onUseListener != null) {
-            button.setText("Use This Translation");
+            button.setText("使用此翻译");
             button.setOnClickListener(v -> {
-                if (translated != null) onUseListener.run(translated);
+                if (translated != null && !translatedLoading) onUseListener.run(translated);
                 dismiss();
             });
         }
     }
 
+    @Override
+    public void dismiss() {
+        cancelRequest();
+        super.dismiss();
+    }
+
     private int requestId = -1;
+    private int requestGeneration = 0;
     private void requestTranslate() {
+        cancelRequest();
+        final int gen = ++requestGeneration;
+
         final TLRPC.TL_textWithEntities fromText = new TLRPC.TL_textWithEntities();
         final CharSequence[] message = new CharSequence[] { text };
         fromText.entities = MediaDataController.getInstance(currentAccount).getEntities(message, true);
         fromText.text = message[0] == null ? "" : message[0].toString();
 
-        if (onUseListener != null) button.setLoading(true);
+        if (onUseListener != null) {
+            button.setText("使用此翻译");
+            button.setOnClickListener(v -> {
+                if (translated != null && !translatedLoading) onUseListener.run(translated);
+                dismiss();
+            });
+            button.setLoading(true);
+        }
 
         final SpannableStringBuilder loadingText = new SpannableStringBuilder();
         loadingText.append(getString(R.string.Loading));
@@ -397,6 +414,9 @@ public class TranslateAlert3 extends BottomSheetWithRecyclerListView {
             }
 
             requestId = ConnectionsManager.getInstance(currentAccount).sendRequestTyped(req, AndroidUtilities::runOnUIThread, (res, err) -> {
+                if (gen != requestGeneration) {
+                    return;
+                }
                 requestId = -1;
 
                 button.setLoading(false);
@@ -433,6 +453,9 @@ public class TranslateAlert3 extends BottomSheetWithRecyclerListView {
             }
 
             requestId = ConnectionsManager.getInstance(currentAccount).sendRequestTyped(req, AndroidUtilities::runOnUIThread, (res, err) -> {
+                if (gen != requestGeneration) {
+                    return;
+                }
                 requestId = -1;
 
                 button.setLoading(false);
@@ -458,6 +481,7 @@ public class TranslateAlert3 extends BottomSheetWithRecyclerListView {
         adapter.update(true);
     }
     private void cancelRequest() {
+        requestGeneration++;
         if (requestId >= 0) {
             ConnectionsManager.getInstance(currentAccount).cancelRequest(requestId, true);
             requestId = -1;

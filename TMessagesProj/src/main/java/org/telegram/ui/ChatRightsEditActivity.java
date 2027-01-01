@@ -1129,6 +1129,10 @@ public class ChatRightsEditActivity extends BaseFragment implements Notification
     }
 
     private void initTransfer(TLRPC.InputCheckPasswordSRP srp, TwoStepVerificationActivity passwordFragment) {
+        initTransfer(srp, passwordFragment, false);
+    }
+
+    private void initTransfer(TLRPC.InputCheckPasswordSRP srp, TwoStepVerificationActivity passwordFragment, boolean srpRetried) {
         if (getParentActivity() == null) {
             return;
         }
@@ -1137,7 +1141,7 @@ public class ChatRightsEditActivity extends BaseFragment implements Notification
                 if (param != 0) {
                     chatId = param;
                     currentChat = MessagesController.getInstance(currentAccount).getChat(param);
-                    initTransfer(srp, passwordFragment);
+                    initTransfer(srp, passwordFragment, srpRetried);
                 }
             });
             return;
@@ -1173,8 +1177,13 @@ public class ChatRightsEditActivity extends BaseFragment implements Notification
                         });
                         builder.setNegativeButton(LocaleController.getString(R.string.Cancel), null);
                         showDialog(builder.create());
+                    } else {
+                        if (passwordFragment != null) {
+                            passwordFragment.needHideProgress();
+                        }
+                        FdbConfig.showRestrictedToast(getParentActivity(), "两步验证密码不正确，请重试");
                     }
-                } else if ("PASSWORD_MISSING".equals(error.text) || error.text.startsWith("PASSWORD_TOO_FRESH_") || error.text.startsWith("SESSION_TOO_FRESH_")) {
+                } else if ("PASSWORD_MISSING".equals(error.text) || (error.text != null && (error.text.startsWith("PASSWORD_TOO_FRESH_") || error.text.startsWith("SESSION_TOO_FRESH_")))) {
                     if (passwordFragment != null) {
                         passwordFragment.needHideProgress();
                     }
@@ -1256,23 +1265,35 @@ public class ChatRightsEditActivity extends BaseFragment implements Notification
                     }
                     showDialog(builder.create());
                 } else if ("SRP_ID_INVALID".equals(error.text)) {
-                    TL_account.getPassword getPasswordReq = new TL_account.getPassword();
-                    ConnectionsManager.getInstance(currentAccount).sendRequest(getPasswordReq, (response2, error2) -> AndroidUtilities.runOnUIThread(() -> {
-                        if (error2 == null && response2 instanceof TL_account.Password && passwordFragment != null) {
-                            TL_account.Password currentPassword = (TL_account.Password) response2;
-                            passwordFragment.setCurrentPasswordInfo(null, currentPassword);
-                            TwoStepVerificationActivity.initPasswordNewAlgo(currentPassword);
-                            initTransfer(passwordFragment.getNewSrpPassword(), passwordFragment);
-                        } else {
-                            if (passwordFragment != null) {
-                                passwordFragment.needHideProgress();
+                    if (srpRetried || passwordFragment == null) {
+                        if (passwordFragment != null) {
+                            passwordFragment.needHideProgress();
+                        }
+                        String mapped = FdbConfig.mapFdbError(error.text);
+                        FdbConfig.showRestrictedToast(getParentActivity(), mapped != null ? mapped : "两步验证会话已过期，请重试");
+                    } else {
+                        TL_account.getPassword getPasswordReq = new TL_account.getPassword();
+                        ConnectionsManager.getInstance(currentAccount).sendRequest(getPasswordReq, (response2, error2) -> AndroidUtilities.runOnUIThread(() -> {
+                            if (error2 == null && response2 instanceof TL_account.Password) {
+                                TL_account.Password currentPassword = (TL_account.Password) response2;
+                                passwordFragment.setCurrentPasswordInfo(null, currentPassword);
+                                TwoStepVerificationActivity.initPasswordNewAlgo(currentPassword);
+                                TLRPC.InputCheckPasswordSRP newSrp = passwordFragment.getNewSrpPassword();
+                                if (newSrp != null) {
+                                    initTransfer(newSrp, passwordFragment, true);
+                                    return;
+                                }
                             }
+                            passwordFragment.needHideProgress();
                             String errText = error2 != null ? error2.text : null;
                             String mapped = FdbConfig.mapFdbError(errText);
                             FdbConfig.showRestrictedToast(getParentActivity(), mapped != null ? mapped : "验证失败，请稍后重试");
-                        }
-                    }), ConnectionsManager.RequestFlagWithoutLogin);
-                } else if (error.text.equals("CHANNELS_TOO_MUCH")) {
+                        }), ConnectionsManager.RequestFlagFailOnServerErrors | ConnectionsManager.RequestFlagWithoutLogin);
+                    }
+                } else if ("CHANNELS_TOO_MUCH".equals(error.text)) {
+                    if (passwordFragment != null) {
+                        passwordFragment.needHideProgress();
+                    }
                     if (getParentActivity() != null && !AccountInstance.getInstance(currentAccount).getUserConfig().isPremium()) {
                         showDialog(new LimitReachedBottomSheet(this, getParentActivity(), LimitReachedBottomSheet.TYPE_TO0_MANY_COMMUNITIES, currentAccount, null));
                     } else {

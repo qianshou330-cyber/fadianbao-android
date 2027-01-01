@@ -210,6 +210,50 @@ public class TimelineView extends View {
         return getMaxSelectDuration() * maxCount;
     }
 
+    public void clampSelectionToMaxDuration() {
+        final long maxMs = maxSelectDuration();
+        if (videoTrack != null && videoTrack.duration > 0) {
+            float maxRatio = Math.min(1f, (float) maxMs / videoTrack.duration);
+            if (videoTrack.right - videoTrack.left > maxRatio) {
+                videoTrack.right = Math.min(1f, videoTrack.left + maxRatio);
+                if (delegate != null) {
+                    delegate.onVideoRightChange(true, videoTrack.right);
+                }
+            }
+        }
+        for (int i = 0; i < collageTracks.size(); i++) {
+            Track track = collageTracks.get(i);
+            if (track != null && track.duration > 0) {
+                float maxRatio = Math.min(1f, (float) maxMs / track.duration);
+                if (track.right - track.left > maxRatio) {
+                    track.right = Math.min(1f, track.left + maxRatio);
+                    if (delegate != null) {
+                        delegate.onVideoRightChange(track.index, track.right);
+                    }
+                }
+            }
+        }
+        if (hasAudio && audioDuration > 0) {
+            float maxRatio = Math.min(1f, (float) maxMs / audioDuration);
+            if (audioRight - audioLeft > maxRatio) {
+                audioRight = Math.min(1f, audioLeft + maxRatio);
+                if (delegate != null) {
+                    delegate.onAudioRightChange(audioRight);
+                }
+            }
+        }
+        if (hasRound && roundDuration > 0) {
+            float maxRatio = Math.min(1f, (float) maxMs / roundDuration);
+            if (roundRight - roundLeft > maxRatio) {
+                roundRight = Math.min(1f, roundLeft + maxRatio);
+                if (delegate != null) {
+                    delegate.onRoundRightChange(roundRight);
+                }
+            }
+        }
+        invalidate();
+    }
+
     private long getBaseDuration() {
         if (videoTrack != null) {
             return Math.max(1, videoTrack.duration);

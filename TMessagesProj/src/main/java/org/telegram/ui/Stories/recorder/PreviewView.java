@@ -98,8 +98,17 @@ public class PreviewView extends FrameLayout {
 
     private final Paint snapPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
-    public static final long MAX_DURATION = 59_500L;
+    // Legacy fallback constant (prefer getMaxDuration(int) for dynamic FdbConfig story video limit)
+    public static final long MAX_DURATION = 30_000L;
     public static final long MIN_DURATION = 1_000L;
+
+    public static long getMaxDuration(int currentAccount) {
+        return org.telegram.messenger.FdbConfig.getMaxStoryVideoDurationMs(currentAccount);
+    }
+
+    public static long getMaxDuration() {
+        return getMaxDuration(org.telegram.messenger.UserConfig.selectedAccount);
+    }
 
     private final BlurringShader.BlurManager blurManager;
     private final TextureViewHolder textureViewHolder;

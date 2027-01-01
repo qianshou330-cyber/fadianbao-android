@@ -1473,11 +1473,15 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
     }
 
     private void addNewField() {
+        final int effectiveMax = Math.min(Math.min(answers.length, answersChecks.length), getAnswersMaxCount());
+        if (answersCount >= effectiveMax) {
+            return;
+        }
         resetSuggestEmojiPanel();
         listView.setItemAnimator(itemAnimator);
         answersChecks[answersCount] = false;
         answersCount++;
-        if (answersCount == answers.length) {
+        if (answersCount == effectiveMax) {
             listAdapter.notifyItemRemoved(addAnswerRow);
         }
         listAdapter.notifyItemInserted(addAnswerRow);
@@ -1968,6 +1972,10 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
         }
 
         final int index = position - answerStartRow;
+        if (index < 0 || index >= answers.length || index >= answersChecks.length) {
+            deleteButton.setTag(null);
+            return;
+        }
         final boolean hasMedia = attachedMedia.get(index) != null;
         if (askAboutMedia && hasMedia && parentAlert.baseFragment != null) {
             AlertDialog dialog = new AlertDialog.Builder(parentAlert.baseFragment.getParentActivity(), resourcesProvider)
@@ -2000,8 +2008,9 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
         answers[answers.length - 1] = null;
         answersChecks[answersChecks.length - 1] = false;
         answersCount--;
-        if (answersCount == answers.length - 1) {
-            listAdapter.notifyItemInserted(answerStartRow + answers.length - 1);
+        final int effectiveMax = Math.min(Math.min(answers.length, answersChecks.length), getAnswersMaxCount());
+        if (answersCount == effectiveMax - 1) {
+            listAdapter.notifyItemInserted(answerStartRow + effectiveMax - 1);
         }
 
         final RecyclerView.ViewHolder prevHolder = listView.findViewHolderForAdapterPosition(position - 1);
@@ -2225,10 +2234,13 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
                 setTextLeft(holder.itemView, holder.getAdapterPosition());
             } else if (viewType == VIEW_TYPE_ANSWER) {
                 int position = holder.getAdapterPosition();
+                int index = position - answerStartRow;
+                if (index < 0 || index >= answers.length) {
+                    return;
+                }
                 PollEditTextCell textCell = (PollEditTextCell) holder.itemView;
                 textCell.setTag(1);
                 textCell.setCheckboxMultiselect(multipleChoise, false);
-                int index = position - answerStartRow;
                 textCell.setTextAndHint(answers[index], getString(todo ? R.string.TodoTaskPlaceholder : R.string.OptionHint), true);
                 textCell.setTag(null);
                 if (requestFieldFocusAtPosition == position) {
@@ -2341,21 +2353,39 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
                         @Override
                         public boolean onPastedMultipleLines(ArrayList<CharSequence> parts) {
                             if (parts.isEmpty()) return false;
+                            final int effectiveMax = Math.min(Math.min(answers.length, answersChecks.length), getAnswersMaxCount());
                             int index = -1;
-                            textView.getText().replace(textView.getSelectionStart(), textView.getSelectionEnd(), parts.remove(0));
+                            int selStart = Math.max(0, textView.getSelectionStart());
+                            int selEnd = Math.max(0, textView.getSelectionEnd());
+                            textView.getText().replace(Math.min(selStart, selEnd), Math.max(selStart, selEnd), parts.remove(0));
                             index++;
-                            while (!parts.isEmpty() && index < maxAnswersCount) {
-                                for (int i = answers.length - 1; i > index; --i) {
+                            boolean inserted = false;
+                            while (!parts.isEmpty() && index < effectiveMax && answersCount < effectiveMax) {
+                                final int shiftStart = Math.min(answersCount, effectiveMax - 1);
+                                for (int i = shiftStart; i > index; --i) {
                                     answers[i] = answers[i - 1];
+                                    answersChecks[i] = answersChecks[i - 1];
+                                    PollAttachedMedia shifted = attachedMedia.get(i - 1);
+                                    if (shifted != null) {
+                                        attachedMedia.set(i, shifted);
+                                    } else {
+                                        attachedMedia.remove(i);
+                                    }
                                 }
                                 answers[index] = parts.remove(0);
-                                answersCount++;
+                                answersChecks[index] = false;
+                                attachedMedia.remove(index);
+                                answersCount = Math.min(answersCount + 1, effectiveMax);
                                 index++;
+                                inserted = true;
                             }
                             updateRows();
-                            requestFieldFocusAtPosition = answerStartRow + index - 1;
+                            if (inserted && answerStartRow >= 0 && answersCount > 0) {
+                                requestFieldFocusAtPosition = answerStartRow + Math.min(Math.max(0, index - 1), Math.max(0, answersCount - 1));
+                            }
                             listView.setItemAnimator(itemAnimator);
                             listAdapter.notifyDataSetChanged();
+                            checkDoneButton();
                             return true;
                         }
                     };
@@ -2545,7 +2575,8 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
                             RecyclerView.ViewHolder holder = listView.findContainingViewHolder(this);
                             if (holder != null) {
                                 int position = holder.getAdapterPosition();
-                                if (answersCount == maxAnswersCount && position == answerStartRow + answersCount - 1) {
+                                final int effectiveMax = Math.min(maxAnswersCount, getAnswersMaxCount());
+                                if (answersCount == effectiveMax && position == answerStartRow + answersCount - 1) {
                                     return false;
                                 }
                             }
@@ -2586,7 +2617,9 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
                                 int position = holder.getAdapterPosition();
                                 if (position != RecyclerView.NO_POSITION) {
                                     int index = position - answerStartRow;
-                                    answersChecks[index] = checked;
+                                    if (index >= 0 && index < answersChecks.length) {
+                                        answersChecks[index] = checked;
+                                    }
                                 }
                             }
                             checkDoneButton();
@@ -2599,7 +2632,9 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
                                 int position = holder.getAdapterPosition();
                                 if (position != RecyclerView.NO_POSITION) {
                                     int index = position - answerStartRow;
-                                    return answersChecks[index];
+                                    if (index >= 0 && index < answersChecks.length) {
+                                        return answersChecks[index];
+                                    }
                                 }
                             }
                             return false;
@@ -2613,22 +2648,38 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
                         @Override
                         public boolean onPastedMultipleLines(ArrayList<CharSequence> parts) {
                             if (parts.isEmpty()) return false;
+                            final int effectiveMax = Math.min(Math.min(answers.length, answersChecks.length), getAnswersMaxCount());
                             int index = listView.getChildAdapterPosition(this) - answerStartRow;
-                            if (index < 0) return false;
-                            textView.getText().replace(textView.getSelectionStart(), textView.getSelectionEnd(), parts.remove(0));
+                            if (index < 0 || index >= effectiveMax) return false;
+                            int selStart = Math.max(0, textView.getSelectionStart());
+                            int selEnd = Math.max(0, textView.getSelectionEnd());
+                            textView.getText().replace(Math.min(selStart, selEnd), Math.max(selStart, selEnd), parts.remove(0));
                             index++;
-                            while (!parts.isEmpty() && index < maxAnswersCount) {
-                                for (int i = answers.length - 1; i > index; --i) {
+                            while (!parts.isEmpty() && index < effectiveMax && answersCount < effectiveMax) {
+                                final int shiftStart = Math.min(answersCount, effectiveMax - 1);
+                                for (int i = shiftStart; i > index; --i) {
                                     answers[i] = answers[i - 1];
+                                    answersChecks[i] = answersChecks[i - 1];
+                                    PollAttachedMedia shifted = attachedMedia.get(i - 1);
+                                    if (shifted != null) {
+                                        attachedMedia.set(i, shifted);
+                                    } else {
+                                        attachedMedia.remove(i);
+                                    }
                                 }
                                 answers[index] = parts.remove(0);
-                                answersCount++;
+                                answersChecks[index] = false;
+                                attachedMedia.remove(index);
+                                answersCount = Math.min(answersCount + 1, effectiveMax);
                                 index++;
                             }
                             updateRows();
-                            requestFieldFocusAtPosition = answerStartRow + index - 1;
+                            if (answerStartRow >= 0 && answersCount > 0) {
+                                requestFieldFocusAtPosition = answerStartRow + Math.min(Math.max(0, index - 1), Math.max(0, answersCount - 1));
+                            }
                             listView.setItemAnimator(itemAnimator);
                             listAdapter.notifyDataSetChanged();
+                            checkDoneButton();
                             return true;
                         }
                     };

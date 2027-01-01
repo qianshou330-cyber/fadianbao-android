@@ -73,10 +73,10 @@ public class RecordControl extends View implements FlashViews.Invertable {
         void onCheckClick();
 
         default long getMaxVisibleVideoDuration() {
-            return 60_000L;
+            return org.telegram.messenger.FdbConfig.getMaxStoryVideoDurationMs(org.telegram.messenger.UserConfig.selectedAccount);
         }
         default long getMaxVideoDuration() {
-            return 60 * 1000L;
+            return org.telegram.messenger.FdbConfig.getMaxStoryVideoDurationMs(org.telegram.messenger.UserConfig.selectedAccount);
         }
         default boolean showStoriesDrafts() {
             return true;
@@ -455,9 +455,10 @@ public class RecordControl extends View implements FlashViews.Invertable {
 
         final long duration = System.currentTimeMillis() - recordingStart;
         final float recordEndT = recording ? 0 : 1f - recordingLongT;
-        final long maxDuration = delegate != null ? delegate.getMaxVideoDuration() : 60_000;
-        final long maxVisibleDuration = delegate != null ? delegate.getMaxVisibleVideoDuration() : 60_000;
-        final float sweepAngle = Math.min(duration / (float) (maxVisibleDuration < 0 ? 60_000 : maxVisibleDuration) * 360, 360);
+        final long fallbackMaxDuration = org.telegram.messenger.FdbConfig.getMaxStoryVideoDurationMs(org.telegram.messenger.UserConfig.selectedAccount);
+        final long maxDuration = delegate != null ? delegate.getMaxVideoDuration() : fallbackMaxDuration;
+        final long maxVisibleDuration = delegate != null ? delegate.getMaxVisibleVideoDuration() : fallbackMaxDuration;
+        final float sweepAngle = Math.min(duration / (float) (maxVisibleDuration <= 0 ? fallbackMaxDuration : maxVisibleDuration) * 360, 360);
 
         final float recordingLoading = this.recordingLoadingT.set(this.recordingLoading);
 
